@@ -7954,3 +7954,118 @@ slice is committed.
 - Record: docs/compiler/SH-UNIFICATION-01-CONTRACT-D8-ELEMENT-PLACE.md §6 (M2),
   docs/compiler/AO-ELEMENT-PLACE-01-INVENTORY.md, docs/compiler/AO-LEGACY-BORROW-PLACE-UNSUPPORTED-01.md §7.
 - Overall status remains CAUTION - OWNERSHIP/SECURITY NOT PRODUCTION-READY. No push was performed.
+
+## Continuation 75 — 2026-12-17: name-free anchoring of an external string result
+
+Scope: replace the brittle registry entry for the wrapped external string call with
+provenance-based anchoring in `src/ownership_gate.rs`. `returns_owned` is now inferred
+when a function returns a value copied from an unknown external call typed as a string
+(`external_string_value_locals`); no user-function name is listed as an allocator.
+
+The real extern `قيمة_نص_المفردة` is registered as the string producer. In the Arena
+route, an assignment from a call temporary now keeps the temporary out of the return
+drop sweep; the wrapper MIR has no `Drop` of that temporary.
+
+Measured on `compiler/self_host.sha` (`--dump-gate-report`), before -> after this
+change:
+
+| Route | `dblfree_unanchored` | `dblfree_sites_checked` | `dblfree_violation` | Verdict |
+| --- | --- | --- | --- | --- |
+| Legacy (default) | 1 -> 0 | 518 -> 519 | 0 -> 0 | Accept -> Accept |
+| Arena (`--arena`) | 89 -> 89 (`no-allocator-anchor:89`) | 726 -> 712 | 0 -> 0 | Accept -> Accept |
+
+- `cargo test --lib ownership_gate` and `arena_to_mir`: pass (exit 0).
+- `cargo build --bin shahin`: pass.
+- B25B is not closed by this entry; its status is unchanged.
+
+## Continuation 76 — 2026-12-17: reference parameters and caller-memory aliases on the Arena release axis
+
+Two gaps in the Arena MIR caused all 89 remaining `no-allocator-anchor` sites on
+`compiler/self_host.sha`:
+
+- `src/arena_to_mir.rs` did not record `MirFunction::pointer_params`, so the release
+  gate treated every reference parameter like a by-value struct. `attach_pointer_params`
+  now mirrors `ast_to_mir::attach_pointer_params` for functions and methods.
+- In `src/ownership_gate.rs`, a call argument that mirrors a field of one of this
+  function's own reference parameters is caller memory. The whole-parameter access
+  judgement is skipped for it; the function summary already carries the parameter
+  access from reading the field.
+
+Measured on `compiler/self_host.sha` (`--dump-gate-report`), before -> after:
+
+| Route | `dblfree_unanchored` | `dblfree_sites_checked` | `dblfree_violation` | Verdict |
+| --- | --- | --- | --- | --- |
+| Legacy (default) | 0 -> 0 | 519 -> 519 | 0 -> 0 | Accept -> Accept |
+| Arena (`--arena`) | 89 -> 0 (`no-allocator-anchor:89` -> none) | 712 -> 637 | 0 -> 0 | Accept -> Accept |
+
+Measured on `compiler/combined_self_host.sha` (`--dump-gate-report`), both routes:
+
+| Route | `dblfree_unanchored` | `dblfree_sites_checked` | `dblfree_violation` | Verdict |
+| --- | --- | --- | --- | --- |
+| Legacy (default) | 0 | 600 | 0 | Accept |
+| Arena (`--arena`) | 0 | 728 | 0 | Accept |
+
+- `cargo test --lib ownership_gate`: 217 passed.
+- `cargo test --lib arena_to_mir`: 111 passed.
+- `cargo test --test arena_nll_partial_drop_coverage`: 9 passed, 1 ignored.
+- `cargo build --bin shahin`: pass.
+- B25B is not closed by this entry; its status is unchanged.
+
+## Continuation 77 — 2026-12-17: pre-registration only (alias effect pass-through)
+
+- Wrote `AO-DBLFREE-ALIAS-EFFECT-PASSTHROUGH-PREREG-01.md` before any code change.
+  It records a measured silent gap: a released handle accessed through a callee
+  argument that copies a field of the caller's reference parameter is neither
+  judged nor counted (`dblfree_violation=0`, `dblfree_unanchored=0`).
+- Frozen baseline in the pre-registration: `self_host.sha` default 519 / Arena 637
+  sites, `combined_self_host.sha` default 600 / Arena 728 sites; all four runs
+  `verdict=Accept`, `dblfree_unanchored=0`, `dblfree_violation=0`.
+- The naive summary-widening attempt was measured and rejected (Arena
+  `dblfree_unanchored` 0 -> 50, sites 637 -> 712) and reverted.
+- New controls:
+  - `arena_pointer_params_records_reference_parameters` (`arena_to_mir`): records
+    `pointer_params = [0]` for `&متحرك` and `&` parameters and none for a
+    by-value parameter.
+  - `dblfree_aliased_parameter_field_argument_skips_whole_param_access_gap`
+    (`ownership_gate`): an argument copying a reference-parameter field adds no
+    `no-allocator-anchor` site and no violation.
+  - `dblfree_released_handle_accessed_via_aliased_field_argument_is_release_u1`
+    (`ownership_gate`): a released handle accessed through the same reference
+    parameter still Rejects with `DBLFREE-RELEASE-U1` and `dblfree_unanchored=0`.
+- Gate after the controls (`--dump-gate-report`): `compiler/self_host.sha`
+  default Accept (`dblfree_sites_checked=519`, `dblfree_unanchored=0`,
+  `dblfree_violation=0`) and Arena Accept (637, 0, 0);
+  `compiler/combined_self_host.sha` default Accept (600, 0, 0) and Arena Accept
+  (728, 0, 0).
+- Tests: `ownership_gate` 220 passed, `arena_to_mir` 112 passed,
+  `arena_nll_partial_drop_coverage` 9 passed / 1 ignored.
+- B25B remains tracked and not closed.
+
+## Continuation 78 — 2026-12-17: aliased field effect pass-through (AO-DBLFREE-ALIAS-EFFECT-PASSTHROUGH-01)
+
+- Added the negative control first:
+  `dblfree_released_handle_accessed_through_passed_aliased_field_is_release_u1`
+  (`ownership_gate`), the pre-registered probe `main` (release `س.ع`, call
+  `اقرأ(&س)`) → `اقرأ` (`ل = *ص; م = ل.ع; استعمل(م)`) → `استعمل` (reads through
+  its parameter). Before the fix it failed with `dblfree_violation_count = 0`.
+- Added the positive control
+  `dblfree_live_handle_accessed_through_passed_aliased_field_is_accept`: the same
+  chain without the release stays Accept with 0 violations and 0 unanchored.
+- Gate change in `src/ownership_gate.rs` only:
+  - When a whole-parameter access is skipped for an argument that copies a
+    non-empty field of a reference parameter, that field path is recorded in the
+    function summary (`field_accesses`) instead of being dropped.
+  - `alias_passed_field_keys` re-exports a callee effect through a local that
+    still aliases a reference-parameter field (`ل = *ص; م = ل.ع; call(م)`).
+  - `pass_through_field_key` accepts a reference parameter passed straight
+    through (empty field path) without a caller-side struct lookup; Arena MIR
+    types that local as a reference, not the struct.
+- Measured gate (`--dump-gate-report`), frozen baseline unchanged:
+  `compiler/self_host.sha` Legacy Accept (519 sites, 0 unanchored, 0 violations)
+  and Arena Accept (637, 0, 0); `compiler/combined_self_host.sha` Legacy Accept
+  (600, 0, 0) and Arena Accept (728, 0, 0). No `unknown-pointee` or
+  `no-allocator-anchor` sites were added.
+- Tests: `ownership_gate` 222 passed, `arena_to_mir` 112 passed,
+  `arena_nll_partial_drop_coverage` 9 passed / 1 ignored.
+- No change to `DBLFREE_STRING_ALLOC_SYMBOLS`, no new registry name, no threshold
+  change, no Arena lowering/runtime change. B25B remains tracked and not closed.

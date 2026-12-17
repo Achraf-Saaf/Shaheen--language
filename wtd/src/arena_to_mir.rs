@@ -1013,8 +1013,7 @@ impl ArenaToMir {
                 if ordinal == escaped {
                     continue;
                 }
-                let field_ty = self.shahin_type_of(*field_ty_id)?;
-                if !Self::type_needs_drop_static(&field_ty) {
+                if !self.semantic().type_properties_of(*field_ty_id).is_drop {
                     continue;
                 }
                 let mut projection = prefix.clone();
@@ -1158,6 +1157,22 @@ impl ArenaToMir {
                 Some(crate::semantic_arena::ArenaTypeKind::Unknown) | None
             )
         })
+    }
+
+    /// Record which parameters are references/pointers (mirrors
+    /// `ast_to_mir::attach_pointer_params`). The release gate needs this to
+    /// tell a write/read through a parameter (caller memory) from a local.
+    fn attach_pointer_params(&self, mir: &mut MirFunction) {
+        mir.pointer_params.clear();
+        let count = mir.param_count.min(mir.locals.len());
+        for index in 0..count {
+            if matches!(
+                self.shahin_type_of(mir.locals[index].ty),
+                Some(ShahinType::Pointer(_) | ShahinType::Ref(..))
+            ) {
+                mir.pointer_params.push(index);
+            }
+        }
     }
 
     fn fresh_local_typed(&mut self, mir: &mut MirFunction, ty: TypeId) -> LocalId {
@@ -1823,30 +1838,7 @@ impl ArenaToMir {
             .map_or(false, |b| matches!(b.terminator, Terminator::Return { .. }))
     }
 
-    fn type_needs_drop_static(ty: &ShahinType) -> bool {
-        match ty {
-            ShahinType::Str | ShahinType::Array(..) => true,
 
-            ShahinType::Struct(_, fields) => fields
-                .iter()
-                .any(|(_, f_ty)| Self::type_needs_drop_static(f_ty)),
-
-            ShahinType::Enum(_, variants) => variants.iter().any(|v| {
-                v.fields
-                    .iter()
-                    .any(|(_, f_ty)| Self::type_needs_drop_static(f_ty))
-            }),
-
-            ShahinType::Optional(inner) => Self::type_needs_drop_static(inner),
-
-            ShahinType::Generic(name, params) => {
-                ShahinType::is_builtin_collection_type(name, params.len())
-                    || params.iter().any(|p| Self::type_needs_drop_static(p))
-            }
-
-            _ => false,
-        }
-    }
 
     fn resolve_self_field(&self, mir: &MirFunction, field_name: &str) -> Option<()> {
         let self_name_sym = self.pool_str_intern("ذات");
@@ -4969,6 +4961,8 @@ impl ArenaToMir {
             }
         }
 
+        self.attach_pointer_params(&mut mir);
+
         let end_block = self.lower_block_body(arena, semantic, body, &mut mir, entry);
 
         // S6: skip the scope-exit sweep when the block already terminated in
@@ -5130,6 +5124,8 @@ impl ArenaToMir {
                 _ => return Err("Expected FunctionParameter".to_string()),
             }
         }
+
+        self.attach_pointer_params(&mut mir);
 
         let end_block = self.lower_block_body(arena, semantic, body, &mut mir, entry);
 
@@ -6252,10 +6248,7 @@ impl ArenaToMir {
         // predicate, `type_needs_drop_static`, which covers Copy primitives and
         // all-Copy aggregates), and refused by name otherwise: a filed
         // capability (#88 / decision D-8), never a program that runs by accident.
-        let referent_owns_nothing = self
-            .shahin_type_of(referent_ty)
-            .map(|ty| !Self::type_needs_drop_static(&ty))
-            .unwrap_or(false);
+        let referent_owns_nothing = !self.semantic().type_properties_of(referent_ty).is_drop;
 
         if !referent_owns_nothing {
             self.lower_errors.push(format!(
@@ -7631,15 +7624,12 @@ impl ArenaToMir {
                 let indexed_element_drop_temp = match arena.get(*object) {
                     Node::IndexExpression { .. } => {
                         self.mir_type_of(semantic, *object).filter(|ty| {
-                            self.shahin_type_of(*ty).is_some_and(|t| {
-                                matches!(t, ShahinType::Struct(..))
-                                    && Self::type_needs_drop_static(&t)
-                            })
+                            self.semantic().type_properties_of(*ty).is_drop
                         })
                     }
                     _ => None,
                 };
-                let (mut obj_op, blk) = if let Some(element_ty) = indexed_element_drop_temp {
+                let (obj_op, blk) = if let Some(element_ty) = indexed_element_drop_temp {
                     let temp = self.fresh_local_typed(mir, element_ty);
                     mir.block_mut(block)
                         .push_instruction(Instruction::StorageLive(temp));
@@ -8102,14 +8092,30 @@ impl ArenaToMir {
                             .map(|block| block.instructions.len())
                             .unwrap_or(0);
                         let moved = self.consuming_transfer(
-                            arena, mir, semantic, *arg_id, arg_op, new_block, statement, false,
+                            arena, mir, semantic, *arg_id, arg_op.clone(), new_block, statement, false,
                         );
-                        if !matches!(moved, Operand::Move(_, _)) {
-                            self.lower_errors.push(
-                                "B25B: numeric move-append source lost its canonical Move carrier"
-                                    .to_string(),
-                            );
-                        }
+                        // B25B: a numeric source is a Copy type with no move
+                        // fact, so consuming_transfer returns the original Copy.
+                        // The numeric move-append builtin still requires a Move
+                        // carrier; promote the Copy's place into a Move operand.
+                        // String (and other Constant) sources have no move
+                        // carrier, mirroring legacy which passes the Constant
+                        // through to the backend. Only a Copy source is promoted.
+                        let moved = if matches!(moved, Operand::Move(_, _)) {
+                            moved
+                        } else if let Operand::Copy(ty, place) = moved {
+                            let fact = semantic.move_fact_for_node(*arg_id);
+                            mir.add_move_record(MirMoveRecord {
+                                place: place.clone(),
+                                ty,
+                                location: Location { block: new_block, statement },
+                                terminal: false,
+                                fact,
+                            });
+                            Operand::Move(ty, place)
+                        } else {
+                            moved
+                        };
                         moved
                     } else {
                         arg_op
@@ -10013,10 +10019,28 @@ impl ArenaToMir {
                     // The destination's declared type is the only type the
                     // right-hand side can be judged against: offer it to a
                     // builtin Option/Result constructor while the RHS lowers.
+                    let first_temp_local = self.next_local_id;
                     let saved_hint = self.assign_type_hint;
                     self.assign_type_hint = self.var_type_map.get(name).copied();
                     let (rhs, block) = self.lower_expression(arena, semantic, right, mir, block);
                     self.assign_type_hint = saved_hint;
+
+                    // A call assigned to a variable yields an anonymous
+                    // temporary whose value is copied into the variable. The
+                    // variable owns the value; dropping the temporary at return
+                    // would release the same allocation a second time.
+                    if let Operand::Copy(_, place) = &rhs {
+                        if place.projection().is_empty() {
+                            let temp = place.local();
+                            if temp != local_id
+                                && temp >= first_temp_local
+                                && temp < mir.locals.len()
+                                && mir.locals[temp].name.is_none()
+                            {
+                                self.scoped_drop_locals.insert(temp);
+                            }
+                        }
+                    }
 
                     let place = Place::Local {
                         local: local_id,
@@ -11703,6 +11727,39 @@ mod tests {
         // Restated from the raw "foo" pin, which encoded the name inconsistency
         // that blinded the gate's interprocedural release summaries.
         assert_eq!(fns[0].name.as_deref(), Some("w_foo"));
+    }
+
+    #[test]
+    fn arena_pointer_params_records_reference_parameters() {
+        // Arena MIR must mark reference/pointer parameters exactly like the
+        // legacy lowerer, so the release gate can tell caller memory from a
+        // frame-local by-value parameter.
+        let source = "هيكل شخص { اسم: نص, عمر: عدد }\n\
+                      دالة زد(ش: &متحرك شخص) { ش.عمر = ش.عمر + 1 }\n\
+                      دالة اقرا(ش: &شخص) -> عدد { ارجع ش.عمر }\n\
+                      دالة بسيط(عمر: عدد) -> عدد { ارجع عمر }";
+        let (arena, root, semantic) = convert_source_and_analyze(source);
+        assert!(semantic.valid, "{:?}", semantic.diagnostics);
+        let mut lowering = ArenaToMir::new(&semantic);
+        let (fns, errors) = lowering.generate_mir(&arena, &semantic, root);
+        assert!(errors.is_empty(), "Errors: {:?}", errors);
+
+        let find = |raw: &str| {
+            let sanitized = crate::name_sanitizer::NameSanitizer::sanitize(raw);
+            fns.iter()
+                .find(|f| f.name.as_deref() == Some(sanitized.as_str()))
+                .unwrap_or_else(|| panic!("missing MIR function for {raw:?} ({sanitized})"))
+        };
+        assert_eq!(find("زد").param_count, 1);
+        assert_eq!(find("زد").pointer_params, vec![0]);
+        assert_eq!(find("اقرا").param_count, 1);
+        assert_eq!(find("اقرا").pointer_params, vec![0]);
+        assert_eq!(find("بسيط").param_count, 1);
+        assert!(
+            find("بسيط").pointer_params.is_empty(),
+            "a by-value parameter is not a pointer parameter: {:?}",
+            find("بسيط").pointer_params
+        );
     }
 
     #[test]

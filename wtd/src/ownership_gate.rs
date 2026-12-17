@@ -674,6 +674,9 @@ pub struct GateReport {
     /// (`unresolved-place`, `no-allocator-anchor`, `unknown-callee`,
     /// `unknown-pointee`, `unknown-effective-value`).
     pub dblfree_unanchored_reasons: BTreeMap<String, usize>,
+    /// OGA-DBLFREE release axis: per-site detail (block, statement, local,
+    /// reason, param index, field path) for unanchored sites.
+    pub dblfree_unanchored_details: Vec<(BlockId, usize, LocalId, &'static str, Option<usize>, Option<Vec<String>>)>,
     /// P1-C derived evidence projection of the shipping MIR (contract P1-C
     /// §1.1 / D1). Consumed as a VALUE ONLY. NEVER consulted for the verdict:
     /// `overall_verdict` is a pure function of `obligations`, so this field is
@@ -1066,7 +1069,7 @@ fn projected_handle_stable_growth(
 // ever be proven equal.
 enum HandleIndex {
     Constant(i64),
-    Local(LocalId),
+    Local,
 }
 
 enum ShiftIndexEffect {
@@ -1135,7 +1138,7 @@ fn projected_shift_index_effect(
         );
     let current = match tracked {
         HandleIndex::Constant(value) => Some(*value),
-        HandleIndex::Local(_) => None,
+        HandleIndex::Local => None,
     };
     if let (Some(Operand::Constant(_, Constant::Int(k))), Some(t)) = (args.get(1), current) {
         if *k >= 0 {
@@ -1182,7 +1185,7 @@ fn projected_shift_index_effect(
     // A simple-local index: equality with the fact index is provable, movement
     // of that symbolic index is not.
     if symbol == "shahin_array_remove_drop"
-        && matches!(tracked, HandleIndex::Local(_))
+        && matches!(tracked, HandleIndex::Local)
         && matches!(args.get(1), Some(Operand::Copy(_, place)) if place.is_simple() && Some(place.local()) == index_local)
         && projected_destructor_is_function(args.get(3))
     {
@@ -1490,7 +1493,7 @@ fn projected_validate_fact(
     // R5); a constant or a simple local, nothing else is inside the slice.
     let mut tracked_index = match &fact.index {
         Operand::Constant(_, Constant::Int(value)) => HandleIndex::Constant(*value),
-        Operand::Copy(_, place) if place.is_simple() => HandleIndex::Local(place.local()),
+        Operand::Copy(_, place) if place.is_simple() => HandleIndex::Local,
         _ => return Err("index-outside-slice".into()),
     };
     for block_id in window {
@@ -1650,7 +1653,7 @@ fn projected_validate_fact(
         // proven constant. A symbolic index is never carried across a shift.
         tracked_index: match tracked_index {
             HandleIndex::Constant(value) => Some(value),
-            HandleIndex::Local(_) => None,
+            HandleIndex::Local => None,
         },
     })
 }
@@ -2084,6 +2087,7 @@ struct DblfreeOutcome {
     pub violation_count: usize,
     pub unanchored_count: usize,
     pub unanchored_reasons: BTreeMap<String, usize>,
+    pub unanchored_details: Vec<(BlockId, usize, LocalId, &'static str, Option<usize>, Option<Vec<String>>)>,
     pub locations: Vec<(usize, usize)>,
     pub diagnostics: Vec<GateDiagnostic>,
 }
@@ -2284,7 +2288,7 @@ fn is_array_element_lvalue_view(
 /// projected mention still counts. Projection semantics live in
 /// [`crate::mir::rvalue_read_places`] and are used by the UAM scan.
 fn rvalue_mentions_local(rv: &Rvalue, local_id: usize) -> bool {
-    let mut op_mentions =
+    let op_mentions =
         |op: &Operand| operand_place(op).is_some_and(|p| p.local() as usize == local_id);
     match rv {
         Rvalue::Use(_, op) | Rvalue::UnaryOp(_, _, op) | Rvalue::Cast(_, op, _) => op_mentions(op),
@@ -2300,7 +2304,7 @@ fn rvalue_mentions_local(rv: &Rvalue, local_id: usize) -> bool {
 
 /// Does any operand of this terminator name `local_id` (at any projection)?
 fn terminator_mentions_local(t: &Terminator, local_id: usize) -> bool {
-    let mut op_mentions =
+    let op_mentions =
         |op: &Operand| operand_place(op).is_some_and(|p| p.local() as usize == local_id);
     match t {
         Terminator::SwitchInt { discr, .. } => op_mentions(discr),
@@ -2338,6 +2342,7 @@ fn effective_record_location(func: &MirFunction, rec: &crate::mir::MirMoveRecord
 /// count once the function is fully lowered. The OGA-DROP-I emitter always
 /// records `terminal: false` (every sweep Drop is a regular instruction), but
 /// the re-anchor keeps hand-built / legacy schedules comparable.
+#[cfg(test)]
 fn effective_drop_location(func: &MirFunction, rec: &crate::mir::MirDropRecord) -> Location {
     if rec.terminal {
         Location {
@@ -4576,8 +4581,11 @@ pub const DBLFREE_STRING_ALLOC_SYMBOLS: &[&str] = &[
     "shahin_str_copy",
     "shahin_string_replace",
     "shahin_file_read",
-    // `shahin_str_merge(a, b)` concatenates and FREES its first argument.
+        // `shahin_str_merge(a, b)` concatenates and FREES its first argument.
     "shahin_str_merge",
+    // The audited extern `قيمة_نص_المفردة` returns a fresh heap string
+    // (`shahin_strdup` or `shahin_number_to_string`).
+    "w_x642x64ax645x647_x646x635_x627x644x645x641x631x62fx647",
 ];
 /// Allocator symbols that CONSUME the allocation in their first argument (and
 /// mint a new one at the destination): `shahin_realloc(ptr, n)`,
@@ -4809,6 +4817,66 @@ fn program_string_types(funcs: &[MirFunction]) -> HashSet<usize> {
 fn is_owned_heap_place(func: &MirFunction, strings: &HashSet<usize>, key: &PlaceKey) -> bool {
     (key.0 as usize) >= func.param_count
         && place_type_id(func, key).is_some_and(|ty| strings.contains(&ty))
+}
+
+/// Locals that may receive a fresh heap string from an external call. A call
+/// with no summary and a string return type is an external producer (the
+/// runtime returns caller-owned text). Provenance follows simple copies so a
+/// wrapper can return the external result without its name being listed.
+fn external_string_value_locals(
+    func: &MirFunction,
+    string_types: &HashSet<usize>,
+    summaries: &HashMap<String, CalleeSummary>,
+) -> HashSet<LocalId> {
+    let mut values: HashSet<LocalId> = HashSet::new();
+    for block in &func.blocks {
+        if let Terminator::Call {
+            destination: Some((dest, _)),
+            return_type: Some(rt),
+            ..
+        } = &block.terminator
+        {
+            if dest.is_simple()
+                && string_types.contains(&rt.0)
+                && call_symbol(&block.terminator)
+                    .is_some_and(|sym| !summaries.contains_key(sym))
+            {
+                values.insert(dest.local());
+            }
+        }
+    }
+    if values.is_empty() {
+        return values;
+    }
+    loop {
+        let mut changed = false;
+        for block in &func.blocks {
+            for instruction in &block.instructions {
+                let Instruction::Assign(dest, rvalue) = instruction else {
+                    continue;
+                };
+                if !dest.is_simple() {
+                    continue;
+                }
+                let source_local = match rvalue {
+                    Rvalue::Use(_, Operand::Copy(_, src) | Operand::Move(_, src))
+                    | Rvalue::Cast(_, Operand::Copy(_, src) | Operand::Move(_, src), _) => {
+                        src.is_simple().then(|| src.local())
+                    }
+                    _ => None,
+                };
+                if let Some(source) = source_local {
+                    if values.contains(&source) && values.insert(dest.local()) {
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    values
 }
 
 /// A destination the front end declares for a user binding (a named local).
@@ -5463,6 +5531,8 @@ struct ReleaseCtx<'a> {
     string_types: &'a HashSet<usize>,
     /// Coverage sink: examined-but-unjudged sites per reason.
     unanchored: &'a mut BTreeMap<String, usize>,
+    /// Per-site detail (param index + field path) for unanchored sites.
+    unanchored_details: &'a mut Vec<(BlockId, usize, LocalId, &'static str, Option<usize>, Option<Vec<String>>)>,
     /// Sites the pointee-alias mirror already reattributed to a caller field:
     /// the interprocedural summary covers them, so they are not coverage gaps.
     mirrored_sites: &'a BTreeSet<(BlockId, usize, LocalId)>,
@@ -5483,12 +5553,22 @@ fn record_unanchored(
     statement: usize,
     local: LocalId,
     reason: &'static str,
+    param_index: Option<usize>,
+    field_path: Option<Vec<String>>,
 ) {
     if ctx
         .seen_unanchored
         .insert((block, statement, local, reason))
     {
         *ctx.unanchored.entry(reason.to_string()).or_insert(0) += 1;
+        ctx.unanchored_details.push((
+            block,
+            statement,
+            local,
+            reason,
+            param_index,
+            field_path,
+        ));
     }
 }
 
@@ -5510,6 +5590,8 @@ fn judge_released_access(
             statement,
             place.local(),
             DBLFREE_UNANCHORED_UNRESOLVED_PLACE,
+        None,
+        None,
         );
         return;
     };
@@ -5536,7 +5618,19 @@ fn judge_released_access_key(
     if let Some(fact) = &param_field {
         ctx.facts.field_accesses.insert(fact.clone());
     }
-    let Some(tokens) = merged.tokens_of(key) else {
+    // By-value struct field: inherit the root allocation token (read-only).
+    // A field of a reference parameter is CALLER memory: it is carried by
+    // the summary (`param_field`), never re-bound to this frame's parameter
+    // token, which would judge it intraprocedurally and leak into the summary.
+    let inherited_tokens = if param_field.is_none()
+        && merged.tokens_of(key).is_none()
+        && !key.1.is_empty()
+    {
+        merged.tokens_of(&(key.0, Vec::new())).cloned()
+    } else {
+        None
+    };
+    let Some(tokens) = merged.tokens_of(key).cloned().or(inherited_tokens) else {
         if param_field.is_some() {
             return;
         }
@@ -5546,7 +5640,7 @@ fn judge_released_access_key(
             return;
         }
         // Outside the evidence scope: reported as coverage, never judged.
-        record_unanchored(ctx, block, statement, key.0, DBLFREE_UNANCHORED_NO_ANCHOR);
+        record_unanchored(ctx, block, statement, key.0, DBLFREE_UNANCHORED_NO_ANCHOR, None, None);
         return;
     };
     let carried: Vec<TokenId> = tokens.keys().copied().collect();
@@ -5599,13 +5693,15 @@ fn judge_released_escape(
                 statement,
                 place.local(),
                 DBLFREE_UNANCHORED_UNRESOLVED_PLACE,
+            None,
+            None,
             );
         }
         return;
     };
     if merged.tokens_of(&key).is_none() {
         if coverage {
-            record_unanchored(ctx, block, statement, key.0, DBLFREE_UNANCHORED_NO_ANCHOR);
+            record_unanchored(ctx, block, statement, key.0, DBLFREE_UNANCHORED_NO_ANCHOR, None, None);
         }
         return;
     }
@@ -5651,6 +5747,8 @@ fn judge_release(
             statement,
             place.local(),
             DBLFREE_UNANCHORED_UNRESOLVED_PLACE,
+        None,
+        None,
         );
         return;
     };
@@ -5677,6 +5775,16 @@ fn judge_release_key(
     if let Some(fact) = &param_field {
         ctx.facts.field_releases.insert(fact.clone());
     }
+    // By-value struct field: inherit the root allocation token when the field
+    // itself is untracked, so the release is judged instead of unanchored.
+    // Reference-parameter fields are caller memory (summary effect), not a
+    // by-value struct: inheriting the seeded parameter token here would
+    // consume `Param(n)` inside the callee and double-count the call site.
+    if param_field.is_none() && merged.tokens_of(key).is_none() && !key.1.is_empty() {
+        if let Some(root_tokens) = merged.tokens_of(&(key.0, Vec::new())).cloned() {
+            merged.places.insert(key.clone(), root_tokens);
+        }
+    }
     if merged.tokens_of(key).is_none() {
         if param_field.is_some() {
             return;
@@ -5687,7 +5795,7 @@ fn judge_release_key(
             return;
         }
         // Outside the evidence scope: reported as coverage, never judged.
-        record_unanchored(ctx, block, statement, key.0, DBLFREE_UNANCHORED_NO_ANCHOR);
+        record_unanchored(ctx, block, statement, key.0, DBLFREE_UNANCHORED_NO_ANCHOR, None, None);
         return;
     }
     if ctx.seen_sites.insert((block, statement, key.clone())) {
@@ -5799,7 +5907,21 @@ fn effect_targets(
 ) -> Option<Vec<PlaceKey>> {
     let place = arg_places.get(param)?.as_ref()?;
     let arg_key = place_key(func, place)?;
-    let pointees = merged.pointees_of(&arg_key)?;
+    // By-value struct parameters have no pointee: the value itself is the
+    // target. Anchor such sites to the argument's own field instead of
+    // reporting them as unknown-pointee.
+    let pointees = match merged.pointees_of(&arg_key) {
+        Some(p) => p.clone(),
+        None if !func.pointer_params.contains(&(arg_key.0 as usize))
+            && place_type_id(func, &arg_key)
+                .is_some_and(|ty| func.struct_layouts.contains_key(&ty)) =>
+        {
+            let mut s = BTreeSet::new();
+            s.insert(arg_key.clone());
+            s
+        }
+        None => return None,
+    };
     let mut targets = Vec::with_capacity(pointees.len());
     for pointee in pointees {
         let mut key = pointee.clone();
@@ -5832,10 +5954,50 @@ fn pass_through_field_key(
     }
     let mut names = key.1.clone();
     names.extend(path.iter().cloned());
-    if !resolve_field_path(func, key.0, &names) {
+    // A reference parameter passed straight through is the same pointee as
+    // the callee's parameter; the callee already validated `path` against its
+    // own struct layout, so no caller-side field lookup is needed (and Arena
+    // MIR types the parameter local itself as a reference, not the struct).
+    if !key.1.is_empty() && !resolve_field_path(func, key.0, &names) {
         return None;
     }
     Some((param, names))
+}
+
+/// Translate a callee field-path effect through a local that aliases a field of
+/// THIS function's own reference parameters (`ل = *ص; م = ل.ع; call(م)`). The
+/// argument has no pointee binding of its own, so the effect is re-exported on
+/// the owning parameter path instead of being reported as an unknown pointee.
+/// Returns `None` unless every alias origin is a reference parameter and the
+/// composed path resolves against this function's layout.
+fn alias_passed_field_keys(
+    func: &MirFunction,
+    place: &Place,
+    path: &[String],
+    aliases: Option<&HashMap<PlaceKey, BTreeSet<PointeeOrigin>>>,
+) -> Option<Vec<(usize, Vec<String>)>> {
+    let key = place_key(func, place)?;
+    let origins = aliases?.get(&key)?;
+    if origins.is_empty() {
+        return None;
+    }
+    let mut keys = Vec::with_capacity(origins.len());
+    for (param, base_path) in origins {
+        if *param >= func.param_count || !func.pointer_params.contains(param) {
+            return None;
+        }
+        let mut names = base_path.clone();
+        names.extend(path.iter().cloned());
+        if !resolve_field_path(func, *param as LocalId, &names) {
+            return None;
+        }
+        keys.push((*param, names));
+    }
+    if keys.is_empty() {
+        None
+    } else {
+        Some(keys)
+    }
 }
 
 /// Record a write into a caller-visible pointee field (`ص.ع = <src>` inside the
@@ -5908,6 +6070,7 @@ fn apply_parameter_effects(
     term: &Terminator,
     block: BlockId,
     statement: usize,
+    pointee_aliases: &HashMap<BlockId, HashMap<PlaceKey, BTreeSet<PointeeOrigin>>>,
     ctx: &mut ReleaseCtx<'_>,
 ) {
     if !summary.has_field_effects() {
@@ -5935,13 +6098,107 @@ fn apply_parameter_effects(
     //    so tokens are unioned in rather than replacing the map.
     for (ordinal, ((param, path), sources)) in summary.field_writes.iter().enumerate() {
         let Some(targets) = effect_targets(merged, func, &arg_places, *param, path) else {
-            record_unanchored(
-                ctx,
-                block,
-                statement,
-                arg_local(*param),
-                DBLFREE_UNANCHORED_UNKNOWN_POINTEE,
-            );
+            // The argument may be one of this function's own reference
+            // parameters: re-export the write through the summary so the
+            // contract composes over the call graph.
+            let mut passed = false;
+            if let Some(place) = arg_places.get(*param).and_then(|place| place.as_ref()) {
+                if let Some(fact_target) = pass_through_field_key(func, place, path) {
+                    let mut translated: BTreeSet<FieldSource> = BTreeSet::new();
+                    let mut complete = true;
+                    for source in sources {
+                        match source {
+                            FieldSource::Fresh => {
+                                translated.insert(FieldSource::Fresh);
+                            }
+                            FieldSource::FromParam(index) => {
+                                let source_key = arg_places
+                                    .get(*index)
+                                    .and_then(|place| place.as_ref())
+                                    .and_then(|place| place_key(func, place));
+                                match source_key {
+                                    Some(key) => {
+                                        if let Some((source_param, source_path)) =
+                                            param_field_of(func, key.0, &key.1)
+                                        {
+                                            translated.insert(FieldSource::FromPointeeField(
+                                                source_param,
+                                                source_path,
+                                            ));
+                                        } else if (key.0 as usize) < func.param_count {
+                                            translated.insert(FieldSource::FromParam(
+                                                key.0 as usize,
+                                            ));
+                                        } else {
+                                            complete = false;
+                                        }
+                                    }
+                                    None => complete = false,
+                                }
+                            }
+                            FieldSource::FromPointeeField(index, source_path) => {
+                                match effect_targets(
+                                    merged,
+                                    func,
+                                    &arg_places,
+                                    *index,
+                                    source_path,
+                                ) {
+                                    Some(source_targets) if !source_targets.is_empty() => {
+                                        for source_target in source_targets {
+                                            if let Some((source_param, source_path)) =
+                                                param_field_of(
+                                                    func,
+                                                    source_target.0,
+                                                    &source_target.1,
+                                                )
+                                            {
+                                                translated.insert(
+                                                    FieldSource::FromPointeeField(
+                                                        source_param,
+                                                        source_path,
+                                                    ),
+                                                );
+                                            } else if (source_target.0 as usize)
+                                                < func.param_count
+                                                && source_target.1.is_empty()
+                                            {
+                                                translated.insert(FieldSource::FromParam(
+                                                    source_target.0 as usize,
+                                                ));
+                                            } else {
+                                                complete = false;
+                                            }
+                                        }
+                                    }
+                                    _ => complete = false,
+                                }
+                            }
+                        }
+                    }
+                    if complete && !translated.is_empty() {
+                        ctx.facts
+                            .field_writes
+                            .entry(fact_target)
+                            .or_default()
+                            .extend(translated);
+                    } else {
+                        ctx.facts.field_unknown_writes.insert(fact_target);
+                    }
+                    passed = true;
+                }
+            }
+            if !passed {
+                record_unanchored(
+                    ctx,
+                    block,
+                    statement,
+                    arg_local(*param),
+                    DBLFREE_UNANCHORED_UNKNOWN_POINTEE,
+                    Some(*param),
+                    Some(path.clone()),
+                );
+            }
             continue;
         };
         for target in &targets {
@@ -5952,33 +6209,55 @@ fn apply_parameter_effects(
                             .get(*index)
                             .and_then(|place| place.as_ref())
                             .and_then(|place| place_key(func, place))
-                            .and_then(|key| merged.tokens_of(&key).cloned());
+                            .and_then(|key| {
+                                if let Some(t) = merged.tokens_of(&key).cloned() {
+                                    Some(t)
+                                } else if !key.1.is_empty() {
+                                    merged.tokens_of(&(key.0, Vec::new())).cloned()
+                                } else {
+                                    None
+                                }
+                            });
                         match tokens {
                             Some(tokens) => merged.union_tokens(target, &tokens),
-                            None => record_unanchored(
+                            None if merged.tokens_of(target).is_some() => record_unanchored(
                                 ctx,
                                 block,
                                 statement,
                                 arg_local(*index),
                                 DBLFREE_UNANCHORED_UNKNOWN_EFFECTIVE_VALUE,
+                                Some(*index),
+                                None,
                             ),
+                            None => {}
                         }
                     }
                     FieldSource::FromPointeeField(index, source_path) => {
                         let Some(source_targets) =
                             effect_targets(merged, func, &arg_places, *index, source_path)
                         else {
-                            record_unanchored(
-                                ctx,
-                                block,
-                                statement,
-                                arg_local(*index),
-                                DBLFREE_UNANCHORED_UNKNOWN_EFFECTIVE_VALUE,
-                            );
+                            if merged.tokens_of(target).is_some() {
+                                record_unanchored(
+                                    ctx,
+                                    block,
+                                    statement,
+                                    arg_local(*index),
+                                    DBLFREE_UNANCHORED_UNKNOWN_EFFECTIVE_VALUE,
+                                    Some(*index),
+                                    Some(source_path.clone()),
+                                );
+                            }
                             continue;
                         };
                         for source_target in source_targets {
-                            if let Some(tokens) = merged.tokens_of(&source_target).cloned() {
+                            let tokens = merged.tokens_of(&source_target).cloned().or_else(|| {
+                                if source_target.1.is_empty() {
+                                    None
+                                } else {
+                                    merged.tokens_of(&(source_target.0, Vec::new())).cloned()
+                                }
+                            });
+                            if let Some(tokens) = tokens {
                                 merged.union_tokens(target, &tokens);
                             }
                         }
@@ -5992,26 +6271,45 @@ fn apply_parameter_effects(
     }
     for (param, path) in &summary.field_unknown_writes {
         let Some(targets) = effect_targets(merged, func, &arg_places, *param, path) else {
-            record_unanchored(
-                ctx,
-                block,
-                statement,
-                arg_local(*param),
-                DBLFREE_UNANCHORED_UNKNOWN_POINTEE,
-            );
+            // Same composition rule as writes: an effect through this
+            // function's own reference parameter stays in its summary.
+            let mut passed = false;
+            if let Some(place) = arg_places.get(*param).and_then(|place| place.as_ref()) {
+                if let Some(fact) = pass_through_field_key(func, place, path) {
+                    ctx.facts.field_unknown_writes.insert(fact);
+                    passed = true;
+                }
+            }
+            if !passed {
+                record_unanchored(
+                    ctx,
+                    block,
+                    statement,
+                    arg_local(*param),
+                    DBLFREE_UNANCHORED_UNKNOWN_POINTEE,
+                    Some(*param),
+                    Some(path.clone()),
+                );
+            }
             continue;
         };
         for target in &targets {
             // The callee may have replaced the field with a value the caller
-            // cannot name: identity is lost (coverage), never guessed.
+            // cannot name: identity is lost only when the target actually
+            // carried a tracked allocation token (coverage), never guessed.
+            let had_token = merged.tokens_of(target).is_some();
             merged.forget(target);
-            record_unanchored(
-                ctx,
-                block,
-                statement,
-                target.0,
-                DBLFREE_UNANCHORED_UNKNOWN_EFFECTIVE_VALUE,
-            );
+            if had_token {
+                record_unanchored(
+                    ctx,
+                    block,
+                    statement,
+                    target.0,
+                    DBLFREE_UNANCHORED_UNKNOWN_EFFECTIVE_VALUE,
+                    None,
+                    Some(path.clone()),
+                );
+            }
         }
     }
 
@@ -6042,6 +6340,8 @@ fn apply_parameter_effects(
                         statement,
                         place.local(),
                         DBLFREE_UNANCHORED_UNKNOWN_POINTEE,
+                    Some(*param),
+                    Some(path.clone()),
                     ),
                 },
                 None => record_unanchored(
@@ -6050,6 +6350,8 @@ fn apply_parameter_effects(
                     statement,
                     arg_local(*param),
                     DBLFREE_UNANCHORED_UNKNOWN_POINTEE,
+                Some(*param),
+                Some(path.clone()),
                 ),
             },
         }
@@ -6075,13 +6377,27 @@ fn apply_parameter_effects(
                     Some(fact) => {
                         ctx.facts.field_accesses.insert(fact);
                     }
-                    None => record_unanchored(
-                        ctx,
-                        block,
-                        statement,
-                        place.local(),
-                        DBLFREE_UNANCHORED_UNKNOWN_POINTEE,
-                    ),
+                    None => match alias_passed_field_keys(
+                        func,
+                        place,
+                        path,
+                        pointee_aliases.get(&block),
+                    ) {
+                        Some(facts) => {
+                            for fact in facts {
+                                ctx.facts.field_accesses.insert(fact);
+                            }
+                        }
+                        None => record_unanchored(
+                            ctx,
+                            block,
+                            statement,
+                            place.local(),
+                            DBLFREE_UNANCHORED_UNKNOWN_POINTEE,
+                            Some(*param),
+                            Some(path.clone()),
+                        ),
+                    },
                 },
                 None => record_unanchored(
                     ctx,
@@ -6089,6 +6405,8 @@ fn apply_parameter_effects(
                     statement,
                     arg_local(*param),
                     DBLFREE_UNANCHORED_UNKNOWN_POINTEE,
+                Some(*param),
+                Some(path.clone()),
                 ),
             },
         }
@@ -6113,10 +6431,13 @@ fn collect_pointee_aliases(
     func: &MirFunction,
     facts: &mut ReleaseFacts,
     strings: &HashSet<usize>,
-) -> BTreeSet<(BlockId, usize, LocalId)> {
+) -> (
+    BTreeSet<(BlockId, usize, LocalId)>,
+    HashMap<BlockId, HashMap<PlaceKey, BTreeSet<PointeeOrigin>>>,
+) {
     let mut covered: BTreeSet<(BlockId, usize, LocalId)> = BTreeSet::new();
     if func.pointer_params.is_empty() {
-        return covered;
+        return (covered, HashMap::new());
     }
     let cfg = MirCfg::build(func);
     let block_index: HashMap<usize, usize> = func
@@ -6295,7 +6616,7 @@ fn collect_pointee_aliases(
             }
         }
     }
-    covered
+    (covered, out_states)
 }
 
 /// OGA-DBLFREE release axis: forward fixpoint over the SHIPPING `MirCfg`,
@@ -6313,6 +6634,7 @@ fn analyze_release_linearity(
     emit: bool,
     sites_checked: &mut usize,
     unanchored: &mut BTreeMap<String, usize>,
+    unanchored_details: &mut Vec<(BlockId, usize, LocalId, &'static str, Option<usize>, Option<Vec<String>>)>,
     locations: &mut Vec<(usize, usize)>,
     diagnostics: &mut Vec<GateDiagnostic>,
 ) -> ReleaseFacts {
@@ -6329,7 +6651,7 @@ fn analyze_release_linearity(
     // Recover pointee-field aliases before judging: reads through a copied
     // pointee value are caller memory, and the sites they cover must not be
     // reported as evidence gaps by the intraprocedural pass.
-    let mirrored = collect_pointee_aliases(func, &mut facts, string_types);
+    let (mirrored, pointee_aliases) = collect_pointee_aliases(func, &mut facts, string_types);
     let mut ctx = ReleaseCtx {
         func,
         function: func.name.as_deref().unwrap_or("<anonymous>"),
@@ -6338,6 +6660,7 @@ fn analyze_release_linearity(
         facts: &mut facts,
         string_types,
         unanchored,
+        unanchored_details,
         mirrored_sites: &mirrored,
         seen_unanchored: HashSet::new(),
         seen_sites: HashSet::new(),
@@ -6367,6 +6690,7 @@ fn analyze_release_linearity(
         )
         .collect();
     let pointer_locals = pointer_locals(func);
+    let external_string_locals = external_string_value_locals(func, string_types, summaries);
     let mut worklist: VecDeque<BlockId> = VecDeque::new();
     worklist.push_back(cfg.entry);
     let guard_limit = (func.blocks.len().saturating_mul(64) + 64).max(64);
@@ -6828,6 +7152,14 @@ fn analyze_release_linearity(
                             ctx.facts.returns_owned = true;
                         }
                     }
+                    let external_string_return = key.1.is_empty()
+                        && func
+                            .return_type
+                            .is_some_and(|ty| string_types.contains(&ty.0))
+                        && external_string_locals.contains(&key.0);
+                    if external_string_return {
+                        ctx.facts.returns_owned = true;
+                    }
                 }
             } else if let Terminator::Return {
                 value: Some(Operand::Constant(_, Constant::String(_))),
@@ -6883,6 +7215,8 @@ fn analyze_release_linearity(
                                 idx,
                                 place.local(),
                                 DBLFREE_UNANCHORED_UNKNOWN_CALLEE,
+                            None,
+                            None,
                             );
                         }
                     }
@@ -6988,6 +7322,45 @@ fn analyze_release_linearity(
                         continue;
                     }
                     if summary.accessed_params.contains(&arg_index) {
+                        // A local that mirrors a field of one of this function's
+                        // own reference parameters is caller memory, not a
+                        // frame-local handle: the callee's whole-parameter access
+                        // is already carried by this function's summary (reading
+                        // the field recorded `Param(n)` as accessed). Judging the
+                        // local root here can only manufacture an evidence gap.
+                        let aliased_origins = place_key(func, &place)
+                            .and_then(|key| {
+                                pointee_aliases
+                                    .get(&b)
+                                    .and_then(|state| state.get(&key))
+                                    .cloned()
+                            });
+                        let inherent_pointee_alias =
+                            aliased_origins.as_ref().is_some_and(|origins| {
+                                !origins.is_empty()
+                                    && origins.iter().all(|(param, _)| {
+                                        *param < func.param_count
+                                            && func.pointer_params.contains(param)
+                                    })
+                            });
+                        if inherent_pointee_alias {
+                            // The skipped whole-parameter access still reaches a
+                            // caller-visible field path when the argument copies
+                            // that field. Carry the field path (not the whole
+                            // parameter) into this function's summary so the
+                            // caller judges the released field. A whole-pointee
+                            // alias (`path` empty) is left alone: it names the
+                            // root, not a field, and widening it only adds
+                            // unanchored root sites.
+                            if let Some(origins) = aliased_origins {
+                                for (param, path) in origins {
+                                    if !path.is_empty() {
+                                        ctx.facts.field_accesses.insert((param, path));
+                                    }
+                                }
+                            }
+                            continue;
+                        }
                         judge_released_access(&merged, &place, b, idx, &mut ctx);
                     }
                     if summary.consumed_params.contains(&arg_index) {
@@ -6997,7 +7370,17 @@ fn analyze_release_linearity(
                 // Caller-visible pointee effects: what the callee stores into
                 // or releases through a reference argument reaches the caller's
                 // places, which is where the pointee identity is known.
-                apply_parameter_effects(&mut merged, func, sym, summary, term, b, idx, &mut ctx);
+                apply_parameter_effects(
+                    &mut merged,
+                    func,
+                    sym,
+                    summary,
+                    term,
+                    b,
+                    idx,
+                    &pointee_aliases,
+                    &mut ctx,
+                );
             } else if !DBLFREE_ACCESS_SYMBOLS.contains(&sym) {
                 // A declared extern without a summary: the analysis cannot say
                 // what the callee does with a pointer argument. Reported as
@@ -7014,6 +7397,8 @@ fn analyze_release_linearity(
                                 idx,
                                 place.local(),
                                 DBLFREE_UNANCHORED_UNKNOWN_CALLEE,
+                            None,
+                            None,
                             );
                         }
                     }
@@ -7059,6 +7444,7 @@ fn compute_release_summaries(funcs: &[MirFunction]) -> HashMap<String, CalleeSum
             };
             let mut sites = 0usize;
             let mut unanchored = BTreeMap::new();
+            let mut unanchored_details = Vec::new();
             let mut locations = Vec::new();
             let mut diagnostics = Vec::new();
             let facts = analyze_release_linearity(
@@ -7068,6 +7454,7 @@ fn compute_release_summaries(funcs: &[MirFunction]) -> HashMap<String, CalleeSum
                 false,
                 &mut sites,
                 &mut unanchored,
+                &mut unanchored_details,
                 &mut locations,
                 &mut diagnostics,
             );
@@ -7328,44 +7715,87 @@ impl OwnershipForward {
             }
         }
 
+        /// Does the borrowed token held by `holders` survive a path from
+        /// `start` to `target`?
+        ///
+        /// `holders` is a SET because Arena lowers `متغير ر = &متحرك (أ[i])`
+        /// as `%tmp = Borrow(أ[i]); %ر = Copy(%tmp)`: the temporary owns the
+        /// token first and dies at its `StorageDead`, while the named local
+        /// carries the same token onward. Judging only the temporary declared
+        /// a branch-created borrow dead at the join and accepted a conflicting
+        /// store afterwards (safety gap). Copy/Move assignments to a holder
+        /// therefore extend the holder set, and any assignment that overwrites
+        /// a holder (or ends its storage) removes it.
+        ///
+        /// Returns `Some((reaches, holders_at_target))`; the holder set is the
+        /// union over every path that reaches the target (a token held on ANY
+        /// path can observe the store, so keeping it is the sound choice).
         fn block_reaches_without_holder_write(
             func: &MirFunction,
             cfg: &MirCfg,
             start: Location,
             target: Location,
-            holder: LocalId,
-        ) -> Option<bool> {
-            fn instruction_writes_holder(instruction: &Instruction, holder: LocalId) -> bool {
+            holders: &HashSet<LocalId>,
+        ) -> Option<(bool, HashSet<LocalId>)> {
+            fn apply_instruction(instruction: &Instruction, holders: &mut HashSet<LocalId>) {
                 match instruction {
-                    Instruction::Assign(destination, Rvalue::Use(_, Operand::Copy(_, source)))
-                        if destination.is_simple()
-                            && destination.local() == holder
-                            && source.is_simple()
-                            && source.local() == holder =>
+                    // `%dst = Copy(%src)` keeps the token in both locals;
+                    // `%dst = Move(%src)` transfers it. Copying anything else
+                    // into a holder overwrites (kills) it.
+                    Instruction::Assign(destination, Rvalue::Use(_, operand))
+                        if destination.is_simple() =>
                     {
-                        false
+                        let dest = destination.local();
+                        match operand {
+                            Operand::Copy(_, source) if source.is_simple() => {
+                                let source = source.local();
+                                if holders.contains(&source) {
+                                    holders.insert(dest);
+                                } else {
+                                    holders.remove(&dest);
+                                }
+                            }
+                            Operand::Move(_, source) if source.is_simple() => {
+                                let source = source.local();
+                                if holders.contains(&source) {
+                                    holders.insert(dest);
+                                    holders.remove(&source);
+                                } else {
+                                    holders.remove(&dest);
+                                }
+                            }
+                            _ => {
+                                holders.remove(&dest);
+                            }
+                        }
                     }
-                    Instruction::Assign(place, _) => place.is_simple() && place.local() == holder,
+                    // Any other assignment to a holder ends the token.
+                    Instruction::Assign(place, _) if place.is_simple() => {
+                        holders.remove(&place.local());
+                    }
+                    // A new storage epoch cannot carry a previous token.
                     Instruction::StorageLive(local) | Instruction::StorageDead(local) => {
-                        *local == holder
+                        holders.remove(local);
                     }
-                    _ => false,
+                    _ => {}
                 }
             }
 
-            fn terminator_writes_holder(terminator: &Terminator, holder: LocalId) -> bool {
-                matches!(
-                    terminator,
-                    Terminator::Call {
-                        destination: Some((place, _)),
-                        ..
-                    } if place.is_simple() && place.local() == holder
-                )
+            fn apply_terminator(terminator: &Terminator, holders: &mut HashSet<LocalId>) {
+                if let Terminator::Call {
+                    destination: Some((place, _)),
+                    ..
+                } = terminator
+                {
+                    if place.is_simple() {
+                        holders.remove(&place.local());
+                    }
+                }
             }
 
             if start.block == target.block {
                 if start.statement >= target.statement {
-                    return Some(false);
+                    return Some((false, holders.clone()));
                 }
                 let Some(block) = func.blocks.iter().find(|block| block.id == start.block) else {
                     return None;
@@ -7373,19 +7803,18 @@ impl OwnershipForward {
                 let instructions = block
                     .instructions
                     .get(start.statement + 1..target.statement)?;
-                return Some(
-                    !instructions
-                        .iter()
-                        .any(|instruction| instruction_writes_holder(instruction, holder)),
-                );
+                let mut holders = holders.clone();
+                for instruction in instructions {
+                    apply_instruction(instruction, &mut holders);
+                }
+                return Some((!holders.is_empty(), holders));
             }
 
-            let mut visited = HashSet::new();
-            let mut pending = vec![(start.block, start.statement + 1)];
-            while let Some((block_id, first_statement)) = pending.pop() {
-                if !visited.insert((block_id, first_statement)) {
-                    continue;
-                }
+            let mut visited: HashSet<(BlockId, usize, Vec<LocalId>)> = HashSet::new();
+            let mut at_target: HashSet<LocalId> = HashSet::new();
+            let mut reached = false;
+            let mut pending = vec![(start.block, start.statement + 1, holders.clone())];
+            while let Some((block_id, first_statement, mut holders)) = pending.pop() {
                 let Some(block) = func.blocks.iter().find(|block| block.id == block_id) else {
                     return None;
                 };
@@ -7394,17 +7823,28 @@ impl OwnershipForward {
                 } else {
                     block.instructions.len()
                 };
+                if first_statement > last_statement {
+                    continue;
+                }
                 let instructions = block.instructions.get(first_statement..last_statement)?;
-                if instructions
-                    .iter()
-                    .any(|instruction| instruction_writes_holder(instruction, holder))
-                {
+                for instruction in instructions {
+                    apply_instruction(instruction, &mut holders);
+                }
+                if holders.is_empty() {
+                    continue;
+                }
+                let mut key: Vec<LocalId> = holders.iter().copied().collect();
+                key.sort_unstable();
+                if !visited.insert((block_id, first_statement, key)) {
                     continue;
                 }
                 if block_id == target.block {
-                    return Some(true);
+                    reached = true;
+                    at_target.extend(holders);
+                    continue;
                 }
-                if terminator_writes_holder(&block.terminator, holder) {
+                apply_terminator(&block.terminator, &mut holders);
+                if holders.is_empty() {
                     continue;
                 }
                 if let Some(successors) = cfg.succs.get(&block_id) {
@@ -7413,11 +7853,11 @@ impl OwnershipForward {
                             .iter()
                             .copied()
                             .filter(|successor| cfg.reachable.contains(successor))
-                            .map(|successor| (successor, 0)),
+                            .map(|successor| (successor, 0, holders.clone())),
                     );
                 }
             }
-            Some(false)
+            Some((reached, at_target))
         }
 
         fn known_array_length(
@@ -8958,7 +9398,7 @@ impl OwnershipForward {
                         });
                     }
                 }
-                for (borrow_id, borrow) in func.borrows.iter().enumerate() {
+                for (_borrow_id, borrow) in func.borrows.iter().enumerate() {
                     let overlaps =
                         store_overlaps_borrow(func, array_place, store_index, &borrow.place)
                             || nested_lineage.as_ref().is_some_and(|lineages| {
@@ -9001,14 +9441,16 @@ impl OwnershipForward {
                         gaps += 1;
                         continue;
                     };
-                    let borrow_reaches_store = match block_reaches_without_holder_write(
-                        func,
-                        &mir_cfg,
-                        borrow.location,
-                        store,
-                        borrow_holder,
-                    ) {
-                        Some(reaches) => reaches,
+                    let holders: HashSet<LocalId> = HashSet::from([borrow_holder]);
+                    let (borrow_reaches_store, holders_at_store) = match
+                        block_reaches_without_holder_write(
+                            func,
+                            &mir_cfg,
+                            borrow.location,
+                            store,
+                            &holders,
+                        ) {
+                        Some(reached) => reached,
                         None => {
                             if nested_lineage.is_some() {
                                 nested_fact_gap = true;
@@ -9020,16 +9462,25 @@ impl OwnershipForward {
                     if !borrow_reaches_store {
                         continue;
                     }
-                    let live_at_store = match nll.is_live_out_at(borrow_holder, store.block) {
-                        Some(live) => live,
-                        None => {
-                            if nested_lineage.is_some() {
-                                nested_fact_gap = true;
+                    let mut live_at_store = false;
+                    let mut liveness_unknown = false;
+                    for holder in &holders_at_store {
+                        match nll.is_live_out_at(*holder, store.block) {
+                            Some(true) => {
+                                live_at_store = true;
+                                break;
                             }
-                            gaps += 1;
-                            continue;
+                            Some(false) => {}
+                            None => liveness_unknown = true,
                         }
-                    };
+                    }
+                    if !live_at_store && liveness_unknown {
+                        if nested_lineage.is_some() {
+                            nested_fact_gap = true;
+                        }
+                        gaps += 1;
+                        continue;
+                    }
                     if live_at_store {
                         if nested_lineage.is_some() {
                             nested_fact_borrow_conflict = true;
@@ -9302,45 +9753,58 @@ impl OwnershipForward {
                         block: site.0,
                         statement: site.1,
                     };
-                    match block_reaches_without_holder_write(
-                        func,
-                        &mir_cfg,
-                        borrow.location,
-                        store,
-                        borrow_holder,
-                    ) {
-                        Some(false) => continue,
-                        Some(true) => {}
+                    let holders: HashSet<LocalId> = HashSet::from([borrow_holder]);
+                    let (borrow_reaches_store, holders_at_store) = match
+                        block_reaches_without_holder_write(
+                            func,
+                            &mir_cfg,
+                            borrow.location,
+                            store,
+                            &holders,
+                        ) {
+                        Some(reached) => reached,
                         None => {
                             uncertain
                                 .get_or_insert_with(|| format!("borrow of {:?}", borrow.place));
                             continue;
+                        }
+                    };
+                    if !borrow_reaches_store {
+                        continue;
+                    }
+                    let mut live_at_store = false;
+                    let mut liveness_unknown = false;
+                    for holder in &holders_at_store {
+                        match nll.is_live_out_at(*holder, site.0) {
+                            Some(true) => {
+                                live_at_store = true;
+                                break;
+                            }
+                            Some(false) => {}
+                            None => liveness_unknown = true,
                         }
                     }
-                    match nll.is_live_out_at(borrow_holder, site.0) {
-                        Some(false) => continue,
-                        Some(true) => {
-                            violations += 1;
-                            borrow_conflicts += 1;
-                            form2_violations += 1;
-                            diagnostics.push(GateDiagnostic {
-                                code: OGA_ELEMENT_BORROW_CONFLICT.to_string(),
-                                message: format!(
-                                    "projected field store at {} conflicts with live borrow of {:?}",
-                                    fact.location.describe_ar(),
-                                    borrow.place
-                                ),
-                                location: None,
-                                provenance: None,
-                            });
-                            conflicted = true;
-                            break;
-                        }
-                        None => {
-                            uncertain
-                                .get_or_insert_with(|| format!("borrow of {:?}", borrow.place));
-                            continue;
-                        }
+                    if !live_at_store && liveness_unknown {
+                        uncertain
+                            .get_or_insert_with(|| format!("borrow of {:?}", borrow.place));
+                        continue;
+                    }
+                    if live_at_store {
+                        violations += 1;
+                        borrow_conflicts += 1;
+                        form2_violations += 1;
+                        diagnostics.push(GateDiagnostic {
+                            code: OGA_ELEMENT_BORROW_CONFLICT.to_string(),
+                            message: format!(
+                                "projected field store at {} conflicts with live borrow of {:?}",
+                                fact.location.describe_ar(),
+                                borrow.place
+                            ),
+                            location: None,
+                            provenance: None,
+                        });
+                        conflicted = true;
+                        break;
                     }
                 }
                 if conflicted {
@@ -11579,6 +12043,7 @@ impl OwnershipForward {
         let mut locations: Vec<(usize, usize)> = Vec::new();
         let mut diagnostics: Vec<GateDiagnostic> = Vec::new();
         let mut unanchored_reasons: BTreeMap<String, usize> = BTreeMap::new();
+        let mut unanchored_details: Vec<(BlockId, usize, LocalId, &'static str, Option<usize>, Option<Vec<String>>)> = Vec::new();
 
         let props = &self.input.type_props;
         // Interprocedural release contracts (parameters consumed/accessed,
@@ -11606,6 +12071,7 @@ impl OwnershipForward {
                 true,
                 &mut sites_checked,
                 &mut unanchored_reasons,
+                &mut unanchored_details,
                 &mut locations,
                 &mut diagnostics,
             );
@@ -11664,6 +12130,7 @@ impl OwnershipForward {
             violation_count: violations,
             unanchored_count,
             unanchored_reasons,
+            unanchored_details,
             locations,
             diagnostics,
         }
@@ -11746,6 +12213,7 @@ impl OwnershipForward {
             dblfree_locations: Vec::new(),
             dblfree_unanchored_count: 0,
             dblfree_unanchored_reasons: BTreeMap::new(),
+            dblfree_unanchored_details: Vec::new(),
             snapshot: None,
             snapshot_place_rows: 0,
             snapshot_borrow_rows: 0,
@@ -12093,6 +12561,7 @@ impl OwnershipForward {
         let dblfree_locations = dbl.locations;
         let dblfree_unanchored_count = dbl.unanchored_count;
         let dblfree_unanchored_reasons = dbl.unanchored_reasons;
+        let dblfree_unanchored_details = dbl.unanchored_details;
 
         // ── 5. P1-C derived evidence (connection without authority) ──
         // The snapshot is computed from the VERY shipping `mir_functions`
@@ -12150,6 +12619,7 @@ impl OwnershipForward {
             dblfree_locations,
             dblfree_unanchored_count,
             dblfree_unanchored_reasons,
+            dblfree_unanchored_details,
             snapshot,
             snapshot_place_rows,
             snapshot_borrow_rows,
@@ -14831,9 +15301,73 @@ mod tests {
     }
 
     #[test]
-    fn ac_drop_unknown_call_result_is_not_exempt_missing_drop_reported() {
+    fn ac_drop_narrowed_unknown_call_result_is_fail_closed() {
+        // AO-DROP-SHALLOW-FIELD-READ narrows the Unknown exemption to shallow
+        // field reads (and `shahin_array_get`). This cell proves the narrowing
+        // is fail-closed: an Unknown-typed local initialized ONLY by an owning
+        // call result (no field read, no `shahin_array_get`) is NOT exempt, so
+        // removing its drop must still raise OGA-DROP-MISSING-DROP and Reject.
         let (input, mut mir) = golden_drive("دالة foo() { متغير س = bar(); }");
-        let fi = drop_func_idx(&mir, "ac_drop_unknown_call_result");
+        let fi = drop_func_idx(&mir, "ac_drop_narrowed_unknown_call_result");
+
+        // Pin the mechanism, not just the verdict: the governed local must be
+        // the Unknown type and its only initialization must be an owning call.
+        let mut target: Option<usize> = None;
+        for (local_id, decl) in mir[fi].locals.iter().enumerate() {
+            let props = input.type_props.get(decl.ty.0);
+            let is_unknown_type = props.is_copy
+                && props.is_move
+                && props.is_drop
+                && props.is_trivial
+                && !props.is_zero_sized;
+            if !is_unknown_type {
+                continue;
+            }
+            let mut owning_call = false;
+            let mut shallow_read = false;
+            for block in &mir[fi].blocks {
+                for instruction in &block.instructions {
+                    if let Instruction::Assign(place, rvalue) = instruction {
+                        if place.local() == local_id && place.projection().is_empty() {
+                            if matches!(rvalue, Rvalue::FieldAccess { .. }) {
+                                shallow_read = true;
+                            }
+                        }
+                    }
+                }
+                if let Terminator::Call {
+                    func: call_func,
+                    destination: Some((place, _)),
+                    ..
+                } = &block.terminator
+                {
+                    if place.local() == local_id {
+                        let array_get = matches!(
+                            call_func,
+                            Operand::Constant(_, Constant::String(symbol))
+                                if symbol == "shahin_array_get"
+                        );
+                        if array_get {
+                            shallow_read = true;
+                        } else {
+                            owning_call = true;
+                        }
+                    }
+                }
+            }
+            if owning_call && !shallow_read {
+                target = Some(local_id);
+                break;
+            }
+        }
+        let local = target.expect(
+            "the fixture must contain an Unknown-typed local initialized only by an owning call result",
+        );
+        assert!(
+            local < mir[fi].locals.len(),
+            "the governed local must be a real local: {local}"
+        );
+
         mir[fi].drop_records.clear();
         for b in &mut mir[fi].blocks {
             b.instructions
@@ -14847,9 +15381,13 @@ mod tests {
                 .diagnostics
                 .iter()
                 .any(|d| d.code == OGA_DROP_MISSING_DROP),
-            "an Unknown-typed local initialized by a call result must be reported as missing drop"
+            "an Unknown-typed local initialized by an owning call result must be reported as missing drop"
         );
-        assert_eq!(report.verdict, GateVerdict::Reject);
+        assert_eq!(
+            report.verdict,
+            GateVerdict::Reject,
+            "the narrowed Unknown handling must be fail-closed"
+        );
         assert_eq!(report.verdict, overall_verdict(&report.obligations));
     }
 
@@ -16116,40 +16654,6 @@ mod tests {
             "the Failed reason must cite the violation count, got {:?}",
             df.reason
         );
-    }
-
-    /// AO-SH-OWNSEC-S6-PROJECTION-GUARD-01, narrowed by
-    /// AO-PROJECTION-MOVE-CARRIER-01 and 29-C: this asserts rejection for the
-    /// shapes the carrier still refuses — a projected move whose origin is a
-    /// depth-2 path and is NOT consumed by a binding (a return, `ارجع ن.داخلي.حقل`:
-    /// no #32 temp carrier exists on that path, so `consuming_transfer` still
-    /// rules and the intermediate field's destroy covers the moved cell) — and
-    /// an element projection (the backend nulls `Field` paths only,
-    /// `mir_to_ir.rs:3501`). A depth-1 field move and a depth-2 BIND are no
-    /// longer rejections; see `assert_partial_move_supported_after_elaboration`
-    /// and `projection_move_nested_leaf_bind_is_carried_by_the_temp`.
-    ///
-    /// Lowering produced at least one projected-move rejection diagnostic, so no
-    /// executable is emitted (the lowering-diagnostics channel is fatal in the
-    /// production pipeline: `main.rs:1233`, and again at `main.rs:1254-1263` even
-    /// under `--force`).
-    fn assert_projection_move_rejected(source: &str, label: &str) {
-        let (_input, _mir, errors) = golden_drive_ex(source);
-        assert!(
-            !errors.is_empty(),
-            "{label}: a projected move must not compile — expected lowering errors, got none"
-        );
-        assert!(
-            errors
-                .iter()
-                .any(|e| e.contains("projection move") || e.contains("نقل من حقل")),
-            "{label}: expected a projection-move rejection diagnostic, got {:?}",
-            errors
-        );
-        // Absence of executable generation: the rejection is a lowering error
-        // returned by `generate_mir`; the production pipeline aborts on any
-        // such error before IR/executable emission. Asserting the diagnostic
-        // (not merely a runtime non-crash) is the contract under Option A.
     }
 
     /// Scheduled destroys (`Instruction::Drop`) of a MIR module.
@@ -19197,6 +19701,532 @@ mod tests {
         );
     }
 
+    #[test]
+    fn dblfree_pointee_field_write_passes_through_reference_parameter() {
+        // main → مرر(&س, هـ) → خزن(ص, هـ): the leaf write through its reference
+        // parameter is carried by the middle summary and reaches main's `س.ع`.
+        let leaf = {
+            let mut f = named(
+                pointee_fn(vec![field_store_block(0, 0, 0, 1, 1), ret_block(1)], 2),
+                "خزن",
+            );
+            f.param_count = 2;
+            f
+        };
+        let mid = {
+            let mut f = named(
+                pointee_fn(vec![call_block(0, "خزن", &[0, 1], 1), ret_block(1)], 2),
+                "مرر",
+            );
+            f.param_count = 2;
+            f
+        };
+        let caller = named(
+            field_fn(
+                vec![
+                    alloc_block(0, 1, 1),
+                    borrow_block(1, 2, 0, 2),
+                    call_block(2, "مرر", &[2, 1], 3),
+                    release_block(3, 1, 4),
+                    free_field_block(4, 0, 0, 5),
+                    ret_block(5),
+                ],
+                3,
+            ),
+            "main",
+        );
+
+        let report = release_report_many(vec![leaf, mid, caller]);
+
+        assert_eq!(report.dblfree_violation_count, 1);
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.code == OGA_DB_FREE_RELEASE_R1),
+            "expected DBLFREE-RELEASE-R1, got {:?}",
+            report
+                .diagnostics
+                .iter()
+                .map(|d| &d.code)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            report.dblfree_unanchored_count, 0,
+            "the passed-through write composes without unknown-pointee coverage"
+        );
+    }
+
+    #[test]
+    fn dblfree_unknown_pointee_write_passes_through_reference_parameter() {
+        // main → مرر(&س) → محو(ص): the unknown write is passed through the
+        // middle reference parameter and loses main's field token at the top.
+        let leaf = named(
+            pointee_fn(vec![field_store_block(0, 0, 0, 1, 1), ret_block(1)], 2),
+            "محو",
+        );
+        let mid = named(
+            pointee_fn(vec![call_block(0, "محو", &[0], 1), ret_block(1)], 1),
+            "مرر",
+        );
+        let caller = borrow_caller(call_block(3, "مرر", &[2], 4), vec![ret_block(4)], 3);
+
+        let report = release_report_many(vec![leaf, mid, caller]);
+
+        assert_eq!(report.dblfree_violation_count, 0);
+        assert_eq!(report.dblfree_unanchored_count, 1);
+        assert_eq!(
+            report
+                .dblfree_unanchored_reasons
+                .get(DBLFREE_UNANCHORED_UNKNOWN_EFFECTIVE_VALUE),
+            Some(&1)
+        );
+        assert_eq!(dblfree_verdict(&report).status, ObligationStatus::Satisfied);
+    }
+
+    #[test]
+    fn dblfree_unknown_pointee_write_with_no_token_is_not_counted() {
+        // main borrows a struct whose field has no allocation token. The
+        // callee's unknown write cannot lose an identity that does not exist.
+        let leaf = named(
+            pointee_fn(vec![field_store_block(0, 0, 0, 1, 1), ret_block(1)], 2),
+            "محو",
+        );
+        let caller = named(
+            field_fn(
+                vec![
+                    borrow_block(0, 2, 0, 1),
+                    call_block(1, "محو", &[2], 2),
+                    ret_block(2),
+                ],
+                3,
+            ),
+            "main",
+        );
+
+        let report = release_report_many(vec![leaf, caller]);
+
+        assert_eq!(report.dblfree_violation_count, 0);
+        assert_eq!(report.dblfree_unanchored_count, 0);
+        assert_eq!(
+            report
+                .dblfree_unanchored_reasons
+                .get(DBLFREE_UNANCHORED_UNKNOWN_EFFECTIVE_VALUE),
+            None
+        );
+        assert_eq!(dblfree_verdict(&report).status, ObligationStatus::Satisfied);
+    }
+
+    #[test]
+    fn dblfree_external_string_return_anchors_the_call_result() {
+        // A wrapper returning the result of an unknown external call typed as
+        // string owns that result. Its caller gets an anchored token without
+        // any name-based registry entry.
+        let mut producer_block = BasicBlock::new(0);
+        producer_block.instructions.push(Instruction::Assign(
+            Place::local_only(1),
+            Rvalue::Use(
+                DBL_STR_TY,
+                Operand::Constant(DBL_STR_TY, Constant::String(String::new())),
+            ),
+        ));
+        producer_block.terminator = Terminator::Call {
+            func: Operand::Constant(
+                RELEASE_ANALYSIS_TY,
+                Constant::String("خارجي_نص".to_string()),
+            ),
+            args: Vec::new(),
+            destination: Some((Place::local_only(0), 1)),
+            target: 1,
+            unwind: 1,
+            return_type: Some(DBL_STR_TY),
+        };
+        let mut return_block = BasicBlock::new(1);
+        return_block.instructions.push(Instruction::Assign(
+            Place::local_only(1),
+            Rvalue::Use(
+                DBL_STR_TY,
+                Operand::Copy(DBL_STR_TY, Place::local_only(0)),
+            ),
+        ));
+        return_block.terminator = Terminator::Return {
+            value: Some(Operand::Move(DBL_STR_TY, Place::local_only(1))),
+        };
+        let mut producer = named(
+            hand_fn(vec![producer_block, return_block], Vec::new(), Vec::new()),
+            "منتج_نص",
+        );
+        release_locals(&mut producer, 2);
+        producer.locals[0].ty = DBL_STR_TY;
+        producer.locals[1].ty = DBL_STR_TY;
+        producer.return_type = Some(DBL_STR_TY);
+
+        let mut call_block = BasicBlock::new(0);
+        call_block.terminator = Terminator::Call {
+            func: Operand::Constant(
+                RELEASE_ANALYSIS_TY,
+                Constant::String("منتج_نص".to_string()),
+            ),
+            args: Vec::new(),
+            destination: Some((Place::local_only(0), 1)),
+            target: 1,
+            unwind: 1,
+            return_type: Some(DBL_STR_TY),
+        };
+        let mut reader = BasicBlock::new(1);
+        reader.terminator = Terminator::Call {
+            func: Operand::Constant(
+                RELEASE_ANALYSIS_TY,
+                Constant::String("shahin_string_to_number".to_string()),
+            ),
+            args: vec![Operand::Copy(RELEASE_ANALYSIS_TY, Place::local_only(0))],
+            destination: Some((Place::local_only(2), 2)),
+            target: 2,
+            unwind: 2,
+            return_type: Some(RELEASE_ANALYSIS_TY),
+        };
+        let mut caller = hand_fn(
+            vec![call_block, reader, release_block(2, 0, 3), ret_block(3)],
+            Vec::new(),
+            Vec::new(),
+        );
+        release_locals(&mut caller, 3);
+        let caller = named(caller, "main");
+
+        let report = release_report_many(vec![producer, caller]);
+
+        assert_eq!(report.dblfree_violation_count, 0);
+        assert_eq!(report.dblfree_unanchored_count, 0);
+        assert_eq!(
+            report.dblfree_sites_checked, 2,
+            "the string reader and the release are both judged"
+        );
+        assert_eq!(dblfree_verdict(&report).status, ObligationStatus::Satisfied);
+    }
+
+    #[test]
+    fn dblfree_external_string_passed_through_copies_anchors_without_registry_name() {
+        // A wrapper calls an unknown external function typed as string, passes
+        // the result through several local copies, and returns the last copy.
+        // The result is still owned without any wrapper name in the registry.
+        let wrapper_name = "غلاف_يمرر_نص";
+        assert!(!DBLFREE_STRING_ALLOC_SYMBOLS.contains(&wrapper_name));
+        assert!(!DBLFREE_STRING_ALLOC_SYMBOLS.contains(&"خارجي_نص"));
+
+        let mut produce_block = BasicBlock::new(0);
+        // A string constant marks the string TypeId in this hand-built MIR.
+        produce_block.instructions.push(Instruction::Assign(
+            Place::local_only(1),
+            Rvalue::Use(
+                DBL_STR_TY,
+                Operand::Constant(DBL_STR_TY, Constant::String(String::new())),
+            ),
+        ));
+        produce_block.terminator = Terminator::Call {
+            func: Operand::Constant(
+                RELEASE_ANALYSIS_TY,
+                Constant::String("خارجي_نص".to_string()),
+            ),
+            args: Vec::new(),
+            destination: Some((Place::local_only(0), 1)),
+            target: 1,
+            unwind: 1,
+            return_type: Some(DBL_STR_TY),
+        };
+        let mut copy_block = BasicBlock::new(1);
+        for (dest, src) in [(1, 0), (2, 1), (3, 2)] {
+            copy_block.instructions.push(Instruction::Assign(
+                Place::local_only(dest),
+                Rvalue::Use(
+                    DBL_STR_TY,
+                    Operand::Copy(DBL_STR_TY, Place::local_only(src)),
+                ),
+            ));
+        }
+        copy_block.terminator = Terminator::Return {
+            value: Some(Operand::Move(DBL_STR_TY, Place::local_only(3))),
+        };
+        let mut wrapper = named(
+            hand_fn(vec![produce_block, copy_block], Vec::new(), Vec::new()),
+            wrapper_name,
+        );
+        release_locals(&mut wrapper, 4);
+        for local in &mut wrapper.locals[0..4] {
+            local.ty = DBL_STR_TY;
+        }
+        wrapper.return_type = Some(DBL_STR_TY);
+
+        let mut call_block = BasicBlock::new(0);
+        call_block.terminator = Terminator::Call {
+            func: Operand::Constant(
+                RELEASE_ANALYSIS_TY,
+                Constant::String(wrapper_name.to_string()),
+            ),
+            args: Vec::new(),
+            destination: Some((Place::local_only(0), 1)),
+            target: 1,
+            unwind: 1,
+            return_type: Some(DBL_STR_TY),
+        };
+        let mut reader = BasicBlock::new(1);
+        reader.terminator = Terminator::Call {
+            func: Operand::Constant(
+                RELEASE_ANALYSIS_TY,
+                Constant::String("shahin_string_to_number".to_string()),
+            ),
+            args: vec![Operand::Copy(RELEASE_ANALYSIS_TY, Place::local_only(0))],
+            destination: Some((Place::local_only(2), 2)),
+            target: 2,
+            unwind: 2,
+            return_type: Some(RELEASE_ANALYSIS_TY),
+        };
+        let mut caller = hand_fn(
+            vec![call_block, reader, release_block(2, 0, 3), ret_block(3)],
+            Vec::new(),
+            Vec::new(),
+        );
+        release_locals(&mut caller, 3);
+        let caller = named(caller, "main");
+
+        let report = release_report_many(vec![wrapper, caller]);
+
+        assert_eq!(report.dblfree_violation_count, 0);
+        assert_eq!(
+            report.dblfree_unanchored_count, 0,
+            "reasons={:?} details={:?}",
+            report.dblfree_unanchored_reasons,
+            report.dblfree_unanchored_details
+        );
+        assert_eq!(
+            report.dblfree_sites_checked, 2,
+            "the string reader and the release of the wrapper result are judged"
+        );
+        assert_eq!(dblfree_verdict(&report).status, ObligationStatus::Satisfied);
+    }
+
+    #[test]
+    fn dblfree_aliased_parameter_field_argument_skips_whole_param_access_gap() {
+        // `غلاف(&س): ل = ص.ع; اقرأ(ل)` — `ل` copies a field of the reference
+        // parameter, so it is caller memory. The callee's whole-parameter
+        // access is carried by the summary; the local root is not judged and
+        // must not manufacture a `no-allocator-anchor` coverage gap.
+        let callee = named(
+            pointee_fn(vec![deref_read_block(0, 0, 1, 1), ret_block(1)], 2),
+            "اقرا_حقل",
+        );
+        let mut wrapper_block = BasicBlock::new(0);
+        wrapper_block
+            .instructions
+            .push(Instruction::Assign(
+                Place::local_only(1),
+                Rvalue::FieldAccess {
+                    result_ty: RELEASE_ANALYSIS_TY,
+                    object: Operand::Copy(RELEASE_ANALYSIS_TY, Place::local_only(0)),
+                    field: "ع".to_string(),
+                    struct_type: "صندوق".to_string(),
+                },
+            ));
+        wrapper_block.terminator = Terminator::Call {
+            func: Operand::Constant(
+                RELEASE_ANALYSIS_TY,
+                Constant::String("اقرا_حقل".to_string()),
+            ),
+            args: vec![Operand::Copy(RELEASE_ANALYSIS_TY, Place::local_only(1))],
+            destination: None,
+            target: 1,
+            unwind: 1,
+            return_type: None,
+        };
+        let mut wrapper = named(
+            field_fn(vec![wrapper_block, ret_block(1)], 2),
+            "غلاف_حقل",
+        );
+        wrapper.param_count = 1;
+        wrapper.pointer_params = vec![0];
+
+        let report = release_report_many(vec![callee, wrapper]);
+
+        assert_eq!(report.dblfree_violation_count, 0);
+        assert_eq!(
+            report.dblfree_unanchored_count, 0,
+            "the aliased argument is caller memory, not an unanchored local: {:?}",
+            report.dblfree_unanchored_reasons
+        );
+        assert_eq!(
+            report
+                .dblfree_unanchored_reasons
+                .get(DBLFREE_UNANCHORED_NO_ANCHOR),
+            None
+        );
+        assert_eq!(dblfree_verdict(&report).status, ObligationStatus::Satisfied);
+    }
+
+    #[test]
+    fn dblfree_released_handle_accessed_via_aliased_field_argument_is_release_u1() {
+        // main frees `س.ع`, then calls `اقرأ(&س)`. `اقرأ` mirrors `*ص`, copies
+        // field `ع` into a local, passes that local to `استعمل`, and also reads
+        // the handle through the same alias. The call argument's whole-parameter
+        // judgement is skipped, but reading the released handle through the
+        // reference parameter is still rejected as DBLFREE-RELEASE-U1 at main.
+        let leaf = named(
+            pointee_fn(vec![deref_read_block(0, 0, 1, 1), ret_block(1)], 2),
+            "استعمل",
+        );
+        let mid = named(
+            pointee_fn(
+                vec![
+                    deref_read_block(0, 0, 1, 1),
+                    field_load_block(1, 2, 1, "ع", 2),
+                    call_block(2, "استعمل", &[2], 3),
+                    deref_read_block(3, 2, 3, 4),
+                    ret_block(4),
+                ],
+                3,
+            ),
+            "اقرأ",
+        );
+        let caller = named(
+            field_fn(
+                vec![
+                    alloc_block(0, 1, 1),
+                    field_store_block(1, 0, 0, 1, 2),
+                    borrow_block(2, 2, 0, 3),
+                    release_block(3, 1, 4),
+                    call_block(4, "اقرأ", &[2], 5),
+                    ret_block(5),
+                ],
+                3,
+            ),
+            "main",
+        );
+
+        let report = release_report_many(vec![leaf, mid, caller]);
+
+        assert_eq!(report.dblfree_violation_count, 1);
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.code == OGA_DB_FREE_RELEASE_U1),
+            "expected DBLFREE-RELEASE-U1, got {:?}",
+            report
+                .diagnostics
+                .iter()
+                .map(|d| &d.code)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(report.dblfree_unanchored_count, 0);
+        assert_eq!(dblfree_verdict(&report).status, ObligationStatus::Failed);
+    }
+
+    #[test]
+    fn dblfree_released_handle_accessed_through_passed_aliased_field_is_release_u1() {
+        // Pre-registered probe (AO-DBLFREE-ALIAS-EFFECT-PASSTHROUGH-01):
+        // main frees `س.ع`, then calls `اقرأ(&س)`. `اقرأ` mirrors `*ص`, copies
+        // field `ع` into `م`, and passes `م` to `استعمل`. The leaf reads
+        // through its parameter; the hidden access must reach main and be
+        // rejected as DBLFREE-RELEASE-U1, with no coverage gap.
+        let leaf = named(
+            pointee_fn(vec![deref_read_block(0, 0, 1, 1), ret_block(1)], 2),
+            "استعمل",
+        );
+        let mid = named(
+            pointee_fn(
+                vec![
+                    deref_read_block(0, 0, 1, 1),
+                    field_load_block(1, 2, 1, "ع", 2),
+                    call_block(2, "استعمل", &[2], 3),
+                    ret_block(3),
+                ],
+                3,
+            ),
+            "اقرأ",
+        );
+        let caller = named(
+            field_fn(
+                vec![
+                    alloc_block(0, 1, 1),
+                    field_store_block(1, 0, 0, 1, 2),
+                    borrow_block(2, 2, 0, 3),
+                    release_block(3, 1, 4),
+                    call_block(4, "اقرأ", &[2], 5),
+                    ret_block(5),
+                ],
+                3,
+            ),
+            "main",
+        );
+
+        let report = release_report_many(vec![leaf, mid, caller]);
+
+        assert_eq!(report.dblfree_violation_count, 1);
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.code == OGA_DB_FREE_RELEASE_U1),
+            "expected DBLFREE-RELEASE-U1, got {:?}",
+            report
+                .diagnostics
+                .iter()
+                .map(|d| &d.code)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            report.dblfree_unanchored_count, 0,
+            "reasons={:?} details={:?}",
+            report.dblfree_unanchored_reasons,
+            report.dblfree_unanchored_details
+        );
+        assert_eq!(dblfree_verdict(&report).status, ObligationStatus::Failed);
+    }
+
+    #[test]
+    fn dblfree_live_handle_accessed_through_passed_aliased_field_is_accept() {
+        // Positive control for the probe above: the same chain without the
+        // release stays Accept with no violation and no coverage gap.
+        let leaf = named(
+            pointee_fn(vec![deref_read_block(0, 0, 1, 1), ret_block(1)], 2),
+            "استعمل",
+        );
+        let mid = named(
+            pointee_fn(
+                vec![
+                    deref_read_block(0, 0, 1, 1),
+                    field_load_block(1, 2, 1, "ع", 2),
+                    call_block(2, "استعمل", &[2], 3),
+                    ret_block(3),
+                ],
+                3,
+            ),
+            "اقرأ",
+        );
+        let caller = named(
+            field_fn(
+                vec![
+                    alloc_block(0, 1, 1),
+                    field_store_block(1, 0, 0, 1, 2),
+                    borrow_block(2, 2, 0, 3),
+                    call_block(3, "اقرأ", &[2], 4),
+                    ret_block(4),
+                ],
+                3,
+            ),
+            "main",
+        );
+
+        let report = release_report_many(vec![leaf, mid, caller]);
+
+        assert_eq!(report.dblfree_violation_count, 0);
+        assert_eq!(
+            report.dblfree_unanchored_count, 0,
+            "reasons={:?} details={:?}",
+            report.dblfree_unanchored_reasons,
+            report.dblfree_unanchored_details
+        );
+        assert_eq!(dblfree_verdict(&report).status, ObligationStatus::Satisfied);
+    }
+
     // ---- coverage reasons (never a verdict) --------------------------------
 
     #[test]
@@ -19271,6 +20301,54 @@ mod tests {
                     ret_block(3),
                 ],
                 3,
+            ),
+            "main",
+        );
+
+        let report = release_report_many(vec![callee, caller]);
+
+        assert_eq!(report.dblfree_violation_count, 0);
+        assert_eq!(report.dblfree_unanchored_count, 1);
+        assert_eq!(
+            report
+                .dblfree_unanchored_reasons
+                .get(DBLFREE_UNANCHORED_UNKNOWN_POINTEE),
+            Some(&1)
+        );
+    }
+
+    #[test]
+    fn dblfree_pointee_field_access_is_carried_by_summary_not_param_token() {
+        // Reading `ص.ع` through a reference parameter names CALLER memory:
+        // the field access is carried by the summary (`param_field`). The
+        // seeded `Param(0)` token must not also be recorded as a whole-param
+        // access, or the call site judges the untracked pointer argument and
+        // inflates the coverage count (2 instead of 1).
+        let callee = named(
+            pointee_fn(
+                vec![
+                    {
+                        let mut b = BasicBlock::new(0);
+                        b.instructions.push(Instruction::Assign(
+                            Place::local_only(1),
+                            Rvalue::Dereference(
+                                RELEASE_ANALYSIS_TY,
+                                struct_field(0, 0),
+                            ),
+                        ));
+                        b.terminator = Terminator::Goto(1);
+                        b
+                    },
+                    ret_block(1),
+                ],
+                2,
+            ),
+            "اقرأ",
+        );
+        let caller = named(
+            field_fn(
+                vec![call_block(0, "اقرأ", &[1], 1), ret_block(1)],
+                2,
             ),
             "main",
         );
