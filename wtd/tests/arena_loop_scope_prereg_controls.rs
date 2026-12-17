@@ -183,3 +183,26 @@ fn arena_loop_scope_prereg_control_closure_escape_nested_scope() {
     assert!(run.status.success(), "runtime failed: {}", String::from_utf8_lossy(&run.stderr));
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "10");
 }
+
+/// Control: borrow/lifetime state ends at scope exit — a borrow confined to an
+/// inner scope does not dangle, and the original variable stays usable after.
+#[test]
+fn arena_loop_scope_prereg_control_borrow_state_ends_positive() {
+    let source = r#"
+    دالة foo() {
+        متغير س = 5;
+        {
+            متغير ر = &س;
+            اطبع_عدد(*ر);
+        }
+        س = 10;
+        اطبع_عدد(س);
+    }
+    "#;
+    let pass = run_ownership_pass(source);
+    assert!(
+        pass.valid(),
+        "a borrow confined to a scope must end at scope exit with no dangling borrow: {:?}",
+        pass.ctx.diagnostics()
+    );
+}
