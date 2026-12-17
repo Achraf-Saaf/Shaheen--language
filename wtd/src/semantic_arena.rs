@@ -9553,9 +9553,9 @@ impl ArenaVisitor for SemanticArena {
                 if !self.body_guarantees_return_value(arena, body) {
                     self.error(
                         format!(
-                            "الدالة '{}' تعلن نوع الإرجاع {:?} لكن جسمها لا يرجّع قيمة في كل المسارات",
+                            "الدالة '{}' تعلن نوع الإرجاع {} لكن جسمها لا يرجّع قيمة في كل المسارات",
                             self.pool_str(name),
-                            rt_kind
+                            self.arena_type_kind_name(&rt_kind)
                         ),
                         Some(id),
                     );
@@ -10851,7 +10851,7 @@ impl ArenaVisitor for SemanticArena {
                 if !skippable(&dt) && !skippable(&at) && dt != at {
                     self.error(format!(
                         "\u{0646}\u{0648}\u{0639} \u{0642}\u{064a}\u{0645}\u{0629} \u{0627}\u{0644}\u{062d}\u{0627}\u{0644}\u{0629} '{:?}' \u{0644}\u{0627} \u{064a}\u{062a}\u{0637}\u{0627}\u{0628}\u{0642} \u{0645}\u{0639} \u{0646}\u{0648}\u{0639} \u{0627}\u{0644}\u{0645}\u{062d}\u{062f}\u{062f} '{:?}'",
-                        at, dt
+                        self.arena_type_kind_name(&at), self.arena_type_kind_name(&dt)
                     ), Some(a));
                 }
             }
@@ -10995,8 +10995,8 @@ impl ArenaVisitor for SemanticArena {
                         }
                         other => {
                             self.error(format!(
-                                "تعبير 'اذا_دع' يتطلب نوع خيار (Optional) أو نتيجه (Result) وليس {:?}",
-                                other
+                                "تعبير 'اذا_دع' يتطلب نوع خيار (Optional) أو نتيجه (Result) وليس {}",
+                                self.arena_type_kind_name(&other)
                             ), Some(*init));
                             ArenaTypeKind::Unknown
                         }
@@ -11026,7 +11026,7 @@ impl ArenaVisitor for SemanticArena {
                             if !skippable(&dt) && !skippable(&at) && dt != at {
                                 self.error(format!(
                                     "\u{0646}\u{0648}\u{0639} \u{0642}\u{064a}\u{0645}\u{0629} \u{0627}\u{0644}\u{062d}\u{0627}\u{0644}\u{0629} '{:?}' \u{0644}\u{0627} \u{064a}\u{062a}\u{0637}\u{0627}\u{0628}\u{0642} \u{0645}\u{0639} \u{0646}\u{0648}\u{0639} \u{0627}\u{0644}\u{0645}\u{062d}\u{062f}\u{062f} '{:?}'",
-                                    at, dt
+                                    self.arena_type_kind_name(&at), self.arena_type_kind_name(&dt)
                                 ), Some(branch.consequence));
                             }
                         }
@@ -13270,8 +13270,8 @@ impl ArenaVisitor for SemanticArena {
                 } else if *et != elem_type && *et != ArenaTypeKind::Unknown {
                     self.error(
                         format!(
-                            "عناصر المصفوفة يجب أن تكون من نفس النوع، تم العثور على {:?} و {:?}",
-                            elem_type, et
+                            "عناصر المصفوفة يجب أن تكون من نفس النوع، تم العثور على {} و {}",
+                            self.arena_type_kind_name(&elem_type), self.arena_type_kind_name(et)
                         ),
                         Some(e),
                     );
