@@ -59,11 +59,35 @@ fn resolve_llvm_root() -> PathBuf {
         .map(PathBuf::from);
 
     if let Some(root) = from_env {
+        // Detect a stale env var pointing to a non-existent path and clear it.
+        if !root.exists() {
+            println!(
+                "cargo:warning=SHAHIN_LLVM_PREFIX points to a non-existent path '{}'; ignoring stale value and auto-detecting.",
+                root.display()
+            );
+            if let Some(detected) = discover_llvm_root(&manifest_dir()) {
+                return detected;
+            }
+            fail(&format!(
+                "LLVM toolchain not found: SHAHIN_LLVM_PREFIX was stale ('{}'), and auto-detection failed. Expected {} installed here.",
+                root.display(),
+                LLVM_VERSION_HINT
+            ));
+        }
         if root.join("bin").join("lld-link.exe").exists() {
             return root;
         }
+        // The persisted value may be stale (e.g. a removed nested extraction).
+        // Fall back to auto-detection instead of failing hard.
+        println!(
+            "cargo:warning=SHAHIN_LLVM_PREFIX points to a missing toolchain at {}; auto-detecting.",
+            root.display()
+        );
+        if let Some(detected) = discover_llvm_root(&manifest_dir()) {
+            return detected;
+        }
         fail(&format!(
-            "LLVM toolchain not found at '{}': {} does not exist. Expected {} installed here.",
+            "LLVM toolchain not found at '{}': {} does not exist, and auto-detection failed. Expected {} installed here.",
             root.display(),
             root.join("bin").join("lld-link.exe").display(),
             LLVM_VERSION_HINT

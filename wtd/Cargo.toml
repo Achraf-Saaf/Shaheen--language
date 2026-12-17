@@ -22,8 +22,6 @@ description = "Shahin (شاهين) - The Arabic Programming Language Compiler"
 
 # qamar - يعمل مع LLVM 18.1.0
 
-either = "1.9"
-
 serde = { version = "1.0", features = ["derive"] }
 
 serde_json = "1.0"
@@ -31,8 +29,6 @@ serde_json = "1.0"
 tokio = { version = "1.0", features = ["full"] }
 
 lsp-types = "0.95"
-
-async-trait = "0.1"
 
 toml = "0.8"
 
@@ -115,3 +111,9 @@ opt-level = 3
 
 lto = "thin"
 
+
+[lints.rust]
+dead_code = "warn"
+unused = "warn"
+irrefutable_let_patterns = "allow"
+non_snake_case = "allow"

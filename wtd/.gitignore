@@ -1,4 +1,4 @@
-# Rust build
+﻿# Rust build
 target/
 # Cargo.lock - tracked for reproducible builds
 
@@ -71,7 +71,6 @@ CERTIFICATE.md
 
 # Test generated artifacts
 tests/audit/
-tests/golden/e2e/
 tests/reproducers/
 
 # Tests/ownership_*.rs were excluded 2026-08-13 (pre-R4 baseline: 19 failures across
