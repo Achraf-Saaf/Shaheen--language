@@ -205,7 +205,7 @@ fn ao_autoref_does_not_borrow_a_temporary() {
     assert!(
         messages
             .iter()
-            .any(|m| m.contains("عدم تطابق النوع") && m.contains("توقع Ref(")),
+            .any(|m| m.contains("عدم تطابق النوع") && m.contains("توقع &")),
         "the refusal must be the type-mismatch fact, not a silent drop: {:?}",
         messages
     );

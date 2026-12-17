@@ -397,3 +397,37 @@ fn t5_valid_30_program_sample_has_no_false_positives_and_routes_agree() {
         );
     }
 }
+
+#[test]
+fn t5_binary_op_diagnostic_uses_readable_type_names() {
+    // The binary-operation diagnostic must use readable Arabic type names
+    // instead of Debug formatting, e.g. "عدد" not "Number".
+    let errors = shahin::check("متغير أ = 1 + \"نص\";").unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.contains("عدد") && e.contains("نص")),
+        "expected readable type names in diagnostic, got: {:?}",
+        errors
+    );
+}
+
+#[test]
+fn t5_type_mismatch_diagnostic_uses_readable_type_names() {
+    // The type-mismatch diagnostic must use readable Arabic type names.
+    let errors = shahin::check("متغير x: عدد = \"نص\";").unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.contains("نص")),
+        "expected readable type name in diagnostic, got: {:?}",
+        errors
+    );
+}
+
+#[test]
+fn t5_condition_boolean_diagnostic_uses_readable_type_name() {
+    // The condition-boolean diagnostic must use readable Arabic type names.
+    let errors = shahin::check("دالة main() { إذا (42) { ارجع 1 } }").unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.contains("عدد") || e.contains("منطق")),
+        "expected readable type name in diagnostic, got: {:?}",
+        errors
+    );
+}
