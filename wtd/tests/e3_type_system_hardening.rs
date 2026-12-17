@@ -366,14 +366,17 @@ fn e3_c6_inferred_num_add() {
     ok("متغير س = 1 + 2");
 }
 
+// SH-SYNTAX-01 owner decision: `&&`/`||` are NOT adopted. The lexer reads
+// `&&` as two address-of operators (`&`), so the expression is a type error,
+// never a silent acceptance. These cells pin that rejection.
 #[test]
 fn e3_c6_inferred_bool_and() {
-    ok("متغير س = صحيح && خطأ");
+    must_fail("متغير س = صحيح && خطأ", "inferred && not adopted");
 }
 
 #[test]
 fn e3_c6_explicit_bool_and() {
-    ok("متغير س: منطق = صحيح && خطأ");
+    must_fail("متغير س: منطق = صحيح && خطأ", "explicit && not adopted");
 }
 
 #[test]
@@ -423,9 +426,13 @@ fn e3_c8_return_str_concat_ok() {
     ok("دالة foo() -> نص { ارجع \"أ\" + \"ب\" }");
 }
 
+// SH-SYNTAX-01 owner decision: `&&`/`||` are NOT adopted; see the C6 cells.
 #[test]
 fn e3_c8_return_bool_and_ok() {
-    ok("دالة foo() -> منطق { ارجع صحيح && خطأ }");
+    must_fail(
+        "دالة foo() -> منطق { ارجع صحيح && خطأ }",
+        "return && not adopted",
+    );
 }
 
 #[test]

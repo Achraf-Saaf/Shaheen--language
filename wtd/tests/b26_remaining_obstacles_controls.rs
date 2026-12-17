@@ -608,11 +608,29 @@ fn ir_type_findings(ir: &str) -> Vec<String> {
 // ---------------------------------------------------------------------------
 
 fn llc_path() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("clang+llvm-18.1.0-x86_64-pc-windows-msvc")
-        .join("clang+llvm-18.1.0-x86_64-pc-windows-msvc")
-        .join("bin")
-        .join("llc.exe")
+    // The bundled tarball may be extracted either with or without an extra
+    // nesting level. Resolve the layout that actually exists and honour
+    // SHAHIN_LLVM_PREFIX (the same variable `setup_env.ps1` exports), instead
+    // of hard-coding one nesting that made both cells die with
+    // `run llc: Os { code: 3 }`.
+    const DIR: &str = "clang+llvm-18.1.0-x86_64-pc-windows-msvc";
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(prefix) = std::env::var_os("SHAHIN_LLVM_PREFIX") {
+        candidates.push(PathBuf::from(prefix));
+    }
+    candidates.push(root.join(DIR));
+    candidates.push(root.join(DIR).join(DIR));
+    for base in candidates {
+        let llc = base.join("bin").join("llc.exe");
+        if llc.is_file() {
+            return llc;
+        }
+    }
+    panic!(
+        "llc.exe not found: set SHAHIN_LLVM_PREFIX or extract the bundled LLVM (looked in {}/bin and {}/{}/bin)",
+        DIR, DIR, DIR
+    )
 }
 
 fn run_llc(ir: &Path, tag: &str) -> Output {

@@ -49,9 +49,7 @@ fn get_ir_inner(source: &str) -> Result<String, String> {
         &mir_functions,
         "test_module",
         &mut test_arena,
-        &analyzer.get_instantiated_struct_types_snapshot(),
-        &analyzer.get_function_return_types_snapshot(),
-    )
+        &analyzer.get_function_return_types_snapshot())
     .map_err(|error| format!("LLVM generation failed: {error}"))?;
     Ok(ir)
 }

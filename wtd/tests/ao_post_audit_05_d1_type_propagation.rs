@@ -126,7 +126,7 @@ fn prod_ir(source: &str) -> String {
     let source = source.to_owned();
     shahin::with_compiler_stack(move || {
         let (mir, mut sema) = lower_production(&source);
-        generate_ir_from_mir(&mir, "ao05_d1", &mut sema, &HashMap::new(), &HashMap::new())
+        generate_ir_from_mir(&mir, "ao05_d1", &mut sema, &HashMap::new())
             .expect("generate LLVM IR for type-propagation fixture")
     })
 }

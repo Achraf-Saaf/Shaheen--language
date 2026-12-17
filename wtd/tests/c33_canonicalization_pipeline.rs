@@ -219,7 +219,7 @@ fn c33_terminator_normalized() {
     اذا س > 0 { ارجع 1 } وإلا { ارجع 0 }
 }
 "#;
-    let mir = main_mir_canonical(src);
+    let _mir = main_mir_canonical(src);
     // If canonicalization preserved the SwitchInt, it should have proper structure
     // Either way, the function must compile
     assert!(

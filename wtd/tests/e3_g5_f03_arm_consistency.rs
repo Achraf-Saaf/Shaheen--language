@@ -12,8 +12,6 @@
 //!   * result type comes from the ارجع VALUE (incl. narrowed payloads),
 //!     not from the untyped block.
 
-use shahin::intern::{InternPool, SpanTable};
-use shahin::source_manager::FileId;
 
 const SIGN: &str = "e3_g5_f03_arm_consistency";
 

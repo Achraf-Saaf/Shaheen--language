@@ -4,7 +4,7 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::Command;
 
 use shahin::ownership::ParamOwnership;
 use shahin::runtime_abi::{create_default_registry, LlvmType, RuntimeAbiSection};

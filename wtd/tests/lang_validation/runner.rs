@@ -345,9 +345,7 @@ pub fn run_pipeline_stages(r: &mut FeatureResult, source: &str) {
             &mir_functions,
             "test_module",
             &mut test_arena,
-            &analyzer.get_instantiated_struct_types_snapshot(),
-            &analyzer.get_function_return_types_snapshot(),
-        )
+            &analyzer.get_function_return_types_snapshot())
     }));
     match ir_result {
         Ok(Ok(ir)) => {

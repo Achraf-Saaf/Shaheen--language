@@ -19,7 +19,7 @@
 //! `tests/ao_arena_dump_after.rs`).
 
 use shahin::arena_imports::expand_program_imports;
-use shahin::ast::{FunctionStatement, ImportStatement, Statement};
+use shahin::ast::{FunctionStatement, ImportStatement};
 use shahin::compiler_session::CompilerSession;
 use shahin::lexer::Lexer;
 use shahin::normalizer::normalize_program;

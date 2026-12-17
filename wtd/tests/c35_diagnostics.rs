@@ -23,10 +23,8 @@ use shahin::intern::{Arena, InternPool, NodeId, SpanTable};
 use shahin::type_inference::constraint_gen::ConstraintGen;
 use shahin::type_inference::pipeline_bridge::{extract_new_facts, resolve_gen_result};
 use shahin::type_inference::{
-    constraint_generator::shahin_type_to_term,
     diagnostics::{RelatedSpanStyle, SemanticClassification, TypeDiagnostic, TypeDiagnosticCode},
     error::{CompoundType, ConstraintOrigin, PrimitiveType, TypeError, TypeTerm},
-    ConstraintSolver,
 };
 
 // ── Test Harness ───────────────────────────────────────────────────────

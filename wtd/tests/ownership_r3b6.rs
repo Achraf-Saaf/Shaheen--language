@@ -27,7 +27,7 @@
 
 use shahin::ast_arena::Node;
 use shahin::convert::{convert_program_with_resolver, SourceSpanResolver};
-use shahin::intern::{Arena, InternPool, NodeId, SpanTable, SymbolId};
+use shahin::intern::{Arena, InternPool, SpanTable, SymbolId};
 use shahin::ownership_pass::OwnershipPass;
 use shahin::source_manager::{FileId, SourceManager, SourceSpan};
 use std::collections::HashMap;

@@ -66,9 +66,7 @@ fn compile_arena_to_ir(source: &str) -> Result<String, Vec<String>> {
         &mir_functions,
         "test_module",
         &mut sema,
-        &HashMap::new(),
-        &HashMap::new(),
-    )
+        &HashMap::new())
     .map_err(|error| vec![format!("LLVM generation failed: {error}")])?;
 
     Ok(ir)
@@ -390,7 +388,7 @@ fn test_arena_field_access() {
 #[test]
 fn test_syntax_trait_baseline() {
     let source = "صفة قابل_للطباعة { دالة اطبع(ذات) }";
-    let ir = compile_arena_to_ir(source).unwrap_or_else(|e| {
+    let _ir = compile_arena_to_ir(source).unwrap_or_else(|e| {
         panic!("baseline trait failed: {:?}", e);
     });
     assert!(true, "trait baseline compiles");
@@ -399,7 +397,7 @@ fn test_syntax_trait_baseline() {
 #[test]
 fn test_syntax_trait_with_return_type() {
     let source = "صفة قابل_للطباعة { دالة اطبع(ذات) كـ نص }";
-    let ir = compile_arena_to_ir(source).unwrap_or_else(|e| {
+    let _ir = compile_arena_to_ir(source).unwrap_or_else(|e| {
         panic!("trait with return type failed: {:?}", e);
     });
 }
@@ -407,7 +405,7 @@ fn test_syntax_trait_with_return_type() {
 #[test]
 fn test_syntax_trait_default_method() {
     let source = "صفة قابل_للطباعة { دالة اطبع(ذات) كـ نص { أعد \"قاعدة\" } }";
-    let ir = compile_arena_to_ir(source).unwrap_or_else(|e| {
+    let _ir = compile_arena_to_ir(source).unwrap_or_else(|e| {
         panic!("trait default method failed: {:?}", e);
     });
 }
@@ -419,7 +417,7 @@ fn test_syntax_trait_impl_basic() {
 هيكل نقطة { }
 تطبيق قابل_للطباعة لـ نقطة { دالة اطبع(ذات) كـ نص { أعد \"نقطة\" } }
 ";
-    let ir = compile_arena_to_ir(source).unwrap_or_else(|e| {
+    let _ir = compile_arena_to_ir(source).unwrap_or_else(|e| {
         panic!("trait impl basic failed: {:?}", e);
     });
 }
@@ -431,7 +429,7 @@ fn test_syntax_trait_with_self_parameter_only() {
 هيكل نقطة { }
 تطبيق قابل_للطباعة لـ نقطة { دالة اطبع(ذات) { } }
 ";
-    let ir = compile_arena_to_ir(source).unwrap_or_else(|e| {
+    let _ir = compile_arena_to_ir(source).unwrap_or_else(|e| {
         panic!("trait self-only failed: {:?}", e);
     });
 }
@@ -443,7 +441,7 @@ fn test_syntax_trait_default_impl_basic() {
 هيكل نقطة { }
 تطبيق قابل_للطباعة لـ نقطة { }
 ";
-    let ir = compile_arena_to_ir(source).unwrap_or_else(|e| {
+    let _ir = compile_arena_to_ir(source).unwrap_or_else(|e| {
         panic!("trait default impl failed: {:?}", e);
     });
 }
@@ -457,7 +455,7 @@ fn test_syntax_trait_override_default() {
 تطبيق قابل_للطباعة لـ نقطة { }
 تطبيق قابل_للطباعة لـ دائرة { دالة اطبع(ذات) كـ نص { أعد \"دائرة\" } }
 ";
-    let ir = compile_arena_to_ir(source).unwrap_or_else(|e| {
+    let _ir = compile_arena_to_ir(source).unwrap_or_else(|e| {
         panic!("trait override default failed: {:?}", e);
     });
 }
@@ -470,7 +468,7 @@ fn test_syntax_super_trait_basic() {
 هيكل نقطة { }
 تطبيق فرعية لـ نقطة { دالة base(ذات) { } دالة derived(ذات) { } }
 ";
-    let ir = compile_arena_to_ir(source).unwrap_or_else(|e| {
+    let _ir = compile_arena_to_ir(source).unwrap_or_else(|e| {
         panic!("super trait basic failed: {:?}", e);
     });
 }
@@ -496,7 +494,7 @@ fn test_syntax_associated_type_workaround() {
     دالة حول(ذات, م: عدد) كـ عدد { أعد م }
 }
 ";
-    let ir = compile_arena_to_ir(source).unwrap_or_else(|e| {
+    let _ir = compile_arena_to_ir(source).unwrap_or_else(|e| {
         panic!("associated type workaround failed: {:?}", e);
     });
 }
@@ -539,7 +537,7 @@ fn test_stress_super_trait_with_trait_bound() {
     دالة اعرض(ذات) كـ نص { أعد \"نقطة\" }
 }
 ";
-    let ir = compile_arena_to_ir(source).unwrap_or_else(|e| {
+    let _ir = compile_arena_to_ir(source).unwrap_or_else(|e| {
         panic!("super trait + trait bound failed: {:?}", e);
     });
 }
@@ -554,7 +552,7 @@ fn test_stress_default_method_with_override() {
 تطبيق قابل_للطباعة لـ نقطة { }
 تطبيق قابل_للطباعة لـ دائرة { دالة اطبع(ذات) كـ نص { أعد \"دائرة\" } }
 ";
-    let ir = compile_arena_to_ir(source).unwrap_or_else(|e| {
+    let _ir = compile_arena_to_ir(source).unwrap_or_else(|e| {
         panic!("default method + override failed: {:?}", e);
     });
 }
@@ -567,7 +565,7 @@ fn test_stress_generic_trait_bound_with_default() {
 هيكل نقطة { }
 تطبيق قابل_للطباعة لـ نقطة { }
 ";
-    let ir = compile_arena_to_ir(source).unwrap_or_else(|e| {
+    let _ir = compile_arena_to_ir(source).unwrap_or_else(|e| {
         panic!("generic + trait bound + default failed: {:?}", e);
     });
 }
@@ -584,7 +582,7 @@ fn test_stress_combined_super_trait_default() {
     دالة معالجة(ذات) كـ نص { أعد \"معالج\" }
 }
 ";
-    let ir = compile_arena_to_ir(source).unwrap_or_else(|e| {
+    let _ir = compile_arena_to_ir(source).unwrap_or_else(|e| {
         panic!("combined stress test failed: {:?}", e);
     });
 }
@@ -599,7 +597,7 @@ fn test_stress_multiple_trait_impls_same_trait() {
 تطبيق قابل_للطباعة لـ نقطة { دالة اطبع(ذات) كـ نص { أعد \"نقطة\" } }
 تطبيق قابل_للطباعة لـ خط { دالة اطبع(ذات) كـ نص { أعد \"خط\" } }
 ";
-    let ir = compile_arena_to_ir(source).unwrap_or_else(|e| {
+    let _ir = compile_arena_to_ir(source).unwrap_or_else(|e| {
         panic!("multiple trait impls failed: {:?}", e);
     });
 }
@@ -833,7 +831,7 @@ fn test_const_generic_arena_conversion() {
     let source = "هيكل مصفوفة<ت, ثابت ن: عدد> { }";
     // Arena conversion should succeed without errors
     let result = analyze_arena(source);
-    let (_arena, _root, semantic) = result;
+    let (_arena, _root, _semantic) = result;
     // If we get here, arena conversion succeeded
     assert!(true, "Const generic struct converted to arena successfully");
 }

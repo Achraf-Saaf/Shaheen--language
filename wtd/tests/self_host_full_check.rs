@@ -1,4 +1,3 @@
-use std::process::Command;
 
 #[test]
 fn test_combined_self_host_full_pipeline() {

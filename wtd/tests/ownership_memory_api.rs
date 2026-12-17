@@ -211,9 +211,7 @@ fn memory_api_names_resolve_to_dedicated_runtime_symbols() {
             &mir,
             "memory_api",
             &mut sema,
-            &HashMap::new(),
-            &HashMap::new(),
-        )
+            &HashMap::new())
         .expect("generate LLVM IR for memory-API fixture");
 
         for declaration in [
@@ -244,9 +242,7 @@ fn memory_api_declarations_are_not_emitted_when_unused() {
             &mir,
             "memory_api_neutral",
             &mut sema,
-            &HashMap::new(),
-            &HashMap::new(),
-        )
+            &HashMap::new())
         .expect("generate LLVM IR for neutral fixture");
 
         for symbol in [

@@ -56,7 +56,7 @@ fn run_ownership_pass(source: &str) -> OwnershipPass {
 fn run_ownership_pass_with_spans(source: &str) -> OwnershipPass {
     use shahin::ast_arena::Node;
     use shahin::convert::{convert_program_with_resolver, SourceSpanResolver};
-    use shahin::intern::{Arena, SpanTable};
+    use shahin::intern::Arena;
     use shahin::source_manager::{SourceManager, SourceSpan};
 
     struct ManagerResolver<'a> {

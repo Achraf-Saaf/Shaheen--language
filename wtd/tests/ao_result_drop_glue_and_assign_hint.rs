@@ -105,9 +105,7 @@ fn lower_legacy(source: &str) -> LegacyOutput {
         &functions,
         "ao_result_drop_glue",
         &mut sema,
-        &instantiated,
-        &empty_return_types,
-    )
+        &empty_return_types)
     .expect("legacy MIR must generate LLVM IR");
 
     LegacyOutput {

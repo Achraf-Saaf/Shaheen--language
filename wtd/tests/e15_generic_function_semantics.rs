@@ -72,9 +72,7 @@ fn run_pipeline(source: &str) -> Result<Pipeline, Vec<String>> {
         &mir_functions,
         "e15",
         &mut sema,
-        &HashMap::new(),
-        &HashMap::new(),
-    )
+        &HashMap::new())
     .map_err(|error| vec![format!("LLVM generation failed: {error}")])?;
 
     Ok(Pipeline {

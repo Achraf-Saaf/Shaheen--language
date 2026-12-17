@@ -255,19 +255,23 @@ fn parity_v2_mir_observation_captures_semantic_shape_without_claiming_equivalenc
 
     // Pin the observed divergence so a future change cannot silently erase
     // the evidence without a deliberate contract review.
+    //
+    // Contract review (2026-12-14): Legacy used to emit
+    // `Assign, StorageDead(2), StorageDead(1), StorageDead(0), StorageDead(2)`.
+    // Two of those rows were defects, now fixed at the producer: function
+    // parameters (0,1) are live from entry in MIR and must not be
+    // StorageDead'd, and the return temporary (2) was ended twice in the same
+    // block. Legacy now ends the temporary's storage once. The cross-pipeline
+    // divergence itself is PRESERVED (Legacy has one lifecycle marker, Arena
+    // has none), so this test still "captures semantic shape without claiming
+    // equivalence".
     assert_ne!(
         legacy_shape, arena_shape,
         "the current baseline divergence was unexpectedly removed; review and update this pin"
     );
     assert_eq!(
         legacy_shape[0].instruction_kinds[0],
-        vec![
-            "Assign",
-            "StorageDead",
-            "StorageDead",
-            "StorageDead",
-            "StorageDead"
-        ]
+        vec!["Assign", "StorageDead"]
     );
     assert_eq!(arena_shape[0].instruction_kinds[0], vec!["Assign"]);
     // AO-ARENA-FN-NAME-UNSANITIZED-01 (#18) closed: the Arena lowerer now emits
@@ -278,8 +282,9 @@ fn parity_v2_mir_observation_captures_semantic_shape_without_claiming_equivalenc
     // contract review, exactly as the alias-defect pin above was restated when
     // its defect closed. The overall shape divergence (assert_ne on the full
     // MirShape above) is PRESERVED: the instruction axis still differs (Legacy
-    // StorageDead×4 vs Arena none), so this test still "captures semantic shape
-    // without claiming equivalence". Test name kept for red-name ledger parity.
+    // one canonical StorageDead vs Arena none), so this test still "captures
+    // semantic shape without claiming equivalence". Test name kept for
+    // red-name ledger parity.
     assert_eq!(
         legacy_shape[0].function, arena_shape[0].function,
         "after #18 both MIR producers must emit the same sanitized function symbol"

@@ -66,3 +66,27 @@ fn t3_fail_closed_diagnostic_present() {
         "expected a diagnostic on mismatch"
     );
 }
+
+#[test]
+fn t3_nested_option_result_same_accepted() {
+    // Composite equality recurses through both layers: the two annotations
+    // name the same complete type, so the comparison is accepted.
+    ok("متغير أ: خيار<نتيجة<عدد، نص>> = بعض(نجاح(1)); \
+        متغير ب: خيار<نتيجة<عدد، نص>> = بعض(نجاح(1)); \
+        اطبع(أ == ب);");
+}
+
+#[test]
+fn t3_result_payload_mismatch_rejected() {
+    // Same constructor and arity, different payload types: still a mismatch.
+    reject("متغير أ: نتيجه<عدد، نص> = نجاح(1); \
+            متغير ب: نتيجه<عدد، عدد> = نجاح(1); \
+            اطبع(أ == ب);");
+}
+
+#[test]
+fn t3_comparison_result_is_boolean_in_condition() {
+    // Equality must produce a Boolean usable directly as a condition; a
+    // numeric or composite result would be rejected by the `إذا` check.
+    ok("إذا (بعض(1) == بعض(1)) { اطبع(1); }");
+}

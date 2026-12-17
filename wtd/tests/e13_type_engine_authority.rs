@@ -27,7 +27,7 @@
 //!     committed history. Concrete TypeTerm/ShahinType round-trip is already covered by the
 //!     committed E12 contract (tests/e12_lossless_type_bridge.rs).
 
-use shahin::type_inference::pipeline_bridge::{compare_facts, CanonicalFact, ComparisonReport};
+use shahin::type_inference::pipeline_bridge::{compare_facts, CanonicalFact};
 use shahin::type_inference::TypeTerm;
 use shahin::type_inference::TypeVarKind;
 

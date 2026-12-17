@@ -532,9 +532,7 @@ fn backend_rejects_unsupported_assignment_projection() {
             &[function],
             "p0a_backend_guard",
             &mut sema,
-            &HashMap::new(),
-            &HashMap::new(),
-        )
+            &HashMap::new())
         .expect_err("an Index-projected store must not reach LLVM");
         assert!(
             error.contains("unsupported assignment place"),

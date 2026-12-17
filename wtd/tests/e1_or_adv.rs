@@ -596,9 +596,7 @@ fn compile_full_pipeline(src: &str) -> (Vec<String>, String) {
             &fns,
             "gate_c_test",
             &mut sema,
-            &inst_struct_types,
-            &fn_ret_types,
-        )
+            &fn_ret_types)
         .expect("generate LLVM IR for gate-C fixture")
     };
     (errors, ir)

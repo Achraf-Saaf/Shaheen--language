@@ -36,18 +36,14 @@
 
 use shahin::ast_arena::Node;
 use shahin::intern::{Arena, InternPool, NodeId, SpanTable};
-use shahin::semantic_arena::SemanticArena;
-use shahin::shadow_mode::{extract_old_facts, run_shadow, ShadowResult};
+use shahin::shadow_mode::{run_shadow, ShadowResult};
 use shahin::type_inference::{
     constraint_gen::ConstraintGen,
-    diagnostics::{SemanticClassification, TypeDiagnostic, TypeDiagnosticCode},
-    error::{ConstraintOrigin, PrimitiveType, TypeError, TypeTerm},
+    diagnostics::TypeDiagnostic,
     pipeline_bridge::{
-        compare_facts, extract_new_facts, resolve_gen_result, CanonicalFact, ComparisonReport,
-        DiffClassification,
+        compare_facts, CanonicalFact,
     },
     trait_registry::build_std_trait_registry,
-    ConstraintSolver,
 };
 
 // ── Test Harness ───────────────────────────────────────────────────────
@@ -162,7 +158,7 @@ fn c40_baseline_new_engine_self_consistent() {
 
 #[test]
 fn c40_baseline_shadow_result_valid() {
-    for (name, source) in BASELINE_CORPUS {
+    for (_name, source) in BASELINE_CORPUS {
         let (shadow, _new_facts) = run_both_engines(source);
         let _ = shadow.success;
         let _ = shadow.solution.substitutions.len();
@@ -188,7 +184,7 @@ fn c40_baseline_no_new_bugs_in_self_comparison() {
 #[test]
 fn c41_type_authority_valid_programs_no_type_errors() {
     // Valid programs must produce zero type errors from new engine
-    for (name, source) in BASELINE_CORPUS {
+    for (_name, source) in BASELINE_CORPUS {
         let diags = new_engine_diags(source);
         // New engine should not produce type errors for valid programs
         // (or if it does, they must be convertible without panic)
@@ -262,7 +258,7 @@ fn c41_type_authority_error_captured_in_shadow_result() {
     let source = "متغير س: عدد = \"مرحبا\"";
     let h = parse_source(source);
     let mut gen = ConstraintGen::new(&h.pool);
-    let gen_result = gen.generate(&h.arena, h.root);
+    let _gen_result = gen.generate(&h.arena, h.root);
     let mut reg = build_std_trait_registry();
     let shadow = run_shadow(&h.arena, h.root, &h.pool, &mut reg);
     // Either success or error captured — both are acceptable

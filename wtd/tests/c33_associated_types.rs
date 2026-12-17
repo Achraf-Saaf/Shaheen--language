@@ -312,7 +312,7 @@ fn g33_g8_named_struct_assoc() {
         ],
     });
 
-    let named = TypeTerm::Compound(CompoundType::NamedStruct {
+    let _named = TypeTerm::Compound(CompoundType::NamedStruct {
         name: "محول_نص".to_string(),
         fields: vec![],
     });

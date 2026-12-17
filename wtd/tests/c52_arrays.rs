@@ -17,10 +17,8 @@ use shahin::shadow_mode::{extract_old_facts, run_shadow};
 use shahin::type_inference::trait_registry::build_std_trait_registry;
 use shahin::type_inference::{
     constraint_gen::ConstraintGen,
-    error::{CompoundType, PrimitiveType, TypeTerm},
     pipeline_bridge::{
-        compare_facts, normalize_type_str, resolve_gen_result, resolve_with_solution,
-        term_to_shahin_type, CanonicalFact, DiffClassification,
+        compare_facts, resolve_gen_result, CanonicalFact, DiffClassification,
     },
 };
 
@@ -105,13 +103,13 @@ fn c52_array_literal_number() {
 
 #[test]
 fn c52_array_literal_string() {
-    let (facts, success) = run_new_engine("متغير مصفوفة = [\"أ\", \"ب\", \"ج\"]");
+    let (_facts, success) = run_new_engine("متغير مصفوفة = [\"أ\", \"ب\", \"ج\"]");
     assert!(success, "[\"أ\",\"ب\",\"ج\"] should solve");
 }
 
 #[test]
 fn c52_array_literal_boolean() {
-    let (facts, success) = run_new_engine("متغير مصفوفة = [صحيح، صحيح، صحيح]");
+    let (_facts, success) = run_new_engine("متغير مصفوفة = [صحيح، صحيح، صحيح]");
     assert!(success, "[true,true,true] should solve");
 }
 
@@ -124,7 +122,7 @@ fn c52_array_literal_empty() {
 
 #[test]
 fn c52_array_literal_single_element() {
-    let (facts, success) = run_new_engine("متغير مصفوفة = [5]");
+    let (_facts, success) = run_new_engine("متغير مصفوفة = [5]");
     assert!(success, "[5] should solve");
 }
 

@@ -2,12 +2,10 @@
 // Proves: for loops don't crash the new engine. Loop variable gets a fresh type var.
 // Documented gap: loop var not constrained to Number (old engine hardcodes Number).
 
-use shahin::semantic_arena::SemanticArena;
-use shahin::shadow_mode::{extract_old_facts, run_shadow};
 use shahin::type_inference::{
     constraint_gen::ConstraintGen,
     pipeline_bridge::{
-        compare_facts, extract_new_facts, resolve_gen_result, CanonicalFact, DiffClassification,
+        extract_new_facts, resolve_gen_result, CanonicalFact,
     },
 };
 

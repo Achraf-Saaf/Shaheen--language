@@ -1,5 +1,9 @@
 mod common;
 
+use crate::diagnostics::assert_code_count;
+use crate::diagnostics::assert_no_ownership_errors;
+use crate::diagnostics::assert_parser_error_count;
+use crate::pipeline::run_pipeline_on_file;
 use common::*;
 use shahin::diagnostic::error_codes;
 

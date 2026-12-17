@@ -44,9 +44,7 @@ fn compile_arena(source: &str) -> Result<String, Vec<String>> {
         &functions,
         "arena_standard_trait_bound_test",
         &mut semantic,
-        &HashMap::new(),
-        &HashMap::new(),
-    )
+        &HashMap::new())
     .map_err(|error| vec![format!("LLVM generation failed: {error}")])
 }
 

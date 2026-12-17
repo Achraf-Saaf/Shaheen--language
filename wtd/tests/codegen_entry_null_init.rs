@@ -69,9 +69,7 @@ fn lower_to_ir(source: &str) -> String {
         &funcs,
         "d2a_module",
         &mut arena,
-        &analyzer.get_instantiated_struct_types_snapshot(),
-        &empty,
-    )
+        &empty)
     .expect("generate LLVM IR for entry null-init fixture")
 }
 

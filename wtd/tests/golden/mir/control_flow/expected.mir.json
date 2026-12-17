@@ -4,17 +4,34 @@
     "entry": 0,
     "param_count": 0,
     "locals": [
-      "0": {"ty": 0}
+      "0": {"ty": 0},
+      "1": {"ty": 6},
+      "2": {"ty": 0}
     ],
     "blocks": [
       {
         "id": 0,
-        "instructions": ["StorageLive(0)"],
+        "instructions": ["StorageLive(0)", "Assign(0, use(Int(10)))"],
         "terminator": Goto(1)
       },
       {
         "id": 1,
-        "instructions": ["StorageDead(0)"],
+        "instructions": ["Assign(1, binop(Gt, copy(0), Int(0)))"],
+        "terminator": SwitchInt(discr=copy(1), targets=[(1,2)], otherwise=3)
+      },
+      {
+        "id": 2,
+        "instructions": ["Assign(2, binop(Sub, copy(0), Int(1)))", "Assign(0, use(copy(2)))"],
+        "terminator": Goto(1)
+      },
+      {
+        "id": 3,
+        "instructions": [],
+        "terminator": Goto(4)
+      },
+      {
+        "id": 4,
+        "instructions": ["StorageDead(2)", "StorageDead(1)", "StorageDead(0)"],
         "terminator": Return(None)
       }
     ],

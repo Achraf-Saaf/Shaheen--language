@@ -46,10 +46,42 @@ fn run_forced_negative(file: &str) -> Output {
 fn run_local_runtime(file: &str, extra_args: &[&str]) -> Output {
     let root = repo_root();
     let work = root.join("target").join("srp01_tmp");
-    let llvm = root
-        .join("clang+llvm-18.1.0-x86_64-pc-windows-msvc")
-        .join("clang+llvm-18.1.0-x86_64-pc-windows-msvc");
-    let w64 = root.join("w64devkit");
+    // Toolchain roots: the environment contract first (setup_env.ps1 exports
+    // SHAHIN_LLVM_PREFIX / SHAHIN_W64DEVKIT), then the repo layouts — with and
+    // without the extra nesting level the tarball sometimes extracts to.
+    const LLVM_DIR: &str = "clang+llvm-18.1.0-x86_64-pc-windows-msvc";
+    let llvm = [
+        std::env::var_os("SHAHIN_LLVM_PREFIX").map(PathBuf::from),
+        Some(root.join(LLVM_DIR)),
+        Some(root.join(LLVM_DIR).join(LLVM_DIR)),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|p| p.join("bin").is_dir())
+    .unwrap_or_else(|| {
+        panic!(
+            "bundled LLVM toolchain not found: set SHAHIN_LLVM_PREFIX or extract {LLVM_DIR}"
+        )
+    });
+    let w64 = [std::env::var_os("SHAHIN_W64DEVKIT").map(PathBuf::from)]
+        .into_iter()
+        .flatten()
+        .chain(
+            fs::read_dir(&root)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter(|e| {
+                    e.file_name()
+                        .to_string_lossy()
+                        .starts_with("w64devkit")
+                })
+                .map(|e| e.path()),
+        )
+        .find(|p| p.join("bin").is_dir())
+        .unwrap_or_else(|| {
+            panic!("bundled w64devkit not found: set SHAHIN_W64DEVKIT to a root containing bin")
+        });
 
     fs::create_dir_all(&work).expect("create SRP-01 runtime directory");
     assert!(

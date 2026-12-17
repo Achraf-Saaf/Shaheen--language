@@ -28,7 +28,7 @@ use std::process::Command;
 use shahin::mir::{Constant, MirFunction, Mutability, Operand, Place, Projection, Terminator};
 use shahin::ownership_gate::{
     CanonicalBorrowTable, CanonicalMoveTable, GateReport, ObligationStatus, OwnershipForward,
-    OwnershipInput, OGA_ELEMENT_BORROW_CONFLICT, OGA_ELEMENT_USE_AFTER_FREE,
+    OwnershipInput, OGA_ELEMENT_BORROW_CONFLICT,
 };
 use shahin::type_id::{make_compiler_type_id, CompilerTypeId};
 use shahin::type_properties::TypePropertyMap;

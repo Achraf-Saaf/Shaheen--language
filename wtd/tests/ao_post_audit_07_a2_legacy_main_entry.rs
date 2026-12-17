@@ -97,7 +97,7 @@ fn assert_bare_entry_is_shahin_main(source: &str) {
             "helper declared first must not become the entry"
         );
 
-        let ir = generate_ir_from_mir(&mir, "ao07_a2", &mut sema, &HashMap::new(), &HashMap::new())
+        let ir = generate_ir_from_mir(&mir, "ao07_a2", &mut sema, &HashMap::new())
             .expect("generate LLVM IR for entry fixture");
         assert!(
             ir.contains("call i64 @shahin_main()"),

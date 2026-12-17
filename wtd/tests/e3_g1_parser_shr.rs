@@ -8,7 +8,7 @@
 //!   5. legacy/shift operators unaffected (`<<` / `>>` expressions still parse)
 //!   6. unterminated generic annotations emit a diagnostic (no silent swallow)
 
-use shahin::ast::{Statement, VarStatement};
+use shahin::ast::VarStatement;
 use shahin::compiler_session::CompilerSession;
 use shahin::lexer::Lexer;
 use shahin::normalizer::normalize_program;

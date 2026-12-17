@@ -53,9 +53,7 @@ fn compile_pipeline(source: &str, skip_llvm: bool) -> Result<(), Vec<String>> {
             &mir_functions,
             "stress_module",
             &mut sema,
-            &HashMap::new(),
-            &HashMap::new(),
-        )
+            &HashMap::new())
         .map_err(|error| vec![format!("LLVM generation failed: {error}")])?;
         assert!(!ir.is_empty(), "LLVM IR should be non-empty");
         Ok(())

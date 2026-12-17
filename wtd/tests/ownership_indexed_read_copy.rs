@@ -268,9 +268,7 @@ fn payload_enum_element_read_stays_fail_closed() {
         &mir,
         "payload_enum_probe",
         &mut sema,
-        &Default::default(),
-        &Default::default(),
-    );
+        &Default::default());
     let err = result.expect_err(
         "an enum carrying an owned payload has no deep copy; the read must be rejected, \
          never shallow-copied",

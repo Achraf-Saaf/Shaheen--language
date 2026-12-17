@@ -12,20 +12,6 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-const ARABIC_VARS: &[&str] = &[
-    "س", "ص", "ع", "م", "ن", "ف", "ك", "ل", "د", "ق", "و", "ب", "ح", "خ", "ج",
-];
-const ARABIC_FUNCS: &[&str] = &[
-    "حساب",
-    "جمع",
-    "مجموع",
-    "عد",
-    "طول",
-    "الناتج",
-    "مضاعف",
-    "اقسم",
-];
-
 fn generate_stress_program(id: usize) -> String {
     let mut s = String::new();
     s.push_str(&format!("دالة ضغط_{}(س: عدد, ص: عدد) -> عدد {{\n", id));

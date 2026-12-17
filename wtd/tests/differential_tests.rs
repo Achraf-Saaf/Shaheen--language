@@ -49,9 +49,7 @@ impl PipelineSnapshot {
             &mir,
             "diff_test",
             &mut sema,
-            &std::collections::HashMap::new(),
-            &std::collections::HashMap::new(),
-        )
+            &std::collections::HashMap::new())
         .expect("generate LLVM IR for differential snapshot");
 
         let mut hasher = DefaultHasher::new();

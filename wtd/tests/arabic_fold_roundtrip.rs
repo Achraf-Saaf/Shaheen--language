@@ -193,3 +193,35 @@ fn declaration_and_reference_with_different_spellings_still_resolve() {
         names
     );
 }
+
+// =====================================================================
+// SECTION C — the fold must not erase information it never owned
+// =====================================================================
+
+#[test]
+fn fold_preserves_harakat() {
+    // The contract folds letter variants only. Harakat are part of the
+    // identifier's spelling and must survive untouched (the lexer explicitly
+    // keeps them instead of treating them as whitespace).
+    let spelled = "مُحَمَّد";
+    assert_eq!(
+        lex_one(spelled),
+        Token::Identifier(spelled.to_string()),
+        "harakat must not be folded or dropped inside an identifier"
+    );
+}
+
+#[test]
+fn arabic_indic_digits_fold_to_ascii_inside_identifiers() {
+    // `نتيجة٢٣` and `نتيجة23` are the same identifier: Arabic-Indic digits are
+    // normalized to their ASCII form in identifier continuation, mirroring
+    // `read_number`. This is the digit half of the same single fold point.
+    assert_eq!(
+        lex_one("نتيجة٢٣"),
+        Token::Identifier("نتيجه23".to_string())
+    );
+    assert_eq!(
+        lex_one("نتيجة23"),
+        Token::Identifier("نتيجه23".to_string())
+    );
+}

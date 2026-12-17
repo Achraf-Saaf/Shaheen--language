@@ -319,7 +319,7 @@ fn reinit_partial_move_drop_structure() {
         "    \u{631}\u{62c}\u{639} 0\n",
         "}\n",
     );
-    let (out, code) = run_with_dump(src, &dump_path);
+    let (out, _code) = run_with_dump(src, &dump_path);
 
     // Reinit case: whole-struct drop (not expanded per-field)
     // because partially_moved_locals is cleared after reinit

@@ -102,9 +102,7 @@ fn compile_arena(source: &str) -> Compiled {
         &fns,
         "layout_module",
         &mut sema,
-        &HashMap::new(),
-        &HashMap::new(),
-    )
+        &HashMap::new())
     .expect("IR generation");
     Compiled { ir, errors }
 }

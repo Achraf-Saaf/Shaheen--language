@@ -60,7 +60,7 @@ fn ir_text(source: &str, module_name: &str) -> String {
         let mut a2m = ArenaToMir::new(&sema);
         let (mir_fns, _mir_errs) = a2m.generate_mir(&arena, &sema, root);
 
-        generate_ir_from_mir(&mir_fns, &name, &mut sema, &HashMap::new(), &HashMap::new())
+        generate_ir_from_mir(&mir_fns, &name, &mut sema, &HashMap::new())
             .expect("generate IR for bitwise typing fixture")
     })
 }

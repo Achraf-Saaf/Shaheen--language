@@ -578,9 +578,7 @@ fn run_pipeline(source: &str) -> Result<(String, String), String> {
             &mir_fns,
             "audit_mod",
             &mut arena,
-            &analyzer.get_instantiated_struct_types_snapshot(),
-            &analyzer.get_function_return_types_snapshot(),
-        )
+            &analyzer.get_function_return_types_snapshot())
     }));
     match ir_res {
         Ok(Ok(ir)) => {

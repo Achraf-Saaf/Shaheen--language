@@ -99,9 +99,9 @@ mod provable_move_arena_2 {
             convert_program_with_resolver(&normalized, &mut pool, &mut spans, &NullResolver);
         let mut found_string_literal = false;
         let mut found_let_in_arena = false;
-        walk_arena(&arena, root, &mut |nid, node| {
+        walk_arena(&arena, root, &mut |_nid, node| {
             match node {
-                ArenaNode::LetStatement { name, .. } => {
+                ArenaNode::LetStatement { name: _, .. } => {
                     // we need to get name string - pool is separate; but we can detect structure
                     found_let_in_arena = true;
                 }

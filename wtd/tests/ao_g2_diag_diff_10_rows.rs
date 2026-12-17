@@ -36,7 +36,10 @@ const NINE_ROWS: &[&str] = &[
     // started reaching `valid` (front-end type resolution + backend fixes);
     // it is no longer a shared-verdict row, so it is no longer pinned here.
     "compiler/lexer.sha",
-    "compiler/self_host.sha",
+    // `compiler/self_host.sha` left this bucket the same way: both routes now
+    // reach `valid` with 0 errors (`same=true`); its `EVIDENCE-DRIFT` is the
+    // evidence axis (AST/MIR/LLVM IR differ by design in this harness), not a
+    // verdict split. It is pinned as agreeing-valid in the second test below.
     "src/stdlib/قوائم.sha",
     "src/stdlib/متجهات.sha",
     "src/stdlib/مزامنة.sha",
@@ -96,6 +99,43 @@ fn every_same_verdict_diff_set_row_stays_invalid_on_both_routes() {
         failures.is_empty(),
         "the E4 nine-row verdict-parity pin drifted (a shared verdict must not \
          become a split one):\n{}",
+        failures.join("\n")
+    );
+}
+
+/// Rows that left the `SAME_VERDICT_DIFF_SET` bucket by reaching full semantic
+/// agreement on BOTH routes must not silently drift back to a split verdict or
+/// to differing diagnostic sets. `EVIDENCE-DRIFT` (AST/MIR/LLVM IR evidence
+/// differs by design) is the expected outcome for an accepted program; only
+/// the verdict axis is pinned here.
+#[test]
+fn moved_rows_agree_valid_on_both_routes() {
+    let mut failures = Vec::new();
+    for rel in &["compiler/self_host.sha"] {
+        let (out, _code) = run_compare(rel);
+        let semantic = out
+            .lines()
+            .find(|l| l.starts_with("[COMPARE] semantic old="))
+            .unwrap_or("<missing semantic line>");
+        let outcome = out
+            .lines()
+            .find(|l| l.starts_with("[COMPARE] outcome="))
+            .unwrap_or("<missing outcome line>");
+        let both_valid_zero = semantic.contains("old=valid errors=0 new=valid errors=0 same=true");
+        let agreeing_outcome =
+            outcome.starts_with("[COMPARE] outcome=EVIDENCE-DRIFT")
+                || outcome.starts_with("[COMPARE] outcome=MATCH");
+        let not_run = out.contains("ownership: NOT RUN");
+        if !(both_valid_zero && agreeing_outcome && not_run) {
+            failures.push(format!(
+                "{rel}: both_valid_zero={both_valid_zero} agreeing_outcome={agreeing_outcome} \
+                 not_run={not_run}\n  {semantic}\n  {outcome}"
+            ));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "a moved-to-agree row drifted off the verdict axis:\n{}",
         failures.join("\n")
     );
 }

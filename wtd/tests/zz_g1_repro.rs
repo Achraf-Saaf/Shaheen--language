@@ -1,7 +1,7 @@
 //! G1/F02-1 REPRO: `>>` inside nested generic annotation swallows code.
 //! Confirms parse-level state BEFORE the parser fix (investigation evidence).
 
-use shahin::ast::{Statement, VarStatement};
+use shahin::ast::VarStatement;
 use shahin::compiler_session::CompilerSession;
 use shahin::lexer::Lexer;
 use shahin::normalizer::normalize_program;

@@ -87,7 +87,7 @@ fn c53_struct_declaration_produces_facts() {
 
 #[test]
 fn c53_struct_literal_produces_facts() {
-    let (f, ok) = new_facts("هيكل نقطة { س: عدد، ص: عدد } متغير ع = نقطة { س: 1، ص: 2 }");
+    let (_f, ok) = new_facts("هيكل نقطة { س: عدد، ص: عدد } متغير ع = نقطة { س: 1، ص: 2 }");
     assert!(ok, "struct literal should solve");
 }
 

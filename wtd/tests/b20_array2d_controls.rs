@@ -11,7 +11,6 @@
 //! invent for a nested 1D row, where no such site exists.
 
 use std::fs;
-use std::path::Path;
 use std::process::{Command, Output};
 
 struct Compilation {

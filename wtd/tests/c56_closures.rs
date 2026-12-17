@@ -3,12 +3,10 @@
 // Documented: ClosureLiteral has no arena node; convert.rs lowers to FunctionLiteral.
 // Params/captures are lost in conversion. New engine handles the FunctionLiteral shell.
 
-use shahin::semantic_arena::SemanticArena;
-use shahin::shadow_mode::{extract_old_facts, run_shadow};
 use shahin::type_inference::{
     constraint_gen::ConstraintGen,
     pipeline_bridge::{
-        compare_facts, extract_new_facts, resolve_gen_result, CanonicalFact, DiffClassification,
+        extract_new_facts, resolve_gen_result, CanonicalFact,
     },
 };
 

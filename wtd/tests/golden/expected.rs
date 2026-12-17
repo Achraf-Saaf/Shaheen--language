@@ -1,5 +1,5 @@
 use serde::Deserialize;
-use shahin::diagnostic::{DiagnosticCategory, ErrorCode};
+use shahin::diagnostic::DiagnosticCategory;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct ExpectedTestCase {

@@ -723,7 +723,7 @@ fn nested_leaf_bind_records_no_depth_gap() {
 /// ASCII tag (so no surface has to match Arabic to classify it).
 #[test]
 fn lowering_never_words_a_refusal_as_an_ownership_verdict() {
-    use shahin::arena_to_mir::LoweringGap;
+    
     for src in [
         SIBLING_COPY,
         PARTIAL_MOVE_THEN_SIBLING_READ,

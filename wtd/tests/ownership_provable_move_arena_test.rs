@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod provable_move_arena {
     use shahin::ast::{StringLiteral, VarStatement};
-    use shahin::ast_arena::Node as ArenaNode;
+    
     use shahin::convert::convert_program_with_resolver;
     use shahin::convert::NullResolver;
     use shahin::intern::{InternPool, SpanTable};
@@ -75,7 +75,7 @@ mod provable_move_arena {
         let mut spans = SpanTable::new();
         let (arena, root) =
             convert_program_with_resolver(&normalized, &mut pool, &mut spans, &NullResolver);
-        let root_node = arena.get(root);
+        let _root_node = arena.get(root);
         assert!(arena.len() > 0);
     }
 }

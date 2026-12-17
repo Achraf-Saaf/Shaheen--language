@@ -9,7 +9,7 @@
 //! and distinct instantiations per concrete type.
 
 use shahin::arena_to_mir::ArenaToMir;
-use shahin::ast::{FunctionStatement, Identifier, Statement};
+use shahin::ast::FunctionStatement;
 use shahin::ast_arena::{get_node_name, Node};
 use shahin::compiler_session::CompilerSession;
 use shahin::convert::convert_program;
@@ -55,7 +55,7 @@ fn analyze(
 }
 
 fn to_mir(src: &str) -> Vec<shahin::mir::MirFunction> {
-    let (arena, root, mut pool) = analyze(src);
+    let (arena, root, pool) = analyze(src);
     let mut semantic = SemanticArena::new();
     semantic.set_pool(pool);
     semantic.analyze(&arena, root);
@@ -95,7 +95,7 @@ fn a2_variant_spellings_collide_to_one_identifier_text() {
     // The whole point of folding: both spellings lex to IDENTICAL text, so they
     // intern to one SymbolId downstream. Declared with ة, referenced with ه.
     let src = "دالة مكتبة<ت>(قيمة: ت) -> ت { رجع قيمة } مكتبه::<عدد>(5)";
-    let program = parse(src);
+    let _program = parse(src);
     // Both spellings in ONE program: decl uses ة, second fn name uses ه.
     // After lexing their names must be byte-identical ⇒ one SymbolId on intern.
     let src2 = "دالة مكتبة(س: عدد) -> عدد { رجع س } دالة مكتبه(س: عددي) -> عددي { رجع س }";
@@ -156,7 +156,7 @@ fn a6_arena_symbol_uses_folded_form() {
     let folded = pool.intern("مكتبه");
     let mut saw = false;
     for (_id, node) in arena.iter() {
-        if let Node::FunctionDeclaration { name, .. } = node {
+        if let Node::FunctionDeclaration { name: _, .. } = node {
             if get_node_name(node) == Some(folded) {
                 saw = true;
             }

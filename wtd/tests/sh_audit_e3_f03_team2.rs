@@ -22,8 +22,6 @@
 //! reports agreement/disagreement. It makes NO hard assertions.
 
 use shahin::compiler_session::CompilerSession;
-use shahin::convert::convert_program;
-use shahin::intern::{InternPool, SpanTable};
 use shahin::lexer::Lexer;
 use shahin::normalizer::normalize_program;
 use shahin::parser::Parser;

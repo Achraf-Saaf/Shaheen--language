@@ -213,9 +213,15 @@ fn run_mir_golden(
         return Err(format!("Semantic errors: {:?}", analyzer.errors()));
     }
 
-    // MIR generation
-    let all_programs: Vec<&Program> = vec![&normalized];
+    // Production lowers the PARSER AST (with the entry prologue merged), never
+    // the normalized one: `normalizer::normalize_program` rewrites `بينما`
+    // into `LoopExpression`, and the legacy lowering has no loop carrier for
+    // that node — it fails loudly. Mirror the shipping path here.
+    let lowering_program = normalizer::merge_entry_prologue_into(&program);
+    let all_programs: Vec<&Program> = vec![&lowering_program];
     let mut sema = shahin::semantic_arena::SemanticArena::new();
+    let _ = sema.materialize_move_facts_ast(&all_programs[..]);
+    let _ = sema.materialize_borrow_facts_ast(&all_programs[..]);
     let (mir_functions, mir_errors) = generate_mir_from_program(
         &all_programs,
         &analyzer.get_structs_snapshot(),
@@ -292,9 +298,14 @@ fn run_llvm_golden(
         return Err(format!("Semantic errors: {:?}", analyzer.errors()));
     }
 
-    let all_programs: Vec<&Program> = vec![&normalized];
+    // Same rule as `run_mir_golden`: the shipping lowerer consumes the parser
+    // AST, so the LLVM golden must be produced from that tree too.
+    let lowering_program = normalizer::merge_entry_prologue_into(&program);
+    let all_programs: Vec<&Program> = vec![&lowering_program];
     let mut golden_arena = shahin::semantic_arena::SemanticArena::new();
-    let mut golden_pool = shahin::intern::InternPool::new();
+    let _golden_pool = shahin::intern::InternPool::new();
+    let _ = golden_arena.materialize_move_facts_ast(&all_programs[..]);
+    let _ = golden_arena.materialize_borrow_facts_ast(&all_programs[..]);
     let (mir_functions, mir_errors) = generate_mir_from_program(
         &all_programs,
         &analyzer.get_structs_snapshot(),
@@ -311,9 +322,7 @@ fn run_llvm_golden(
         &mir_functions,
         test_name,
         &mut golden_arena,
-        &analyzer.get_instantiated_struct_types_snapshot(),
-        &analyzer.get_function_return_types_snapshot(),
-    )
+        &analyzer.get_function_return_types_snapshot())
     .map_err(|error| format!("LLVM IR generation failed for {}: {}", test_name, error))?;
 
     if regenerate {

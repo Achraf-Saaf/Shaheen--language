@@ -84,7 +84,7 @@ fn c54_enum_declaration_produces_facts() {
 
 #[test]
 fn c54_enum_with_fields() {
-    let (f, ok) = new_facts("نوع نتيجة { نجاح(رقم: عدد)، فشل(سبب: نص) }");
+    let (_f, ok) = new_facts("نوع نتيجة { نجاح(رقم: عدد)، فشل(سبب: نص) }");
     assert!(ok, "enum with fields should solve");
 }
 

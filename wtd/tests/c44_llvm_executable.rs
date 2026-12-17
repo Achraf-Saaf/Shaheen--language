@@ -20,7 +20,7 @@ use shahin::type_inference::{
     constraint_gen::ConstraintGen,
     error::{CompoundType, PrimitiveType, TypeTerm},
     pipeline_bridge::{
-        compare_facts, extract_new_facts, normalize_type_str, resolve_gen_result,
+        compare_facts, normalize_type_str, resolve_gen_result,
         resolve_with_solution, term_to_shahin_type, CanonicalFact, DiffClassification,
     },
 };

@@ -6,7 +6,6 @@
 //! Harness mirrors tests/e1_or_adv.rs shape (independent copy = drift
 //! observable). NO production changes from Team 2.
 
-use std::collections::HashMap;
 
 use shahin::arena_to_mir::ArenaToMir;
 use shahin::compiler_session::CompilerSession;

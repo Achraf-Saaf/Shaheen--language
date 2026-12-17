@@ -34,9 +34,9 @@ use shahin::normalizer::normalize_program;
 use shahin::parser::Parser;
 use shahin::semantic_arena::SemanticArena;
 use shahin::source_manager::FileId;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
-use std::{fs, io};
+use std::fs;
 
 const MISSING_RETURN: &str = "لا يرجّع قيمة في كل المسارات";
 

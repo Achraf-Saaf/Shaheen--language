@@ -68,9 +68,7 @@ fn compile(source: &str, want_ir: bool) -> Output {
                 &fns,
                 "e19_module",
                 &mut sema,
-                &HashMap::new(),
-                &HashMap::new(),
-            )
+                &HashMap::new())
             .expect("generate LLVM IR for Option/Result contract fixture"),
         );
     }

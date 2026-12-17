@@ -6,7 +6,7 @@
 //! Scope guard: these tests lock the SYNTAX contract only. They must not depend on
 //! type-engine authority internals (TypeVar promotion, monomorphization).
 
-use shahin::ast::{FunctionStatement, Statement, StructStatement, TypeParameterKind};
+use shahin::ast::{FunctionStatement, StructStatement, TypeParameterKind};
 use shahin::ast_arena::{get_node_name, Node};
 use shahin::compiler_session::CompilerSession;
 use shahin::convert::convert_program;

@@ -159,9 +159,7 @@ fn ir_for(mir: &[MirFunction], sema: &mut SemanticArena, name: &str) -> String {
         mir,
         name,
         sema,
-        &Default::default(),
-        &Default::default(),
-    )
+        &Default::default())
     .expect("generate LLVM IR for the deep-copy probe")
 }
 
@@ -837,9 +835,7 @@ fn pushing_a_payload_enum_stays_fail_closed() {
         &mir,
         "payload_enum_push",
         &mut sema,
-        &Default::default(),
-        &Default::default(),
-    )
+        &Default::default())
     .expect_err("an enum carrying an owned payload has no deep copy; push must fail closed");
     assert!(
         err.contains("لا يوجد لها نسخ عميق"),

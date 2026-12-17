@@ -828,8 +828,7 @@ fn expect_line(row: &Row, route: &str, expect: &Expect) -> String {
     )
 }
 
-fn assert_cell(row: &Row, route: &str, arena: bool, expect: &Expect) {
-    let outcome = run_row(row, arena);
+fn assert_cell(row: &Row, route: &str, expect: &Expect, outcome: Outcome) {
     let detail = format!(
         "{}\n  observed: rc={} verdict={:?} artifact={} codes={:?} stdout={:?}\n  tail:\n{}",
         expect_line(row, route, expect),
@@ -982,8 +981,37 @@ fn matrix() -> Vec<(&'static Row, &'static str, bool, &'static Expect)> {
 
 #[test]
 fn b27_census_rows_match_the_frozen_measurement() {
-    for (row, route, arena, expect) in matrix() {
-        assert_cell(row, route, arena, expect);
+    let cells = std::sync::Arc::new(matrix());
+    let n = cells.len();
+    let mut outcomes: Vec<Option<Outcome>> = (0..n).map(|_| None).collect();
+    let workers = std::thread::available_parallelism()
+        .map(|p| p.get())
+        .unwrap_or(4)
+        .min(n)
+        .max(1);
+    std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(workers);
+        for w in 0..workers {
+            let indices: Vec<usize> = (w..n).step_by(workers).collect();
+            let cells = cells.clone();
+            handles.push(scope.spawn(move || {
+                let mut local = Vec::with_capacity(indices.len());
+                for i in indices {
+                    let (row, _route, arena, _expect) = cells[i];
+                    local.push((i, run_row(row, arena)));
+                }
+                local
+            }));
+        }
+        for h in handles {
+            for (i, outcome) in h.join().expect("b27 worker panicked") {
+                outcomes[i] = Some(outcome);
+            }
+        }
+    });
+    for (i, (row, route, _arena, expect)) in cells.iter().enumerate() {
+        let outcome = outcomes[i].take().expect("missing b27 outcome");
+        assert_cell(row, route, expect, outcome);
     }
 }
 

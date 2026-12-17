@@ -17,16 +17,13 @@
 
 use shahin::ast_arena::Node;
 use shahin::intern::{Arena, InternPool, NodeId, SpanTable};
-use shahin::semantic::ShahinType;
 use shahin::semantic_arena::SemanticArena;
 use shahin::shadow_mode::{extract_old_facts, run_shadow};
 use shahin::type_inference::trait_registry::build_std_trait_registry;
 use shahin::type_inference::{
     constraint_gen::ConstraintGen,
-    error::{PrimitiveType, TypeTerm},
     pipeline_bridge::{
-        compare_facts, normalize_type_str, resolve_gen_result, resolve_with_solution,
-        term_to_shahin_type, CanonicalFact, DiffClassification,
+        compare_facts, resolve_gen_result, CanonicalFact, DiffClassification,
     },
 };
 
@@ -132,37 +129,37 @@ fn c51_arithmetic_div_number() {
 
 #[test]
 fn c51_comparison_eq() {
-    let (facts, success) = run_new_engine("متغير س = 5 == 3");
+    let (_facts, success) = run_new_engine("متغير س = 5 == 3");
     assert!(success, "5 == 3 should solve");
 }
 
 #[test]
 fn c51_comparison_ne() {
-    let (facts, success) = run_new_engine("متغير س = 5 != 3");
+    let (_facts, success) = run_new_engine("متغير س = 5 != 3");
     assert!(success, "5 != 3 should solve");
 }
 
 #[test]
 fn c51_comparison_lt() {
-    let (facts, success) = run_new_engine("متغير س = 5 < 3");
+    let (_facts, success) = run_new_engine("متغير س = 5 < 3");
     assert!(success, "5 < 3 should solve");
 }
 
 #[test]
 fn c51_comparison_gt() {
-    let (facts, success) = run_new_engine("متغير س = 5 > 3");
+    let (_facts, success) = run_new_engine("متغير س = 5 > 3");
     assert!(success, "5 > 3 should solve");
 }
 
 #[test]
 fn c51_comparison_le() {
-    let (facts, success) = run_new_engine("متغير س = 5 <= 3");
+    let (_facts, success) = run_new_engine("متغير س = 5 <= 3");
     assert!(success, "5 <= 3 should solve");
 }
 
 #[test]
 fn c51_comparison_ge() {
-    let (facts, success) = run_new_engine("متغير س = 5 >= 3");
+    let (_facts, success) = run_new_engine("متغير س = 5 >= 3");
     assert!(success, "5 >= 3 should solve");
 }
 

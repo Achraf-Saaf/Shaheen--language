@@ -71,9 +71,7 @@ fn ir(source: &str) -> String {
             &mir,
             "ao02_slice3",
             &mut sema,
-            &std::collections::HashMap::new(),
-            &std::collections::HashMap::new(),
-        )
+            &std::collections::HashMap::new())
         .expect("generate LLVM IR for shift-semantics fixture")
     })
 }

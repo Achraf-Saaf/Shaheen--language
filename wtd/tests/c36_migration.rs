@@ -30,18 +30,15 @@
 
 use shahin::ast_arena::Node;
 use shahin::intern::{Arena, InternPool, NodeId, SpanTable};
-use shahin::semantic_arena::SemanticArena;
-use shahin::shadow_mode::{extract_old_facts, run_shadow, ShadowResult};
+use shahin::shadow_mode::run_shadow;
 use shahin::type_inference::{
-    constraint_gen::ConstraintGen,
     diagnostics::{SemanticClassification, TypeDiagnostic, TypeDiagnosticCode},
     error::{ConstraintOrigin, PrimitiveType, TypeError, TypeTerm},
     pipeline_bridge::{
-        compare_facts, extract_new_facts, normalize_type_str, resolve_gen_result, CanonicalFact,
+        compare_facts, CanonicalFact,
         ComparisonReport, DiffClassification,
     },
     trait_registry::build_std_trait_registry,
-    ConstraintSolver,
 };
 
 // ── Test Harness ───────────────────────────────────────────────────────
@@ -169,7 +166,7 @@ fn normalize_type_str_v(s: &str) -> String {
 /// Simple pattern replacement (no regex crate needed).
 fn regex_simple(s: &str, prefix: &str, replacement: &str) -> String {
     let mut result = String::new();
-    let mut chars: Vec<char> = s.chars().collect();
+    let chars: Vec<char> = s.chars().collect();
     let prefix_chars: Vec<char> = prefix.chars().collect();
     let mut i = 0;
     while i < chars.len() {
@@ -200,26 +197,16 @@ fn regex_simple(s: &str, prefix: &str, replacement: &str) -> String {
 
 #[derive(Debug)]
 struct MigrationReport {
-    program_name: String,
     same_count: usize,
-    diff_count: usize,
     unclassified_count: usize,
     bug_new_count: usize,
-    bug_old_count: usize,
-    unsupported_count: usize,
-    expected_diff_count: usize,
-    diffs: Vec<(String, String, String, String)>, // fact, old, new, classification
 }
 
 impl MigrationReport {
-    fn from_comparison(name: &str, report: &ComparisonReport, auto_fix: bool) -> Self {
+    fn from_comparison(_name: &str, report: &ComparisonReport, auto_fix: bool) -> Self {
         let mut same = report.same_count;
         let mut unclassified = 0;
         let mut bug_new = 0;
-        let mut bug_old = 0;
-        let mut unsupported = 0;
-        let mut expected = 0;
-        let mut diffs = Vec::new();
 
         for diff in &report.diffs {
             let cls = if auto_fix {
@@ -228,54 +215,28 @@ impl MigrationReport {
                 diff.classification.clone()
             };
 
-            let cls_str = match &cls {
+            match &cls {
                 DiffClassification::Unclassified(_) => {
                     unclassified += 1;
-                    "UNCLASSIFIED"
                 }
                 DiffClassification::ExpectedDifference(_) => {
-                    expected += 1;
                     same += 1; // counted as same for parity
-                    "EXPECTED_DIFFERENCE"
                 }
                 DiffClassification::BugNewEngine(_) => {
                     bug_new += 1;
-                    "BUG_NEW"
                 }
-                DiffClassification::BugOldEngine(_) => {
-                    bug_old += 1;
-                    "BUG_OLD"
-                }
-                DiffClassification::Unsupported(_) => {
-                    unsupported += 1;
-                    "UNSUPPORTED"
-                }
+                DiffClassification::BugOldEngine(_) => {}
+                DiffClassification::Unsupported(_) => {}
             };
-
-            diffs.push((
-                diff.fact.clone(),
-                diff.old_value.clone(),
-                diff.new_value.clone(),
-                cls_str.to_string(),
-            ));
         }
 
         MigrationReport {
-            program_name: name.to_string(),
             same_count: same,
-            diff_count: report.diff_count,
             unclassified_count: unclassified,
             bug_new_count: bug_new,
-            bug_old_count: bug_old,
-            unsupported_count: unsupported,
-            expected_diff_count: expected,
-            diffs,
         }
     }
 
-    fn is_clean(&self) -> bool {
-        self.unclassified_count == 0 && self.bug_new_count == 0
-    }
 }
 
 // ── Program Corpus ─────────────────────────────────────────────────────
@@ -283,7 +244,6 @@ impl MigrationReport {
 struct ProgramEntry {
     name: &'static str,
     source: &'static str,
-    valid: bool,
 }
 
 /// Valid programs — should produce SAME decisions on both engines.
@@ -292,42 +252,34 @@ fn valid_corpus() -> Vec<ProgramEntry> {
         ProgramEntry {
             name: "D1_simple_function",
             source: "دالة مجموع(أ: عدد، ب: عدد) -> عدد { رجع أ + ب }",
-            valid: true,
         },
         ProgramEntry {
             name: "D2_variable_inference",
             source: "متغير س = 5",
-            valid: true,
         },
         ProgramEntry {
             name: "D3_string_variable",
             source: "متغير اسم = \"شاهر\"",
-            valid: true,
         },
         ProgramEntry {
             name: "D4_boolean_variable",
             source: "متغير صواب = صحيح",
-            valid: true,
         },
         ProgramEntry {
             name: "D5_function_no_args",
             source: "دالة صفر() -> عدد { رجع 0 }",
-            valid: true,
         },
         ProgramEntry {
             name: "D6_multiple_params",
             source: "دالةadero(أ: عدد، ب: عشري، ج: منطقي) -> فارغ { }",
-            valid: true,
         },
         ProgramEntry {
             name: "D7_nested_function_call",
             source: "دالة doubled(ن: عدد) -> عدد { رجع ن + ن }",
-            valid: true,
         },
         ProgramEntry {
             name: "D8_return_literal",
             source: "دالة hello() -> نص { رجع \"مرحبا\" }",
-            valid: true,
         },
     ]
 }
@@ -339,13 +291,11 @@ fn invalid_corpus() -> Vec<ProgramEntry> {
         ProgramEntry {
             name: "E1_type_mismatch_annotation",
             source: "متغير س: عدد = \"مرحبا\"",
-            valid: false,
         },
         // Return type mismatch
         ProgramEntry {
             name: "E2_return_type_mismatch",
             source: "داله ضحى() -> عدد { ارجع \"مرحبا\" }",
-            valid: false,
         },
     ]
 }

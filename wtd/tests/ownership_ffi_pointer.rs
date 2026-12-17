@@ -1529,9 +1529,7 @@ fn a_field_carried_pointer_write_is_a_real_store() {
         &mir,
         "field_write",
         &mut sema,
-        &Default::default(),
-        &Default::default(),
-    )
+        &Default::default())
     .expect("generate LLVM IR for the field-carried write fixture");
 
     assert!(
@@ -2217,9 +2215,7 @@ fn a_string_parameter_bound_to_a_local_is_duplicated() {
         &mir,
         "str_param_bind",
         &mut sema,
-        &Default::default(),
-        &Default::default(),
-    )
+        &Default::default())
     .expect("generate LLVM IR for the string-parameter binding fixture");
 
     let callee = function_ir_containing(&ir, &["i8* %param_", "print_str"]);
@@ -2250,9 +2246,7 @@ fn a_string_parameter_returned_is_duplicated() {
         &mir,
         "str_param_return",
         &mut sema,
-        &Default::default(),
-        &Default::default(),
-    )
+        &Default::default())
     .expect("generate LLVM IR for the string-parameter return fixture");
 
     let callee = function_ir_containing(&ir, &["ret i8*"]);
@@ -2287,9 +2281,7 @@ fn a_struct_parameter_returned_is_deep_copied_into_sret() {
         &mir,
         "struct_param_return",
         &mut sema,
-        &Default::default(),
-        &Default::default(),
-    )
+        &Default::default())
     .expect("generate LLVM IR for the struct-parameter return fixture");
 
     let callee = function_ir_containing(&ir, &["sret(", "%sret_ptr"]);
@@ -2326,9 +2318,7 @@ fn a_field_store_from_a_parameter_field_duplicates_the_string() {
         &mir,
         "field_store_param",
         &mut sema,
-        &Default::default(),
-        &Default::default(),
-    )
+        &Default::default())
     .expect("generate LLVM IR for the field-store fixture");
 
     let callee = function_ir_containing(&ir, &["%param_0", "print_str"]);
@@ -2572,9 +2562,7 @@ fn a_reference_parameter_pointee_copy_duplicates_its_owned_strings() {
         &mir,
         "ref_pointee_copy",
         &mut sema,
-        &Default::default(),
-        &Default::default(),
-    )
+        &Default::default())
     .expect("generate LLVM IR for the reference-pointee copy fixture");
 
     let callee = function_ir_containing(&ir, &["{ i8*, i64 }* %param_0", "print_str"]);
@@ -2644,9 +2632,7 @@ fn an_array_binding_transfer_is_a_move_with_a_single_release() {
         &mir,
         "array_move_bind",
         &mut sema,
-        &Default::default(),
-        &Default::default(),
-    )
+        &Default::default())
     .expect("generate LLVM IR for the array binding transfer");
     assert_eq!(
         ir.matches("call void @shahin_array_free").count(),
@@ -2716,9 +2702,7 @@ fn an_array_field_of_a_by_value_parameter_is_read_as_a_borrow() {
         &mir,
         "byval_array_field_read",
         &mut sema,
-        &Default::default(),
-        &Default::default(),
-    )
+        &Default::default())
     .expect("generate LLVM IR for the by-value array-field read");
     let callee = function_ir_containing(&ir, &["shahin_array_get"]);
     assert!(
@@ -2750,9 +2734,7 @@ fn copying_a_parameter_aggregate_with_an_array_field_fails_closed() {
         &mir,
         "byval_array_copy",
         &mut sema,
-        &Default::default(),
-        &Default::default(),
-    )
+        &Default::default())
     .expect_err("a shallow copy of caller memory must fail closed");
     assert!(
         err.contains("deep-copy"),

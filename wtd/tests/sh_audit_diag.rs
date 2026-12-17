@@ -62,7 +62,10 @@ fn dump_e3_gaps() {
             "دالة main() -> عدد { لكل (س = 0; س < 5; س = س + 1) { اطبع(س) }; ارجع 0 }",
         ),
     ];
-    let mut f = std::fs::File::create("A:\\wtd\\wtd\\diag_output4.txt").unwrap();
+    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join("diag_output4.txt");
+    let mut f = std::fs::File::create(&out).unwrap();
     for (name, src) in probes {
         let errs = dump_errors(src);
         writeln!(f, "=== {} ===", name).unwrap();
