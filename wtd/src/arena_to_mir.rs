@@ -892,17 +892,23 @@ impl ArenaToMir {
         self.scope_local_stack.push(Vec::new());
     }
 
-    fn exit_scope(&mut self) {
-        self.var_map_stack.pop();
-        if let Some(locals) = self.scope_local_stack.pop() {
-            if let Some(parent) = self.scope_local_stack.last_mut() {
-                for local in locals {
-                    if !self.scoped_drop_locals.contains(&local) && !parent.contains(&local) {
-                        parent.push(local);
-                    }
-                }
-            }
+    fn exit_scope(&mut self, mir: &mut MirFunction, block: BlockId) {
+        // AO-ARENA-LOOP-SCOPE-01: emit drops for owned locals declared in this
+        // scope at the scope's exit point, matching the legacy ownership path
+        // (ownership.rs:1104). The depth points at the scope being popped, so
+        // only its (and any not-yet-exited descendant's) locals are considered;
+        // scoped_drop_locals guards against a second Drop for the same local.
+        if !self.scope_local_stack.is_empty() {
+            let depth = self.scope_local_stack.len() - 1;
+            self.drop_scope_locals(mir, block, depth);
         }
+
+        self.var_map_stack.pop();
+        // AO-ARENA-LOOP-SCOPE-01: locals declared in this scope have had their
+        // drops emitted above (drop_scope_locals). Do NOT fold them into the
+        // parent: an exited scope's locals must not survive to the parent's
+        // (possibly zero-iteration) exit edge. The legacy path drops them here.
+        let _ = self.scope_local_stack.pop();
     }
 
     /// The place a block's `Return` terminator consumes when that place is a
@@ -5596,8 +5602,7 @@ impl ArenaToMir {
                     }
                 }
 
-                self.drop_scope_locals(mir, body_end, body_scope_depth);
-                self.exit_scope();
+                self.exit_scope(mir, body_end);
 
                 let one_local = self.fresh_local_typed(mir, self.number_type());
 
@@ -5651,8 +5656,7 @@ impl ArenaToMir {
 
                 self.loop_stack.pop();
 
-                self.drop_scope_locals(mir, exit_block, outer_scope_depth);
-                self.exit_scope();
+                self.exit_scope(mir, exit_block);
 
                 exit_block
             }
@@ -5735,8 +5739,7 @@ impl ArenaToMir {
                     }
                 }
 
-                self.drop_scope_locals(mir, body_end, body_scope_depth);
-                self.exit_scope();
+                self.exit_scope(mir, body_end);
 
                 if let Some(update) = update {
                     let (_, update_end) =
@@ -5754,8 +5757,7 @@ impl ArenaToMir {
                 }
 
                 self.loop_stack.pop();
-                self.drop_scope_locals(mir, exit_block, outer_scope_depth);
-                self.exit_scope();
+                self.exit_scope(mir, exit_block);
 
                 exit_block
             }
@@ -5812,8 +5814,7 @@ impl ArenaToMir {
                     }
                 }
 
-                self.drop_scope_locals(mir, body_end, body_scope_depth);
-                self.exit_scope();
+                self.exit_scope(mir, body_end);
 
                 self.loop_stack.pop();
 
@@ -5968,8 +5969,7 @@ impl ArenaToMir {
                     }
                 }
 
-                self.drop_scope_locals(mir, then_end, then_scope_depth);
-                self.exit_scope();
+                self.exit_scope(mir, then_end);
 
                 if let Some(alt) = alternative {
                     let else_scope_depth = self.scope_local_stack.len();
@@ -5983,8 +5983,7 @@ impl ArenaToMir {
                         }
                     }
 
-                    self.drop_scope_locals(mir, else_end, else_scope_depth);
-                    self.exit_scope();
+                    self.exit_scope(mir, else_end);
                 } else {
                     if let Some(b) = mir.blocks.get_mut(else_block) {
                         b.terminator = Terminator::Goto(merge_block);
@@ -7043,8 +7042,7 @@ impl ArenaToMir {
                             // Pattern bindings are not initialized when the
                             // pattern fails, but their storage lifetime still
                             // ends on the failure edge.
-                            self.drop_scope_locals(mir, pattern_next, branch_scope_depth);
-                            self.exit_scope();
+                            self.exit_scope(mir, pattern_next);
 
                             cond_block = pattern_next;
                         }
@@ -7089,8 +7087,7 @@ impl ArenaToMir {
                                 }
                             }
 
-                            self.drop_scope_locals(mir, then_end, branch_scope_depth);
-                            self.exit_scope();
+                            self.exit_scope(mir, then_end);
 
                             cond_block = else_block;
                         }
@@ -7168,8 +7165,7 @@ impl ArenaToMir {
                                 }
                             }
 
-                            self.drop_scope_locals(mir, body_end, branch_scope_depth);
-                            self.exit_scope();
+                            self.exit_scope(mir, body_end);
 
                             // The next case is compared on the failure edge, so
                             // the chain keeps its order and the default arm only
@@ -7204,8 +7200,7 @@ impl ArenaToMir {
                                 }
                             }
 
-                            self.drop_scope_locals(mir, default_end, default_scope_depth);
-                            self.exit_scope();
+                            self.exit_scope(mir, default_end);
 
                             cond_block = merge_block;
                         }
@@ -7321,8 +7316,7 @@ impl ArenaToMir {
                                 }
                             }
 
-                            self.drop_scope_locals(mir, body_end, branch_scope_depth);
-                            self.exit_scope();
+                            self.exit_scope(mir, body_end);
 
                             cond_block = else_block;
                         }
@@ -7349,8 +7343,7 @@ impl ArenaToMir {
                         }
                     }
 
-                    self.drop_scope_locals(mir, else_end, default_scope_depth);
-                    self.exit_scope();
+                    self.exit_scope(mir, else_end);
                 } else {
                     if let Some(b) = mir.blocks.get_mut(cond_block) {
                         b.push_instruction(Instruction::Assign(
@@ -8872,8 +8865,7 @@ impl ArenaToMir {
                     }
                 }
 
-                self.drop_scope_locals(mir, then_end, then_scope_depth);
-                self.exit_scope();
+                self.exit_scope(mir, then_end);
 
                 let else_scope_depth = self.scope_local_stack.len();
                 self.enter_scope();
@@ -8918,8 +8910,7 @@ impl ArenaToMir {
 
                 let _ = else_end;
 
-                self.drop_scope_locals(mir, else_end, else_scope_depth);
-                self.exit_scope();
+                self.exit_scope(mir, else_end);
 
                 (Operand::Copy(result_type, result_place), merge_block)
             }
@@ -8968,8 +8959,7 @@ impl ArenaToMir {
                         }
                     }
 
-                    self.drop_scope_locals(mir, body_end, body_scope_depth);
-                    self.exit_scope();
+                    self.exit_scope(mir, body_end);
 
                     self.loop_stack.pop();
 
@@ -9007,8 +8997,7 @@ impl ArenaToMir {
                         }
                     }
 
-                    self.drop_scope_locals(mir, body_end, body_scope_depth);
-                    self.exit_scope();
+                    self.exit_scope(mir, body_end);
 
                     self.loop_stack.pop();
 
@@ -9119,8 +9108,7 @@ impl ArenaToMir {
                         }
                     }
 
-                    self.drop_scope_locals(mir, body_end, body_scope_depth);
-                    self.exit_scope();
+                    self.exit_scope(mir, body_end);
 
                     let sub_local = self.fresh_local_typed(mir, self.number_type());
 
@@ -10734,8 +10722,7 @@ impl ArenaToMir {
                 }
 
                 self.drop_scope_locals(mir, arm_end, arm_scope_depth);
-                self.drop_scope_locals(mir, next_eval_block, arm_scope_depth);
-                self.exit_scope();
+                self.exit_scope(mir, next_eval_block);
 
                 current_block = next_eval_block;
             }
