@@ -8069,3 +8069,16 @@ Measured on `compiler/combined_self_host.sha` (`--dump-gate-report`), both route
   `arena_nll_partial_drop_coverage` 9 passed / 1 ignored.
 - No change to `DBLFREE_STRING_ALLOC_SYMBOLS`, no new registry name, no threshold
   change, no Arena lowering/runtime change. B25B remains tracked and not closed.
+
+## Continuation 79 — 2026-12-17: B25B review-findings pre-registration (AO-B25B-REVIEW-FINDINGS-01)
+
+- Pre-registration only: `docs/compiler/AO-B25B-REVIEW-FINDINGS-PREREG-01.md` created,
+  frozen before any code. No code changes.
+- Identified gap: the B25B review-findings document is missing from the repository;
+  earlier continuations noted no review-findings document was located and no code
+  changes were applied from it.
+- Current B25B state measured: 18/18 controls pass, gate 211/211, lib 2068/0/7,
+  full chain 278/4436/45/17 red_set_identical, mutations M1–M25 all detected.
+- Next safe step: locate or author the review-findings document, apply only
+  measurement-supported findings, re-run the full chain, freeze, and do NOT claim
+  closure. B25B remains tracked and not closed. P1 stays open.
