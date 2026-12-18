@@ -41,8 +41,8 @@ Freeze after chain green; commit/push only with explicit authorization.
 
 ## 5. Verification results (recorded)
 
-- Full suite (`cargo test --locked`): 4863 passed, 0 failed, 51 ignored across 303 test binaries (exit 0).
-- Ten-million fuzz test (`fuzz_ten_million_programs_no_ice`): ok (1 passed, 0 failed; 1478.78 s).
+- Full suite (`cargo test --locked`): 4864 passed, 0 failed, 51 ignored across 303 test binaries (exit 0).
+- Ten-million fuzz test (`fuzz_ten_million_programs_no_ice`): ok (1 passed, 0 failed; 1572.37 s).
 - Ownership gate (`cargo test --lib ownership_gate`): 222 passed, 0 failed.
 - Targeted loop-scope tests: `arena_loop_scope_drop` 14 passed; `arena_loop_scope_prereg_controls` 8 passed.
 - Borrow-closure escape control (`arena_loop_scope_prereg_control_borrow_closure_escape_rejected`): passed — Arena rejects the program with `AO-ARENA-CLOSURE-BORROW-ESCAPED`, exit 1, and no `output.exe`. Move-capture closure escape with a non-owned capture still passes.
