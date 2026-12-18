@@ -285,6 +285,10 @@ pub struct ArenaToMir {
     /// closures stored in struct fields or array elements.
     place_closure_binding: HashMap<PlaceKey, String>,
 
+    /// Maps a MIR local to the closure it holds, for closures read from fields,
+    /// array elements, or copied between variables.
+    local_closure_binding: HashMap<LocalId, String>,
+
     /// Maps a closure expression node to its generated closure name.
     closure_expr_name: HashMap<NodeId, String>,
 
@@ -548,6 +552,7 @@ impl ArenaToMir {
             fn_return_closure: HashMap::new(),
 
             place_closure_binding: HashMap::new(),
+            local_closure_binding: HashMap::new(),
             closure_expr_name: HashMap::new(),
 
             current_function_id: 0,
@@ -5360,10 +5365,52 @@ impl ArenaToMir {
     fn closure_name_for_expr(&self, expr: NodeId, arena: &Arena<Node>) -> Option<String> {
         match arena.get(expr) {
             Node::FunctionLiteral { .. } => self.closure_expr_name.get(&expr).cloned(),
+            Node::Identifier { name, .. } => {
+                // A variable that holds a closure.
+                let sym = *name;
+                self.closure_var_return.get(&sym).map(|(cname, _)| cname.clone())
+            }
             Node::CallExpression { function, .. } => {
                 if let Node::Identifier { name, .. } = arena.get(*function) {
                     let callee_str = self.sym_str(*name);
                     self.fn_return_closure.get(&callee_str).cloned()
+                } else {
+                    None
+                }
+            }
+            Node::FieldAccess { object, field, .. } => {
+                if let Node::Identifier { name: obj_name, .. } = arena.get(*object) {
+                    if let Some(obj_local) = self.lookup_var(*obj_name) {
+                        let field_name = self.sym_str(*field);
+                        self.place_closure_binding
+                            .get(&PlaceKey {
+                                local: obj_local,
+                                proj: vec![PlaceProjKey::Field(field_name)],
+                            })
+                            .cloned()
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+            Node::IndexExpression { left, index, .. } => {
+                if let Node::Identifier { name: obj_name, .. } = arena.get(*left) {
+                    if let Some(obj_local) = self.lookup_var(*obj_name) {
+                        if let Node::NumberLiteral { value: idx, .. } = arena.get(*index) {
+                            self.place_closure_binding
+                                .get(&PlaceKey {
+                                    local: obj_local,
+                                    proj: vec![PlaceProjKey::Index(*idx)],
+                                })
+                                .cloned()
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
                 } else {
                     None
                 }
@@ -5551,6 +5598,12 @@ impl ArenaToMir {
                 self.record_closure_binding(*name, &rhs);
                 self.record_returned_closure_binding(*name, *value, arena);
                 self.record_place_closure_bindings(local_id, *value, arena);
+                if let Some(cname) = self.closure_name_for_expr(*value, arena) {
+                    self.local_closure_binding.insert(local_id, cname.clone());
+                    if let Some(&tid) = self.fn_return_types.get(&cname) {
+                        self.closure_var_return.insert(*name, (cname, tid));
+                    }
+                }
 
                 block = new_block;
 
@@ -6094,6 +6147,12 @@ impl ArenaToMir {
                 self.record_closure_binding(*name, &rhs);
                 self.record_returned_closure_binding(*name, *value, arena);
                 self.record_place_closure_bindings(local_id, *value, arena);
+                if let Some(cname) = self.closure_name_for_expr(*value, arena) {
+                    self.local_closure_binding.insert(local_id, cname.clone());
+                    if let Some(&tid) = self.fn_return_types.get(&cname) {
+                        self.closure_var_return.insert(*name, (cname, tid));
+                    }
+                }
 
                 let bound_in_place = matches!(
                     &rhs,
@@ -7999,6 +8058,22 @@ impl ArenaToMir {
 
                 let local_id = self.fresh_local_typed(mir, result_ty);
 
+                // If this field holds a closure, record the local binding.
+                if let Node::Identifier { name: obj_name, .. } = arena.get(*object) {
+                    if let Some(obj_local) = self.lookup_var(*obj_name) {
+                        if let Some(cname) = self
+                            .place_closure_binding
+                            .get(&PlaceKey {
+                                local: obj_local,
+                                proj: vec![PlaceProjKey::Field(field_name.clone())],
+                            })
+                            .cloned()
+                        {
+                            self.local_closure_binding.insert(local_id, cname);
+                        }
+                    }
+                }
+
                 let dest = Place::Local {
                     local: local_id,
                     projection: vec![],
@@ -8395,6 +8470,24 @@ impl ArenaToMir {
 
                 if let Some((cname, _)) = &closure_call_override {
                     func_op = Operand::Constant(self.number_type(), Constant::String(cname.clone()));
+                }
+
+                // Resolve closures held in locals (copied from fields/arrays/variables)
+                // that were not already handled above.
+                if closure_call_override.is_none() {
+                    let callee_local = match &func_op {
+                        Operand::Copy(_, p) | Operand::Move(_, p) => match p {
+                            Place::Local { local, .. } => Some(*local),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    if let Some(lid) = callee_local {
+                        if let Some(cname) = self.local_closure_binding.get(&lid).cloned() {
+                            self.check_closure_escape(&cname, *function);
+                            func_op = Operand::Constant(self.number_type(), Constant::String(cname));
+                        }
+                    }
                 }
 
                 let numeric_move_append = matches!(
@@ -9747,7 +9840,24 @@ impl ArenaToMir {
                 // its destination directly and avoids the extra owner.
                 let local = hinted_local.unwrap_or_else(|| self.fresh_local_typed(mir, element_ty));
                 let destination = Place::local_only(local);
-                let next_block = mir.add_block();
+
+                // If this array element holds a closure, record the local binding.
+                if let Node::Identifier { name: obj_name, .. } = arena.get(*left) {
+                    if let Some(obj_local) = self.lookup_var(*obj_name) {
+                        if let Node::NumberLiteral { value: idx, .. } = arena.get(*index) {
+                            if let Some(cname) = self
+                                .place_closure_binding
+                                .get(&PlaceKey {
+                                    local: obj_local,
+                                    proj: vec![PlaceProjKey::Index(*idx)],
+                                })
+                                .cloned()
+                            {
+                                self.local_closure_binding.insert(local, cname);
+                            }
+                        }
+                    }
+                }                let next_block = mir.add_block();
                 if let Some(current) = mir.blocks.get_mut(index_block) {
                     if !uses_hint {
                         current.push_instruction(Instruction::StorageLive(local));
@@ -10733,6 +10843,12 @@ impl ArenaToMir {
                     // place bindings (struct/array) for that variable.
                     if let Some(dest_local) = self.lookup_var(*name) {
                         self.record_place_closure_bindings(dest_local, right, arena);
+                        if let Some(cname) = self.closure_name_for_expr(right, arena) {
+                            self.local_closure_binding.insert(dest_local, cname.clone());
+                            if let Some(&tid) = self.fn_return_types.get(&cname) {
+                                self.closure_var_return.insert(*name, (cname, tid));
+                            }
+                        }
                     }
 
                     let place = Place::Local {
