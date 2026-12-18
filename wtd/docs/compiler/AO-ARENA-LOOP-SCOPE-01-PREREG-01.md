@@ -20,6 +20,10 @@
 4. A non-move (borrow) closure that captures an inner-scope local and escapes
    the scope is rejected cleanly on the arena path (fail closed): exit 1,
    `AO-ARENA-CLOSURE-BORROW-ESCAPED`, and no executable emitted.
+5. A move-capture (`نقل`) closure that captures an OWNED inner-scope local and
+   escapes the scope is rejected cleanly on the arena path (fail closed):
+   exit 1, `AO-ARENA-CLOSURE-MOVE-ESCAPED`, and no executable emitted. The call
+   site must not pass a dangling shallow copy of the owned value.
 
 ## 3. Full chain
 
@@ -32,11 +36,12 @@ Freeze after chain green; commit/push only with explicit authorization.
 
 ## 5. Verification results (recorded)
 
-- Full suite (`cargo test --locked`): 4859 passed, 0 failed, 51 ignored across 303 test binaries (exit 0).
-- Ten-million fuzz test (`fuzz_ten_million_programs_no_ice`): ok (1 passed, 0 failed; 1553.52 s).
+- Full suite (`cargo test --locked`): 4863 passed, 0 failed, 51 ignored across 303 test binaries (exit 0).
+- Ten-million fuzz test (`fuzz_ten_million_programs_no_ice`): ok (1 passed, 0 failed; 1478.78 s).
 - Ownership gate (`cargo test --lib ownership_gate`): 222 passed, 0 failed.
-- Targeted loop-scope tests: `arena_loop_scope_drop` 14 passed; `arena_loop_scope_prereg_controls` 6 passed.
-- Borrow-closure escape control (`arena_loop_scope_prereg_control_borrow_closure_escape_rejected`): passed — Arena rejects the program with `AO-ARENA-CLOSURE-BORROW-ESCAPED`, exit 1, and no `output.exe`. Move-capture closure escape still passes.
+- Targeted loop-scope tests: `arena_loop_scope_drop` 14 passed; `arena_loop_scope_prereg_controls` 7 passed.
+- Borrow-closure escape control (`arena_loop_scope_prereg_control_borrow_closure_escape_rejected`): passed — Arena rejects the program with `AO-ARENA-CLOSURE-BORROW-ESCAPED`, exit 1, and no `output.exe`. Move-capture closure escape with a non-owned capture still passes.
+- Move-capture owned-escape control (`arena_loop_scope_prereg_control_move_closure_owned_escape_rejected`): passed — Arena rejects the program with `AO-ARENA-CLOSURE-MOVE-ESCAPED`, exit 1, and no `output.exe`.
 - Related closure suites after the fix: `arena_closure_binding_forms` 8 passed; `closure_capture_struct_field_type_arena` 4 passed; `closure_capture_struct_field_type` 3 passed.
 - `cargo test --lib`: 2079 passed, 0 failed, 7 ignored.
 - G2/G3/observable corpus checks: NOT RUN — the regression harness is not present in this checkout.
