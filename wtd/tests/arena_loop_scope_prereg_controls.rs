@@ -335,3 +335,53 @@ fn arena_loop_scope_prereg_control_returned_owned_closure_rejected() {
         "a rejected program must not emit an executable"
     );
 }
+
+/// Control: a borrow-capturing closure returned from a function must fail
+/// closed on the caller side, since the captured local's scope ends with the
+/// defining function frame.
+#[test]
+fn arena_loop_scope_prereg_control_returned_borrow_closure_rejected() {
+    let dir = tempfile::tempdir().expect("workspace");
+    let source_path = dir.path().join("returned_borrow_closure.sha");
+    let source = r#"هيكل نقطة { قيم: عدد }
+
+دالة صنع() -> auto {
+    متغير س = نقطة { قيم: 10 }
+    ارجع || { س.قيم }
+}
+
+دالة رئيسية() -> عدد {
+    متغير ف = صنع()
+    متغير ن = ف()
+    اطبع_عدد(ن)
+    ارجع 0
+}
+"#;
+    fs::write(&source_path, source).expect("write");
+    let compile = Command::new(env!("CARGO_BIN_EXE_shahin"))
+        .arg("--arena")
+        .arg("--dump-gate-report")
+        .arg(&source_path)
+        .current_dir(dir.path())
+        .env("TEMP", dir.path())
+        .env("TMP", dir.path())
+        .output()
+        .expect("spawn");
+    let diag = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&compile.stdout),
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    assert!(
+        !compile.status.success(),
+        "a returned borrow closure must be rejected: {diag}"
+    );
+    assert!(
+        diag.contains("AO-ARENA-CLOSURE-BORROW-ESCAPED"),
+        "the rejection must name the caller-side borrow escape: {diag}"
+    );
+    assert!(
+        !dir.path().join("output.exe").exists(),
+        "a rejected program must not emit an executable"
+    );
+}
