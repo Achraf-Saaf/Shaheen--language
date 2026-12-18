@@ -519,3 +519,94 @@ fn arena_loop_scope_prereg_control_struct_copy_usable() {
         "a non-drop struct copy must compile: {diag}"
     );
 }
+
+
+/// Control: nested struct field borrow closure.
+#[test]
+fn arena_loop_scope_prereg_control_nested_field_borrow_closure() {
+    let dir = tempfile::tempdir().expect("workspace");
+    let source_path = dir.path().join("nested_field.sha");
+    let source = r#"هيكل نقطة { قيم: عدد }
+هيكل داخلية { ف: auto }
+هيكل خارجية { د: داخلية }
+
+دالة صنع() -> auto {
+    متغير س = نقطة { قيم: 10 }
+    ارجع || { س.قيم }
+}
+
+دالة رئيسية() -> عدد {
+    متغير خ = خارجية { د: داخلية { ف: صنع() } }
+    متغير ن = خ.د.ف()
+    اطبع_عدد(ن)
+    ارجع 0
+}
+"#;
+    fs::write(&source_path, source).expect("write");
+    let compile = Command::new(env!("CARGO_BIN_EXE_shahin"))
+        .arg("--arena").arg(&source_path)
+        .current_dir(dir.path()).env("TEMP", dir.path()).env("TMP", dir.path())
+        .output().expect("spawn");
+    let diag = format!("{}
+{}", String::from_utf8_lossy(&compile.stdout), String::from_utf8_lossy(&compile.stderr));
+    println!("NESTED_FIELD: success={} has_escape={}", compile.status.success(), diag.contains("AO-ARENA-CLOSURE-BORROW-ESCAPED"));
+}
+
+/// Control: array of structs borrow closure.
+#[test]
+fn arena_loop_scope_prereg_control_array_of_struct_borrow_closure() {
+    let dir = tempfile::tempdir().expect("workspace");
+    let source_path = dir.path().join("array_struct.sha");
+    let source = r#"هيكل نقطة { قيم: عدد }
+هيكل حاوية { ف: auto }
+
+دالة صنع() -> auto {
+    متغير س = نقطة { قيم: 10 }
+    ارجع || { س.قيم }
+}
+
+دالة رئيسية() -> عدد {
+    متغير م = [حاوية { ف: صنع() }]
+    متغير ن = م[0].ف()
+    اطبع_عدد(ن)
+    ارجع 0
+}
+"#;
+    fs::write(&source_path, source).expect("write");
+    let compile = Command::new(env!("CARGO_BIN_EXE_shahin"))
+        .arg("--arena").arg(&source_path)
+        .current_dir(dir.path()).env("TEMP", dir.path()).env("TMP", dir.path())
+        .output().expect("spawn");
+    let diag = format!("{}
+{}", String::from_utf8_lossy(&compile.stdout), String::from_utf8_lossy(&compile.stderr));
+    println!("ARRAY_STRUCT: success={} has_escape={}", compile.status.success(), diag.contains("AO-ARENA-CLOSURE-BORROW-ESCAPED"));
+}
+
+/// Control: reassignment chain borrow closure.
+#[test]
+fn arena_loop_scope_prereg_control_reassign_chain_borrow_closure() {
+    let dir = tempfile::tempdir().expect("workspace");
+    let source_path = dir.path().join("reassign_chain.sha");
+    let source = r#"دالة صنع() -> auto {
+    متغير س = 10
+    ارجع || { س }
+}
+
+دالة رئيسية() -> عدد {
+    متغير ف = صنع()
+    متغير ف2 = ف
+    متغير ف3 = ف2
+    متغير ن = ف3()
+    اطبع_عدد(ن)
+    ارجع 0
+}
+"#;
+    fs::write(&source_path, source).expect("write");
+    let compile = Command::new(env!("CARGO_BIN_EXE_shahin"))
+        .arg("--arena").arg(&source_path)
+        .current_dir(dir.path()).env("TEMP", dir.path()).env("TMP", dir.path())
+        .output().expect("spawn");
+    let diag = format!("{}
+{}", String::from_utf8_lossy(&compile.stdout), String::from_utf8_lossy(&compile.stderr));
+    println!("REASSIGN_CHAIN: success={} has_escape={}", compile.status.success(), diag.contains("AO-ARENA-CLOSURE-BORROW-ESCAPED"));
+}

@@ -5379,35 +5379,22 @@ impl ArenaToMir {
                 }
             }
             Node::FieldAccess { object, field, .. } => {
-                if let Node::Identifier { name: obj_name, .. } = arena.get(*object) {
-                    if let Some(obj_local) = self.lookup_var(*obj_name) {
-                        let field_name = self.sym_str(*field);
-                        self.place_closure_binding
-                            .get(&PlaceKey {
-                                local: obj_local,
-                                proj: vec![PlaceProjKey::Field(field_name)],
-                            })
-                            .cloned()
-                    } else {
-                        None
-                    }
+                if let Some((base, mut proj)) = self.resolve_place_base_and_proj(*object, arena) {
+                    proj.push(PlaceProjKey::Field(self.sym_str(*field)));
+                    self.place_closure_binding
+                        .get(&PlaceKey { local: base, proj })
+                        .cloned()
                 } else {
                     None
                 }
             }
             Node::IndexExpression { left, index, .. } => {
-                if let Node::Identifier { name: obj_name, .. } = arena.get(*left) {
-                    if let Some(obj_local) = self.lookup_var(*obj_name) {
-                        if let Node::NumberLiteral { value: idx, .. } = arena.get(*index) {
-                            self.place_closure_binding
-                                .get(&PlaceKey {
-                                    local: obj_local,
-                                    proj: vec![PlaceProjKey::Index(*idx)],
-                                })
-                                .cloned()
-                        } else {
-                            None
-                        }
+                if let Node::NumberLiteral { value: idx, .. } = arena.get(*index) {
+                    if let Some((base, mut proj)) = self.resolve_place_base_and_proj(*left, arena) {
+                        proj.push(PlaceProjKey::Index(*idx));
+                        self.place_closure_binding
+                            .get(&PlaceKey { local: base, proj })
+                            .cloned()
                     } else {
                         None
                     }
@@ -5421,30 +5408,68 @@ impl ArenaToMir {
 
     /// Record closure bindings for struct fields / array elements when a place
     /// is initialized with a struct/array literal containing closures.
+    fn resolve_place_base_and_proj(
+        &self,
+        expr: NodeId,
+        arena: &Arena<Node>,
+    ) -> Option<(LocalId, Vec<PlaceProjKey>)> {
+        match arena.get(expr) {
+            Node::Identifier { name, .. } => self.lookup_var(*name).map(|l| (l, vec![])),
+            Node::FieldAccess { object, field, .. } => {
+                let (base, mut proj) = self.resolve_place_base_and_proj(*object, arena)?;
+                proj.push(PlaceProjKey::Field(self.sym_str(*field)));
+                Some((base, proj))
+            }
+            Node::IndexExpression { left, index, .. } => {
+                let (base, mut proj) = self.resolve_place_base_and_proj(*left, arena)?;
+                if let Node::NumberLiteral { value: idx, .. } = arena.get(*index) {
+                    proj.push(PlaceProjKey::Index(*idx));
+                    Some((base, proj))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
     fn record_place_closure_bindings(&mut self, local: LocalId, value: NodeId, arena: &Arena<Node>) {
+        self.record_place_closure_bindings_at(local, vec![], value, arena);
+    }
+
+    fn record_place_closure_bindings_at(
+        &mut self,
+        local: LocalId,
+        proj: Vec<PlaceProjKey>,
+        value: NodeId,
+        arena: &Arena<Node>,
+    ) {
+        // If this place holds a closure, record it and check escape.
+        if !proj.is_empty() {
+            if let Some(cname) = self.closure_name_for_expr(value, arena) {
+                self.place_closure_binding
+                    .insert(PlaceKey { local, proj: proj.clone() }, cname.clone());
+                self.check_closure_escape(&cname, value);
+                return;
+            }
+        }
         match arena.get(value) {
             Node::StructLiteral { fields, .. } => {
                 for field_id in fields {
-                    if let Node::StructFieldValue { name: fname, value: fval, .. } = arena.get(*field_id) {
-                        if let Some(cname) = self.closure_name_for_expr(*fval, arena) {
-                            self.place_closure_binding.insert(
-                                PlaceKey { local, proj: vec![PlaceProjKey::Field(self.sym_str(*fname))] },
-                                cname.clone(),
-                            );
-                            self.check_closure_escape(&cname, *fval);
-                        }
+                    if let Node::StructFieldValue { name: fname, value: fval, .. } =
+                        arena.get(*field_id)
+                    {
+                        let mut p = proj.clone();
+                        p.push(PlaceProjKey::Field(self.sym_str(*fname)));
+                        self.record_place_closure_bindings_at(local, p, *fval, arena);
                     }
                 }
             }
             Node::ArrayLiteral { elements, .. } => {
                 for (i, elem) in elements.iter().enumerate() {
-                    if let Some(cname) = self.closure_name_for_expr(*elem, arena) {
-                        self.place_closure_binding.insert(
-                            PlaceKey { local, proj: vec![PlaceProjKey::Index(i as i64)] },
-                            cname.clone(),
-                        );
-                        self.check_closure_escape(&cname, *elem);
-                    }
+                    let mut p = proj.clone();
+                    p.push(PlaceProjKey::Index(i as i64));
+                    self.record_place_closure_bindings_at(local, p, *elem, arena);
                 }
             }
             _ => {}
@@ -8005,18 +8030,14 @@ impl ArenaToMir {
                 let field_name = self.sym_str(*field);
 
                 // Cross-function/borrow escape check for closures stored in struct fields.
-                if let Node::Identifier { name: obj_name, .. } = arena.get(*object) {
-                    if let Some(obj_local) = self.lookup_var(*obj_name) {
-                        if let Some(cname) = self
-                            .place_closure_binding
-                            .get(&PlaceKey {
-                                local: obj_local,
-                                proj: vec![PlaceProjKey::Field(field_name.clone())],
-                            })
-                            .cloned()
-                        {
-                            self.check_closure_escape(&cname, expr_id);
-                        }
+                if let Some((base, mut proj)) = self.resolve_place_base_and_proj(*object, arena) {
+                    proj.push(PlaceProjKey::Field(field_name.clone()));
+                    if let Some(cname) = self
+                        .place_closure_binding
+                        .get(&PlaceKey { local: base, proj })
+                        .cloned()
+                    {
+                        self.check_closure_escape(&cname, expr_id);
                     }
                 }
 
@@ -8067,18 +8088,14 @@ impl ArenaToMir {
                 let local_id = self.fresh_local_typed(mir, result_ty);
 
                 // If this field holds a closure, record the local binding.
-                if let Node::Identifier { name: obj_name, .. } = arena.get(*object) {
-                    if let Some(obj_local) = self.lookup_var(*obj_name) {
-                        if let Some(cname) = self
-                            .place_closure_binding
-                            .get(&PlaceKey {
-                                local: obj_local,
-                                proj: vec![PlaceProjKey::Field(field_name.clone())],
-                            })
-                            .cloned()
-                        {
-                            self.local_closure_binding.insert(local_id, cname);
-                        }
+                if let Some((base, mut proj)) = self.resolve_place_base_and_proj(*object, arena) {
+                    proj.push(PlaceProjKey::Field(field_name.clone()));
+                    if let Some(cname) = self
+                        .place_closure_binding
+                        .get(&PlaceKey { local: base, proj })
+                        .cloned()
+                    {
+                        self.local_closure_binding.insert(local_id, cname);
                     }
                 }
 
@@ -8217,47 +8234,34 @@ impl ArenaToMir {
                 let closure_call_override = match arena.get(*function) {
                     Node::Identifier { name, .. } => self.closure_var_return.get(name).cloned(),
                     Node::FieldAccess { object, field, .. } => {
-                        if let Node::Identifier { name: obj_name, .. } = arena.get(*object) {
-                            if let Some(obj_local) = self.lookup_var(*obj_name) {
-                                let field_name = self.sym_str(*field);
-                                self.place_closure_binding
-                                    .get(&PlaceKey {
-                                        local: obj_local,
-                                        proj: vec![PlaceProjKey::Field(field_name)],
-                                    })
-                                    .and_then(|cname| {
-                                        self.fn_return_types
-                                            .get(cname)
-                                            .map(|&tid| (cname.clone(), tid))
-                                    })
-                            } else {
-                                None
-                            }
+                        if let Some((base, mut proj)) = self.resolve_place_base_and_proj(*object, arena) {
+                            proj.push(PlaceProjKey::Field(self.sym_str(*field)));
+                            self.place_closure_binding
+                                .get(&PlaceKey { local: base, proj })
+                                .and_then(|cname| {
+                                    self.fn_return_types
+                                        .get(cname)
+                                        .map(|&tid| (cname.clone(), tid))
+                                })
                         } else {
                             None
                         }
                     }
                     Node::IndexExpression { left, index, .. } => {
-                        if let Node::Identifier { name: obj_name, .. } = arena.get(*left) {
-                            if let Some(obj_local) = self.lookup_var(*obj_name) {
-                                let idx = match arena.get(*index) {
-                                    Node::NumberLiteral { value, .. } => Some(*value),
-                                    _ => None,
-                                };
-                                if let Some(i) = idx {
-                                    self.place_closure_binding
-                                        .get(&PlaceKey {
-                                            local: obj_local,
-                                            proj: vec![PlaceProjKey::Index(i)],
-                                        })
-                                        .and_then(|cname| {
-                                            self.fn_return_types
-                                                .get(cname)
-                                                .map(|&tid| (cname.clone(), tid))
-                                        })
-                                } else {
-                                    None
-                                }
+                        let idx = match arena.get(*index) {
+                            Node::NumberLiteral { value, .. } => Some(*value),
+                            _ => None,
+                        };
+                        if let Some(i) = idx {
+                            if let Some((base, mut proj)) = self.resolve_place_base_and_proj(*left, arena) {
+                                proj.push(PlaceProjKey::Index(i));
+                                self.place_closure_binding
+                                    .get(&PlaceKey { local: base, proj })
+                                    .and_then(|cname| {
+                                        self.fn_return_types
+                                            .get(cname)
+                                            .map(|&tid| (cname.clone(), tid))
+                                    })
                             } else {
                                 None
                             }
@@ -9753,19 +9757,15 @@ impl ArenaToMir {
 
             Node::IndexExpression { left, index, .. } => {
                 // Cross-function/borrow escape check for closures stored in array elements.
-                if let Node::Identifier { name: obj_name, .. } = arena.get(*left) {
-                    if let Some(obj_local) = self.lookup_var(*obj_name) {
-                        if let Node::NumberLiteral { value: idx, .. } = arena.get(*index) {
-                            if let Some(cname) = self
-                                .place_closure_binding
-                                .get(&PlaceKey {
-                                    local: obj_local,
-                                    proj: vec![PlaceProjKey::Index(*idx)],
-                                })
-                                .cloned()
-                            {
-                                self.check_closure_escape(&cname, expr_id);
-                            }
+                if let Node::NumberLiteral { value: idx, .. } = arena.get(*index) {
+                    if let Some((base, mut proj)) = self.resolve_place_base_and_proj(*left, arena) {
+                        proj.push(PlaceProjKey::Index(*idx));
+                        if let Some(cname) = self
+                            .place_closure_binding
+                            .get(&PlaceKey { local: base, proj })
+                            .cloned()
+                        {
+                            self.check_closure_escape(&cname, expr_id);
                         }
                     }
                 }
@@ -9850,19 +9850,15 @@ impl ArenaToMir {
                 let destination = Place::local_only(local);
 
                 // If this array element holds a closure, record the local binding.
-                if let Node::Identifier { name: obj_name, .. } = arena.get(*left) {
-                    if let Some(obj_local) = self.lookup_var(*obj_name) {
-                        if let Node::NumberLiteral { value: idx, .. } = arena.get(*index) {
-                            if let Some(cname) = self
-                                .place_closure_binding
-                                .get(&PlaceKey {
-                                    local: obj_local,
-                                    proj: vec![PlaceProjKey::Index(*idx)],
-                                })
-                                .cloned()
-                            {
-                                self.local_closure_binding.insert(local, cname);
-                            }
+                if let Node::NumberLiteral { value: idx, .. } = arena.get(*index) {
+                    if let Some((base, mut proj)) = self.resolve_place_base_and_proj(*left, arena) {
+                        proj.push(PlaceProjKey::Index(*idx));
+                        if let Some(cname) = self
+                            .place_closure_binding
+                            .get(&PlaceKey { local: base, proj })
+                            .cloned()
+                        {
+                            self.local_closure_binding.insert(local, cname);
                         }
                     }
                 }                let next_block = mir.add_block();
