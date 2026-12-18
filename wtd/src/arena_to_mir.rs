@@ -7708,6 +7708,10 @@ impl ArenaToMir {
 
                 let mut field_sources: Vec<NodeId> = Vec::new();
 
+                // Track source locals that are moved into the struct, so they can
+                // be marked dead after construction and avoid a double drop.
+                let mut moved_sources: Vec<LocalId> = Vec::new();
+
                 let mut cur_block = block;
 
                 // `AO-ARENA-OPTION-INSTANCE-UNRESOLVED-01` (struct-field host):
@@ -7760,6 +7764,14 @@ impl ArenaToMir {
                         cur_block = nb;
 
                         field_sources.push(*value);
+
+                        if let Operand::Copy(_, place) = &op {
+                            if let Place::Local { local, projection } = place {
+                                if projection.is_empty() {
+                                    moved_sources.push(*local);
+                                }
+                            }
+                        }
 
                         field_ops.push((self.sym_str(*fname), op));
                     }
@@ -7851,6 +7863,14 @@ impl ArenaToMir {
                             fields: resolved_field_ops,
                         },
                     ));
+                }
+
+                // Mark moved source locals as dead so they are not dropped twice.
+                if let Some(b) = mir.blocks.get_mut(cur_block) {
+                    for src in &moved_sources {
+                        b.push_instruction(Instruction::StorageDead(*src));
+                        self.scoped_drop_locals.insert(*src);
+                    }
                 }
 
                 (Operand::Copy(struct_type_id, place), cur_block)
