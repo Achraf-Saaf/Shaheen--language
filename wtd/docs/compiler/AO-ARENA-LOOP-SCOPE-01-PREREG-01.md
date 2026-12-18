@@ -17,6 +17,9 @@
 1. A scope with an owned local emits a drop at scope exit on the arena path.
 2. Borrow state is ended at scope exit (no dangling borrow).
 3. R3 still fires for a genuinely uninitialized destroy.
+4. A non-move (borrow) closure that captures an inner-scope local and escapes
+   the scope is rejected cleanly on the arena path (fail closed): exit 1,
+   `AO-ARENA-CLOSURE-BORROW-ESCAPED`, and no executable emitted.
 
 ## 3. Full chain
 
@@ -32,7 +35,9 @@ Freeze after chain green; commit/push only with explicit authorization.
 - Full suite (`cargo test --locked`): 4859 passed, 0 failed, 51 ignored across 303 test binaries (exit 0).
 - Ten-million fuzz test (`fuzz_ten_million_programs_no_ice`): ok (1 passed, 0 failed; 1553.52 s).
 - Ownership gate (`cargo test --lib ownership_gate`): 222 passed, 0 failed.
-- Targeted loop-scope tests: `arena_loop_scope_drop` 12 passed; `arena_loop_scope_prereg_controls` 5 passed.
+- Targeted loop-scope tests: `arena_loop_scope_drop` 14 passed; `arena_loop_scope_prereg_controls` 6 passed.
+- Borrow-closure escape control (`arena_loop_scope_prereg_control_borrow_closure_escape_rejected`): passed — Arena rejects the program with `AO-ARENA-CLOSURE-BORROW-ESCAPED`, exit 1, and no `output.exe`. Move-capture closure escape still passes.
+- Related closure suites after the fix: `arena_closure_binding_forms` 8 passed; `closure_capture_struct_field_type_arena` 4 passed; `closure_capture_struct_field_type` 3 passed.
 - `cargo test --lib`: 2079 passed, 0 failed, 7 ignored.
 - G2/G3/observable corpus checks: NOT RUN — the regression harness is not present in this checkout.
 - CHAIN_OK / VERIFY_OK: not produced (depends on the missing corpus harness).
