@@ -433,3 +433,51 @@ fn arena_loop_scope_prereg_control_returned_borrow_field_closure_rejected() {
         "the rejection must name the caller-side borrow escape: {diag}"
     );
 }
+
+
+/// Control: a borrow-capturing closure stored in an array element and called by
+/// the caller must fail closed on the caller side.
+#[test]
+fn arena_loop_scope_prereg_control_returned_borrow_array_closure_rejected() {
+    let dir = tempfile::tempdir().expect("workspace");
+    let source_path = dir.path().join("returned_borrow_array_closure.sha");
+    let source = r#"هيكل نقطة { قيم: عدد }
+
+دالة صنع() -> auto {
+    متغير س = نقطة { قيم: 10 }
+    ارجع || { س.قيم }
+}
+
+دالة رئيسية() -> عدد {
+    متغير م = [صنع()]
+    متغير ف = م[0]
+    متغير ن = ف()
+    اطبع_عدد(ن)
+    ارجع 0
+}
+"#;
+    fs::write(&source_path, source).expect("write");
+    let compile = Command::new(env!("CARGO_BIN_EXE_shahin"))
+        .arg("--arena")
+        .arg("--dump-gate-report")
+        .arg(&source_path)
+        .current_dir(dir.path())
+        .env("TEMP", dir.path())
+        .env("TMP", dir.path())
+        .output()
+        .expect("spawn");
+    let diag = format!(
+        "{}
+{}",
+        String::from_utf8_lossy(&compile.stdout),
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    assert!(
+        !compile.status.success(),
+        "a returned borrow closure stored in an array must be rejected: {diag}"
+    );
+    assert!(
+        diag.contains("AO-ARENA-CLOSURE-BORROW-ESCAPED"),
+        "the rejection must name the caller-side borrow escape: {diag}"
+    );
+}
