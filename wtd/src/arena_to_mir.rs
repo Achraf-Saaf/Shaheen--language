@@ -266,6 +266,23 @@ pub struct ArenaToMir {
     /// still passes a shallow copy, which dangles for owned values; fail closed.
     closure_capture_owned: HashMap<String, Vec<bool>>,
 
+    /// Unique id of the function currently being lowered, and its generator.
+    current_function_id: u64,
+    function_counter: u64,
+
+    /// Unique ids for active lexical scopes in the current function, its
+    /// generator, and the declaring scope id of each local.
+    scope_id_counter: u64,
+    scope_id_stack: Vec<u64>,
+    local_decl_scope: HashMap<LocalId, u64>,
+
+    /// Per closure: id of the function that defined it, and the declaring scope
+    /// id of each captured local. Local ids are per function, so scope checks
+    /// must also compare the defining function to avoid cross-function id
+    /// collisions.
+    closure_def_function: HashMap<String, u64>,
+    closure_capture_scopes: HashMap<String, Vec<u64>>,
+
     loop_stack: Vec<LoopContext>,
 
     /// AO-POST-AUDIT-02 Slice 2: diagnostics captured while lowering (e.g. an
@@ -505,6 +522,14 @@ impl ArenaToMir {
             closure_is_move: HashMap::new(),
 
             closure_capture_owned: HashMap::new(),
+
+            current_function_id: 0,
+            function_counter: 0,
+            scope_id_counter: 0,
+            scope_id_stack: Vec::new(),
+            local_decl_scope: HashMap::new(),
+            closure_def_function: HashMap::new(),
+            closure_capture_scopes: HashMap::new(),
 
             loop_stack: Vec::new(),
 
@@ -904,6 +929,8 @@ impl ArenaToMir {
     fn enter_scope(&mut self) {
         self.var_map_stack.push(HashMap::new());
         self.scope_local_stack.push(Vec::new());
+        self.scope_id_counter += 1;
+        self.scope_id_stack.push(self.scope_id_counter);
     }
 
     fn exit_scope(&mut self, mir: &mut MirFunction, block: BlockId) {
@@ -923,6 +950,7 @@ impl ArenaToMir {
         // parent: an exited scope's locals must not survive to the parent's
         // (possibly zero-iteration) exit edge. The legacy path drops them here.
         let _ = self.scope_local_stack.pop();
+        self.scope_id_stack.pop();
     }
 
     /// The place a block's `Return` terminator consumes when that place is a
@@ -1108,6 +1136,9 @@ impl ArenaToMir {
             if !scope.contains(&id) {
                 scope.push(id);
             }
+        }
+        if let Some(&scope_id) = self.scope_id_stack.last() {
+            self.local_decl_scope.insert(id, scope_id);
         }
     }
 
@@ -4842,6 +4873,12 @@ impl ArenaToMir {
 
         self.scoped_drop_locals.clear();
 
+        self.function_counter += 1;
+        self.current_function_id = self.function_counter;
+        self.scope_id_counter += 1;
+        self.scope_id_stack = vec![self.scope_id_counter];
+        self.local_decl_scope.clear();
+
         self.var_type_map = HashMap::new();
 
         self.next_local_id = 0;
@@ -4919,6 +4956,29 @@ impl ArenaToMir {
             self.drop_all_active_locals(&mut mir, end_block, None);
         }
 
+        // AO-ARENA-LOOP-SCOPE-01: a closure that escapes its defining function
+        // by being returned must not capture a borrow or an owned move, since
+        // the captured local's scope ends with the function frame.
+        for block in &mir.blocks {
+            if let Terminator::Return { value: Some(Operand::Constant(_, Constant::String(cname))) } = &block.terminator {
+                if self.closure_def_function.get(cname).copied() == Some(self.current_function_id) {
+                    let is_move = self.closure_is_move.get(cname).copied().unwrap_or(false);
+                    let owned = self.closure_capture_owned.get(cname).cloned().unwrap_or_default();
+                    if !is_move {
+                        self.lower_errors.push(format!(
+                            "AO-ARENA-CLOSURE-BORROW-ESCAPED: دالة مغلقة مقترضة تهرب من الدالة المعرِّفة '{}'",
+                            cname
+                        ));
+                    } else if owned.iter().any(|x| *x) {
+                        self.lower_errors.push(format!(
+                            "AO-ARENA-CLOSURE-MOVE-ESCAPED: دالة مغلقة بنقل تهرب من الدالة المعرِّفة مع قيمة مملوكة '{}'",
+                            cname
+                        ));
+                    }
+                }
+            }
+        }
+
         if let Some(block) = mir.blocks.get_mut(end_block) {
             if matches!(block.terminator, Terminator::Unreachable) {
                 block.terminator = Terminator::Return { value: None };
@@ -4988,6 +5048,12 @@ impl ArenaToMir {
         self.scope_local_stack = vec![Vec::new()];
 
         self.scoped_drop_locals.clear();
+
+        self.function_counter += 1;
+        self.current_function_id = self.function_counter;
+        self.scope_id_counter += 1;
+        self.scope_id_stack = vec![self.scope_id_counter];
+        self.local_decl_scope.clear();
 
         self.var_type_map = HashMap::new();
 
@@ -5073,6 +5139,26 @@ impl ArenaToMir {
 
         if !Self::block_already_returned(&mir, end_block) {
             self.drop_all_active_locals(&mut mir, end_block, None);
+        }
+
+        for block in &mir.blocks {
+            if let Terminator::Return { value: Some(Operand::Constant(_, Constant::String(cname))) } = &block.terminator {
+                if self.closure_def_function.get(cname).copied() == Some(self.current_function_id) {
+                    let is_move = self.closure_is_move.get(cname).copied().unwrap_or(false);
+                    let owned = self.closure_capture_owned.get(cname).cloned().unwrap_or_default();
+                    if !is_move {
+                        self.lower_errors.push(format!(
+                            "AO-ARENA-CLOSURE-BORROW-ESCAPED: دالة مغلقة مقترضة تهرب من الدالة المعرِّفة '{}'",
+                            cname
+                        ));
+                    } else if owned.iter().any(|x| *x) {
+                        self.lower_errors.push(format!(
+                            "AO-ARENA-CLOSURE-MOVE-ESCAPED: دالة مغلقة بنقل تهرب من الدالة المعرِّفة مع قيمة مملوكة '{}'",
+                            cname
+                        ));
+                    }
+                }
+            }
         }
 
         if let Some(block) = mir.blocks.get_mut(end_block) {
@@ -8265,15 +8351,25 @@ impl ArenaToMir {
                                 .get(cname)
                                 .cloned()
                                 .unwrap_or_default();
+                            let caps_scopes = self
+                                .closure_capture_scopes
+                                .get(cname)
+                                .cloned()
+                                .unwrap_or_default();
+                            let same_function = self
+                                .closure_def_function
+                                .get(cname)
+                                .map_or(false, |f| *f == self.current_function_id);
                             let mut cap_args: Vec<Operand> = Vec::with_capacity(caps.len());
                             for (idx, lid) in caps.into_iter().enumerate() {
-                                // AO-ARENA-LOOP-SCOPE-01: a non-move (borrow) capture
-                                // may not be used after its captured local's scope has
-                                // exited. Fail closed instead of reading a dangling slot.
-                                let cap_in_scope = self
-                                    .scope_local_stack
-                                    .iter()
-                                    .any(|scope| scope.contains(&lid));
+                                // AO-ARENA-LOOP-SCOPE-01: a captured local may not be
+                                // used after the scope that declared it has exited, or
+                                // from a different function (local ids collide across
+                                // functions). Fail closed instead of reading a dangling
+                                // slot or a coincidental caller local.
+                                let decl_scope = caps_scopes.get(idx).copied().unwrap_or(0);
+                                let cap_in_scope = same_function
+                                    && self.scope_id_stack.contains(&decl_scope);
                                 if !cap_in_scope {
                                     if !is_move_closure {
                                         self.lower_errors.push(format!(
@@ -9603,11 +9699,19 @@ impl ArenaToMir {
                         })
                     })
                     .collect();
+                let capture_scopes: Vec<u64> = capture_outer_locals
+                    .iter()
+                    .map(|lid| self.local_decl_scope.get(lid).copied().unwrap_or(0))
+                    .collect();
                 self.closure_capture_locals
                     .insert(closure_name.clone(), capture_outer_locals);
                 self.closure_is_move.insert(closure_name.clone(), *is_move);
                 self.closure_capture_owned
                     .insert(closure_name.clone(), capture_owned);
+                self.closure_def_function
+                    .insert(closure_name.clone(), self.current_function_id);
+                self.closure_capture_scopes
+                    .insert(closure_name.clone(), capture_scopes);
 
                 let mut closure_mir = MirFunction::new();
 
@@ -9625,6 +9729,10 @@ impl ArenaToMir {
                 let saved_var_map_stack = self.var_map_stack.clone();
 
                 let saved_var_type_map = self.var_type_map.clone();
+
+                let saved_local_decl_scope = self.local_decl_scope.clone();
+
+                let saved_scope_id_stack = self.scope_id_stack.clone();
 
                 let saved_next_local_id = self.next_local_id;
 
@@ -9757,6 +9865,10 @@ impl ArenaToMir {
                 self.var_map_stack = saved_var_map_stack;
 
                 self.var_type_map = saved_var_type_map;
+
+                self.local_decl_scope = saved_local_decl_scope;
+
+                self.scope_id_stack = saved_scope_id_stack;
 
                 self.next_local_id = saved_next_local_id;
 

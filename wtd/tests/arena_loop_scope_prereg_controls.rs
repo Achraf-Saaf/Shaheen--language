@@ -285,3 +285,56 @@ fn arena_loop_scope_prereg_control_move_closure_owned_escape_rejected() {
         "a rejected program must not emit an executable"
     );
 }
+
+
+
+/// Control: returning a move-capture closure with an OWNED captured local must
+/// fail closed, since the captured local's scope ends with the function frame.
+#[test]
+fn arena_loop_scope_prereg_control_returned_owned_closure_rejected() {
+    let dir = tempfile::tempdir().expect("workspace");
+    let source_path = dir.path().join("returned_owned_closure.sha");
+    fs::write(
+        &source_path,
+        "هيكل صندوق { قيم: نص }
+
+دالة صنع() -> auto {
+    متغير س = صندوق { قيم: \"owned\" }
+    ارجع نقل || { س.قيم }
+}
+
+دالة رئيسية() -> عدد {
+    متغير ف = صنع()
+    ارجع 0
+}
+",
+    )
+    .expect("write");
+    let compile = Command::new(env!("CARGO_BIN_EXE_shahin"))
+        .arg("--arena")
+        .arg("--dump-gate-report")
+        .arg(&source_path)
+        .current_dir(dir.path())
+        .env("TEMP", dir.path())
+        .env("TMP", dir.path())
+        .output()
+        .expect("spawn");
+    let diag = format!(
+        "{}
+{}",
+        String::from_utf8_lossy(&compile.stdout),
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    assert!(
+        !compile.status.success(),
+        "a returned move closure with an owned captured local must be rejected: {diag}"
+    );
+    assert!(
+        diag.contains("AO-ARENA-CLOSURE-MOVE-ESCAPED"),
+        "the rejection must name the cross-function owned move escape: {diag}"
+    );
+    assert!(
+        !dir.path().join("output.exe").exists(),
+        "a rejected program must not emit an executable"
+    );
+}
