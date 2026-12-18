@@ -245,3 +245,43 @@ fn arena_loop_scope_prereg_control_borrow_closure_escape_rejected() {
         "a rejected program must not emit an executable"
     );
 }
+
+/// Control: a move-capture (`نقل`) closure that captures an OWNED inner-scope
+/// local and escapes the scope must fail closed on the arena path, because the
+/// call site would otherwise pass a dangling shallow copy of the owned value.
+#[test]
+fn arena_loop_scope_prereg_control_move_closure_owned_escape_rejected() {
+    let dir = tempfile::tempdir().expect("workspace");
+    let source_path = dir.path().join("move_owned_escape.sha");
+    fs::write(
+        &source_path,
+        "هيكل صندوق { قيم: نص }\n\nدالة رئيسية() -> عدد {\n    متغير ف: auto\n    متغير ع = 0\n    طالما (ع < 1) {\n        متغير س = صندوق { قيم: \"owned\" }\n        ف = نقل || { س.قيم }\n        ع = ع + 1\n    }\n    متغير ن = ف()\n    اطبع_نص(ن)\n    ارجع 0\n}\n",
+    )
+    .expect("write");
+    let compile = Command::new(env!("CARGO_BIN_EXE_shahin"))
+        .arg("--arena")
+        .arg("--dump-gate-report")
+        .arg(&source_path)
+        .current_dir(dir.path())
+        .env("TEMP", dir.path())
+        .env("TMP", dir.path())
+        .output()
+        .expect("spawn");
+    let diag = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&compile.stdout),
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    assert!(
+        !compile.status.success(),
+        "a move closure escaping an owned captured local must be rejected: {diag}"
+    );
+    assert!(
+        diag.contains("AO-ARENA-CLOSURE-MOVE-ESCAPED"),
+        "the rejection must name the escaped owned move capture: {diag}"
+    );
+    assert!(
+        !dir.path().join("output.exe").exists(),
+        "a rejected program must not emit an executable"
+    );
+}

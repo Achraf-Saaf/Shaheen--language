@@ -261,6 +261,11 @@ pub struct ArenaToMir {
     /// scope has exited must fail closed; a move capture transfers ownership.
     closure_is_move: HashMap<String, bool>,
 
+    /// Per closure, whether each captured outer local has an owned (drop) type.
+    /// A move-capture closure called after its captured local's scope exited
+    /// still passes a shallow copy, which dangles for owned values; fail closed.
+    closure_capture_owned: HashMap<String, Vec<bool>>,
+
     loop_stack: Vec<LoopContext>,
 
     /// AO-POST-AUDIT-02 Slice 2: diagnostics captured while lowering (e.g. an
@@ -498,6 +503,8 @@ impl ArenaToMir {
             closure_capture_locals: HashMap::new(),
 
             closure_is_move: HashMap::new(),
+
+            closure_capture_owned: HashMap::new(),
 
             loop_stack: Vec::new(),
 
@@ -8253,8 +8260,13 @@ impl ArenaToMir {
                         Some(caps) => {
                             let is_move_closure =
                                 self.closure_is_move.get(cname).copied().unwrap_or(false);
+                            let caps_owned = self
+                                .closure_capture_owned
+                                .get(cname)
+                                .cloned()
+                                .unwrap_or_default();
                             let mut cap_args: Vec<Operand> = Vec::with_capacity(caps.len());
-                            for lid in caps {
+                            for (idx, lid) in caps.into_iter().enumerate() {
                                 // AO-ARENA-LOOP-SCOPE-01: a non-move (borrow) capture
                                 // may not be used after its captured local's scope has
                                 // exited. Fail closed instead of reading a dangling slot.
@@ -8262,11 +8274,22 @@ impl ArenaToMir {
                                     .scope_local_stack
                                     .iter()
                                     .any(|scope| scope.contains(&lid));
-                                if !is_move_closure && !cap_in_scope {
-                                    self.lower_errors.push(format!(
-                                        "AO-ARENA-CLOSURE-BORROW-ESCAPED: المتغير الملتقط {} للدالة المغلقة '{}' خرج من نطاقه قبل الاستدعاء (العقدة {})؛ يُرفض بدل استخدام استعارة معلقة",
-                                        lid, cname, function.0
-                                    ));
+                                if !cap_in_scope {
+                                    if !is_move_closure {
+                                        self.lower_errors.push(format!(
+                                            "AO-ARENA-CLOSURE-BORROW-ESCAPED: المتغير الملتقط {} للدالة المغلقة '{}' خرج من نطاقه قبل الاستدعاء (العقدة {})؛ يُرفض بدل استخدام استعارة معلقة",
+                                            lid, cname, function.0
+                                        ));
+                                    } else if caps_owned.get(idx).copied().unwrap_or(false) {
+                                        // A move-capture closure still passes a shallow
+                                        // copy at the call site; after the captured
+                                        // owned local left scope its buffer was
+                                        // released, so the copy would dangle.
+                                        self.lower_errors.push(format!(
+                                            "AO-ARENA-CLOSURE-MOVE-ESCAPED: المتغير الملتقط {} المملوك للدالة المغلقة '{}' خرج من نطاقه قبل الاستدعاء (العقدة {})؛ يُرفض بدل تمرير نسخة معلقة",
+                                            lid, cname, function.0
+                                        ));
+                                    }
                                 }
                                 match mir.locals.get(lid) {
                                     Some(local) => {
@@ -9572,9 +9595,19 @@ impl ArenaToMir {
                     }
                 }
                 let capture_count = capture_outer_locals.len();
+                let capture_owned: Vec<bool> = capture_outer_locals
+                    .iter()
+                    .map(|lid| {
+                        mir.locals.get(*lid).map_or(false, |local| {
+                            self.semantic().type_properties_of(local.ty).is_drop
+                        })
+                    })
+                    .collect();
                 self.closure_capture_locals
                     .insert(closure_name.clone(), capture_outer_locals);
                 self.closure_is_move.insert(closure_name.clone(), *is_move);
+                self.closure_capture_owned
+                    .insert(closure_name.clone(), capture_owned);
 
                 let mut closure_mir = MirFunction::new();
 
