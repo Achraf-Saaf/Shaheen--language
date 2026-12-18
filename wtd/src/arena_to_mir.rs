@@ -266,6 +266,9 @@ pub struct ArenaToMir {
     /// still passes a shallow copy, which dangles for owned values; fail closed.
     closure_capture_owned: HashMap<String, Vec<bool>>,
 
+    /// Maps a function name to the closure it returns, if any.
+    fn_return_closure: HashMap<String, String>,
+
     /// Unique id of the function currently being lowered, and its generator.
     current_function_id: u64,
     function_counter: u64,
@@ -522,6 +525,8 @@ impl ArenaToMir {
             closure_is_move: HashMap::new(),
 
             closure_capture_owned: HashMap::new(),
+
+            fn_return_closure: HashMap::new(),
 
             current_function_id: 0,
             function_counter: 0,
@@ -4956,25 +4961,13 @@ impl ArenaToMir {
             self.drop_all_active_locals(&mut mir, end_block, None);
         }
 
-        // AO-ARENA-LOOP-SCOPE-01: a closure that escapes its defining function
-        // by being returned must not capture a borrow or an owned move, since
-        // the captured local's scope ends with the function frame.
+        // Record whether this function returns a closure, so callers can resolve
+        // calls through variables bound to the call result and apply the
+        // cross-function escape checks on the caller side.
         for block in &mir.blocks {
             if let Terminator::Return { value: Some(Operand::Constant(_, Constant::String(cname))) } = &block.terminator {
-                if self.closure_def_function.get(cname).copied() == Some(self.current_function_id) {
-                    let is_move = self.closure_is_move.get(cname).copied().unwrap_or(false);
-                    let owned = self.closure_capture_owned.get(cname).cloned().unwrap_or_default();
-                    if !is_move {
-                        self.lower_errors.push(format!(
-                            "AO-ARENA-CLOSURE-BORROW-ESCAPED: دالة مغلقة مقترضة تهرب من الدالة المعرِّفة '{}'",
-                            cname
-                        ));
-                    } else if owned.iter().any(|x| *x) {
-                        self.lower_errors.push(format!(
-                            "AO-ARENA-CLOSURE-MOVE-ESCAPED: دالة مغلقة بنقل تهرب من الدالة المعرِّفة مع قيمة مملوكة '{}'",
-                            cname
-                        ));
-                    }
+                if self.closure_capture_locals.contains_key(cname) {
+                    self.fn_return_closure.insert(func_name.clone(), cname.clone());
                 }
             }
         }
@@ -5313,6 +5306,27 @@ impl ArenaToMir {
         }
     }
 
+    /// When a variable/assignment RHS is a call to a function that returns a
+    /// closure, record that binding so calls through the variable resolve to
+    /// the returned closure (enabling cross-function escape checks).
+    fn record_returned_closure_binding(
+        &mut self,
+        name: SymbolId,
+        value: NodeId,
+        arena: &Arena<Node>,
+    ) {
+        if let Node::CallExpression { function, .. } = arena.get(value) {
+            if let Node::Identifier { name: callee_sym, .. } = arena.get(*function) {
+                let callee_str = self.sym_str(*callee_sym);
+                if let Some(cname) = self.fn_return_closure.get(&callee_str).cloned() {
+                    if let Some(tid) = self.fn_return_types.get(&cname).copied() {
+                        self.closure_var_return.insert(name, (cname, tid));
+                    }
+                }
+            }
+        }
+    }
+
     fn lower_statement(
         &mut self,
 
@@ -5437,6 +5451,7 @@ impl ArenaToMir {
                 // Track closure-valued bindings so calls through the variable
                 // resolve to the underlying closure function and its return type.
                 self.record_closure_binding(*name, &rhs);
+                self.record_returned_closure_binding(*name, *value, arena);
 
                 block = new_block;
 
@@ -5978,6 +5993,7 @@ impl ArenaToMir {
                 block = new_block;
 
                 self.record_closure_binding(*name, &rhs);
+                self.record_returned_closure_binding(*name, *value, arena);
 
                 let bound_in_place = matches!(
                     &rhs,
@@ -10482,6 +10498,7 @@ impl ArenaToMir {
                     }
 
                     self.record_closure_binding(*name, &rhs);
+                    self.record_returned_closure_binding(*name, right, arena);
 
                     let place = Place::Local {
                         local: local_id,

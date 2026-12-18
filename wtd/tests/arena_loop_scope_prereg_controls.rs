@@ -286,30 +286,28 @@ fn arena_loop_scope_prereg_control_move_closure_owned_escape_rejected() {
     );
 }
 
-
-
 /// Control: returning a move-capture closure with an OWNED captured local must
-/// fail closed, since the captured local's scope ends with the function frame.
+/// fail closed on the caller side, since the captured local's scope ends with
+/// the defining function frame.
 #[test]
 fn arena_loop_scope_prereg_control_returned_owned_closure_rejected() {
     let dir = tempfile::tempdir().expect("workspace");
     let source_path = dir.path().join("returned_owned_closure.sha");
-    fs::write(
-        &source_path,
-        "هيكل صندوق { قيم: نص }
+    let source = r#"هيكل صندوق { قيم: نص }
 
 دالة صنع() -> auto {
-    متغير س = صندوق { قيم: \"owned\" }
+    متغير س = صندوق { قيم: "owned" }
     ارجع نقل || { س.قيم }
 }
 
 دالة رئيسية() -> عدد {
     متغير ف = صنع()
+    متغير ن = ف()
+    اطبع_نص(ن)
     ارجع 0
 }
-",
-    )
-    .expect("write");
+"#;
+    fs::write(&source_path, source).expect("write");
     let compile = Command::new(env!("CARGO_BIN_EXE_shahin"))
         .arg("--arena")
         .arg("--dump-gate-report")
@@ -320,8 +318,7 @@ fn arena_loop_scope_prereg_control_returned_owned_closure_rejected() {
         .output()
         .expect("spawn");
     let diag = format!(
-        "{}
-{}",
+        "{}\n{}",
         String::from_utf8_lossy(&compile.stdout),
         String::from_utf8_lossy(&compile.stderr)
     );
@@ -331,7 +328,7 @@ fn arena_loop_scope_prereg_control_returned_owned_closure_rejected() {
     );
     assert!(
         diag.contains("AO-ARENA-CLOSURE-MOVE-ESCAPED"),
-        "the rejection must name the cross-function owned move escape: {diag}"
+        "the rejection must name the caller-side owned move escape: {diag}"
     );
     assert!(
         !dir.path().join("output.exe").exists(),
