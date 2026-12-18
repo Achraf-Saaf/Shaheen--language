@@ -7827,7 +7827,15 @@ impl ArenaToMir {
                         if let Operand::Copy(_, place) = &op {
                             if let Place::Local { local, projection } = place {
                                 if projection.is_empty() {
-                                    moved_sources.push(*local);
+                                    let is_drop = mir
+                                        .locals
+                                        .get(*local as usize)
+                                        .map_or(false, |decl| {
+                                            self.semantic().type_properties_of(decl.ty).is_drop
+                                        });
+                                    if is_drop {
+                                        moved_sources.push(*local);
+                                    }
                                 }
                             }
                         }
