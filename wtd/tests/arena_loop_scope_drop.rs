@@ -300,3 +300,21 @@ fn nested_projected_owner_return_remains_fail_closed_on_both_paths() {
         }
     }
 }
+
+#[test]
+fn match_arm_owner_is_dropped_at_its_arm_scope_exit() {
+    let output = compile_and_run_arena(
+        "دالة رئيسي() -> عدد {\n    متغير ع = 0\n    طالما (ع < 2) {\n        متغير خ = بعض(ع)\n        طابق خ {\n            بعض(ق) => {\n                متغير س = \"arm-owned\"\n                اطبع_نص(س)\n            },\n            لا_شيء => { }\n        }\n        ع = ع + 1\n    }\n    ارجع 0\n}\n",
+    );
+
+    assert_eq!(output, "arm-owned\narm-owned");
+}
+
+#[test]
+fn else_branch_owner_is_dropped_at_its_branch_scope_exit() {
+    let output = compile_and_run_arena(
+        "دالة رئيسي() -> عدد {\n    متغير ع = 0\n    طالما (ع < 2) {\n        اذا (ع == 0) {\n            ع = ع + 1\n        } والا {\n            متغير س = \"else-owned\"\n            اطبع_نص(س)\n            ع = ع + 1\n        }\n    }\n    ارجع 0\n}\n",
+    );
+
+    assert_eq!(output, "else-owned");
+}
