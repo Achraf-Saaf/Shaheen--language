@@ -256,6 +256,11 @@ pub struct ArenaToMir {
     /// Maps a closure function name to the outer locals it captures (in order)
     closure_capture_locals: HashMap<String, Vec<LocalId>>,
 
+    /// Maps a closure function name to whether it declares `نقل` (move capture).
+    /// A non-move (borrow) capture that is called after its captured local's
+    /// scope has exited must fail closed; a move capture transfers ownership.
+    closure_is_move: HashMap<String, bool>,
+
     loop_stack: Vec<LoopContext>,
 
     /// AO-POST-AUDIT-02 Slice 2: diagnostics captured while lowering (e.g. an
@@ -491,6 +496,8 @@ impl ArenaToMir {
             closure_var_return: HashMap::new(),
 
             closure_capture_locals: HashMap::new(),
+
+            closure_is_move: HashMap::new(),
 
             loop_stack: Vec::new(),
 
@@ -8244,8 +8251,23 @@ impl ArenaToMir {
                 if let Some((cname, _)) = &closure_call_override {
                     match self.closure_capture_locals.get(cname).cloned() {
                         Some(caps) => {
+                            let is_move_closure =
+                                self.closure_is_move.get(cname).copied().unwrap_or(false);
                             let mut cap_args: Vec<Operand> = Vec::with_capacity(caps.len());
                             for lid in caps {
+                                // AO-ARENA-LOOP-SCOPE-01: a non-move (borrow) capture
+                                // may not be used after its captured local's scope has
+                                // exited. Fail closed instead of reading a dangling slot.
+                                let cap_in_scope = self
+                                    .scope_local_stack
+                                    .iter()
+                                    .any(|scope| scope.contains(&lid));
+                                if !is_move_closure && !cap_in_scope {
+                                    self.lower_errors.push(format!(
+                                        "AO-ARENA-CLOSURE-BORROW-ESCAPED: المتغير الملتقط {} للدالة المغلقة '{}' خرج من نطاقه قبل الاستدعاء (العقدة {})؛ يُرفض بدل استخدام استعارة معلقة",
+                                        lid, cname, function.0
+                                    ));
+                                }
                                 match mir.locals.get(lid) {
                                     Some(local) => {
                                         let ty = local.ty;
@@ -9518,7 +9540,12 @@ impl ArenaToMir {
                 )
             }
 
-            Node::FunctionLiteral { params, body, .. } => {
+            Node::FunctionLiteral {
+                params,
+                body,
+                is_move,
+                ..
+            } => {
                 self.closure_counter += 1;
 
                 let closure_name = format!("closure_{}", self.closure_counter);
@@ -9547,6 +9574,7 @@ impl ArenaToMir {
                 let capture_count = capture_outer_locals.len();
                 self.closure_capture_locals
                     .insert(closure_name.clone(), capture_outer_locals);
+                self.closure_is_move.insert(closure_name.clone(), *is_move);
 
                 let mut closure_mir = MirFunction::new();
 

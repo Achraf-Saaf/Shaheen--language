@@ -212,6 +212,7 @@ pub enum Node {
         params: Vec<NodeId>,
         body: NodeId,
         return_type: Option<NodeId>,
+        is_move: bool,
         span: SpanId,
     },
     IfExpression {

@@ -973,6 +973,7 @@ fn convert_expr(
             params,
             body,
             return_type: None,
+            is_move: false,
             span,
         })
     } else if let Some(e) = any.downcast_ref::<IfExpression>() {
@@ -1126,6 +1127,7 @@ fn convert_expr(
             params,
             body,
             return_type: None,
+            is_move: e.is_move,
             span,
         })
     } else if let Some(e) = any.downcast_ref::<ConditionalExpression>() {

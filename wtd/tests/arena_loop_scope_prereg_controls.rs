@@ -206,3 +206,42 @@ fn arena_loop_scope_prereg_control_borrow_state_ends_positive() {
         pass.ctx.diagnostics()
     );
 }
+
+/// Control: a non-move (borrow) closure that captures an inner-scope local and
+/// escapes the scope must be rejected cleanly on the arena path (fail closed).
+#[test]
+fn arena_loop_scope_prereg_control_borrow_closure_escape_rejected() {
+    let dir = tempfile::tempdir().expect("workspace");
+    let source_path = dir.path().join("borrow_escape.sha");
+    fs::write(
+        &source_path,
+        "هيكل نقطة { قيم: عدد }\n\nدالة رئيسية() -> عدد {\n    متغير ف: auto\n    متغير ع = 0\n    طالما (ع < 1) {\n        متغير س = نقطة { قيم: 10 }\n        ف = || { س.قيم }\n        ع = ع + 1\n    }\n    اطبع_عدد(ف())\n    ارجع 0\n}\n",
+    )
+    .expect("write");
+    let compile = Command::new(env!("CARGO_BIN_EXE_shahin"))
+        .arg("--arena")
+        .arg("--dump-gate-report")
+        .arg(&source_path)
+        .current_dir(dir.path())
+        .env("TEMP", dir.path())
+        .env("TMP", dir.path())
+        .output()
+        .expect("spawn");
+    let diag = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&compile.stdout),
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    assert!(
+        !compile.status.success(),
+        "a borrow closure escaping its captured local's scope must be rejected: {diag}"
+    );
+    assert!(
+        diag.contains("AO-ARENA-CLOSURE-BORROW-ESCAPED"),
+        "the rejection must name the escaped borrow capture: {diag}"
+    );
+    assert!(
+        !dir.path().join("output.exe").exists(),
+        "a rejected program must not emit an executable"
+    );
+}
