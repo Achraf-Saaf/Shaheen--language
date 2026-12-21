@@ -27,6 +27,7 @@ Production readiness is reached only when all of these are true:
 ## Recorded result
 
 - `VERIFY_OK` recorded for the live tree on 2026-12-21 via release certification (Level 6 — Production Grade).
+- Fresh fast certification passed on 2026-12-21 (Level 3 — Security Certified).
 - `CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force.
 
 ## Notes
