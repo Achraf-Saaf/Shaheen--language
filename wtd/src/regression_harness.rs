@@ -25,14 +25,12 @@
 //!    from the **evidence axis** (AST / declarations / MIR / LLVM IR — printed
 //!    for diagnosis, but never the verdict).
 //!
-//! The ownership chain is *not* executed by this harness and every report says
-//! `ownership: NOT RUN`. It never did: `SemanticAnalyzer` folds a move check
-//! into its error list while the arena defers ownership to `OwnershipPass`,
-//! which is why the semantic axis can differ on an ownership program with no
-//! ownership verdict on either side. That attribution is printed explicitly.
+//! The ownership axis *is* executed by this harness and every report says
+//! `ownership: RUN`. The arena runs `OwnershipPass` after `SemanticArena` and
+//! folds its diagnostics into the arena semantic verdict, matching the legacy
+//! route which folds a move check into `SemanticAnalyzer`'s error list.
 
-use crate::convert::convert_program;
-use crate::intern::{InternPool, SpanTable};
+use crate::intern::{InternPool, SpanTable, SymbolId};
 use crate::lexer::Lexer;
 use crate::mir::MirFunction;
 use crate::mir_to_ir::{generate_ir_from_mir, generate_ir_from_mir_with_abi};
@@ -195,8 +193,8 @@ pub struct ComparisonReport {
     pub old_mir_errors: Vec<String>,
     /// MIR validation errors from the arena pipeline.
     pub new_mir_errors: Vec<String>,
-    /// Set when the semantic split is an ownership error on the legacy side
-    /// that the arena cannot answer because its ownership chain is NOT RUN.
+    /// Set when the semantic split is an ownership error on one side, so the
+    /// report names the differing ownership attribution.
     pub ownership_attribution: Option<String>,
     pub sections: Vec<ComparisonSection>,
     pub diffs: Vec<String>,
@@ -499,10 +497,25 @@ fn run_old_pipeline(source: &str) -> PipelineSnapshot {
         }
     }
 
-    let mut analyzer = SemanticAnalyzer::with_stdlib(String::new());
-    analyzer.analyze(&normalized);
-    let semantic_valid = analyzer.errors().is_empty();
-    let semantic_errors: Vec<String> = analyzer
+    // Give the legacy analyzer real source positions, like the CLI does. Without
+    // them the positional borrow checks (`check_read_while_mutably_borrowed`)
+    // cannot establish liveness and skip, so the harness legacy route falsely
+    // accepted programs the real CLI legacy route refuses.
+    let mut span_source_manager = crate::source_manager::SourceManager::new();
+    span_source_manager.add_file_with_id(
+        file_id,
+        std::path::PathBuf::from("<compare>"),
+        source.to_string(),
+    );
+    let mut analyzer = SemanticAnalyzer::with_stdlib(String::new())
+        .with_span_source(std::rc::Rc::new(span_source_manager));
+    // Mirror the CLI default route: analyze against the same SemanticArena that
+    // the legacy lowering reads its types and move facts from.
+    let mut semantic = SemanticArena::new();
+    semantic.set_pool(std::mem::replace(&mut session.interner, InternPool::new()));
+    analyzer.analyze_with_arena(&normalized, &mut semantic);
+    let mut semantic_valid = analyzer.errors().is_empty();
+    let mut semantic_errors: Vec<String> = analyzer
         .errors()
         .iter()
         .map(|e| format!("{:?}", e))
@@ -510,11 +523,15 @@ fn run_old_pipeline(source: &str) -> PipelineSnapshot {
 
     // Hoisted out of the lowering branch: this arena owns the `TypeId`s the MIR
     // carries, so it is the only table the backend may read them from.
-    let mut semantic = crate::semantic_arena::SemanticArena::new();
+    let legacy_lowering_program = crate::normalizer::merge_entry_prologue_into(&normalized);
     let (mir_functions, mut mir_errors) = if semantic_valid {
-        let _pool = crate::intern::InternPool::new();
+        // Mirror the CLI default route: materialize the canonical move and
+        // borrow facts before lowering, so the legacy MIR/NLL checks see the
+        // same move carriers the CLI sees (e.g. use-after-partial-move).
+        let _ = semantic.materialize_move_facts_ast(&[&legacy_lowering_program]);
+        let _ = semantic.materialize_borrow_facts_ast(&[&legacy_lowering_program]);
         crate::ast_to_mir::generate_mir_from_program(
-            &[&normalized],
+            &[&legacy_lowering_program],
             &analyzer.get_structs_snapshot(),
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
@@ -526,6 +543,25 @@ fn run_old_pipeline(source: &str) -> PipelineSnapshot {
         dc.push_message("Semantic errors, skipping MIR".to_string());
         (Vec::new(), dc)
     };
+
+    // Legacy lowering reports ownership move errors (e.g. E30003 use-after-
+    // partial-move) in its diagnostics. The arena's equivalent `OwnershipPass`
+    // diagnostics are folded into the arena semantic verdict; fold the legacy
+    // ownership diagnostics into the legacy semantic verdict too, so both
+    // routes grade the ownership axis at the semantic stage. Other MIR/NLL
+    // diagnostics stay on the MIR evidence section.
+    if semantic_valid {
+        let ownership_errors: Vec<String> = mir_errors
+            .diagnostics()
+            .iter()
+            .filter(|d| d.category == crate::diagnostic::DiagnosticCategory::Ownership)
+            .map(|d| d.message.clone())
+            .collect();
+        if !ownership_errors.is_empty() {
+            semantic_valid = false;
+            semantic_errors.extend(ownership_errors);
+        }
+    }
 
     if mir_errors.is_empty() {
         let validation_res = crate::mir_validator::validate_all_mir(&mir_functions);
@@ -612,9 +648,41 @@ fn run_arena_pipeline(source: &str) -> PipelineSnapshot {
 
     let normalized = normalize_program(&program);
 
+    // Real source spans, so the OwnershipPass NLL liveness check sees true
+    // positions (dummy spans make borrow conflicts disappear).
+    let mut span_source_manager = crate::source_manager::SourceManager::new();
+    span_source_manager.add_file_with_id(
+        file_id,
+        std::path::PathBuf::from("<compare>"),
+        source.to_string(),
+    );
+    struct HarnessResolver<'a>(&'a crate::source_manager::SourceManager);
+    impl<'a> crate::convert::SourceSpanResolver for HarnessResolver<'a> {
+        fn resolve(
+            &self,
+            span: crate::source_manager::SourceSpan,
+        ) -> Option<(usize, usize, usize, usize)> {
+            let file = self.0.get(span.file)?;
+            let start = file.line_col(span.start)?;
+            let end = file.line_col(span.end).unwrap_or(start);
+            Some((
+                start.line as usize,
+                start.column as usize,
+                end.line as usize,
+                end.column as usize,
+            ))
+        }
+    }
+    let resolver = HarnessResolver(&span_source_manager);
+
     let mut pool = InternPool::new();
     let mut spans = SpanTable::new();
-    let (arena, root) = convert_program(&normalized, &mut pool, &mut spans);
+    let (arena, root) = crate::convert::convert_program_with_resolver(
+        &normalized,
+        &mut pool,
+        &mut spans,
+        &resolver,
+    );
 
     let (ast_node_count, ast_type_counts) = count_arena_nodes(&arena);
 
@@ -636,8 +704,35 @@ fn run_arena_pipeline(source: &str) -> PipelineSnapshot {
     let mut sema = SemanticArena::new();
     sema.set_pool(pool);
     sema.analyze(&arena, root);
-    let semantic_valid = sema.valid;
-    let semantic_errors: Vec<String> = sema.diagnostics.iter().map(|d| d.message.clone()).collect();
+
+    // Run the arena OwnershipPass here too, so ownership drifts are detected
+    // instead of being skipped. Its diagnostics fold into the semantic verdict,
+    // matching the legacy route, which folds ownership into semantic analysis.
+    let (ownership_valid, ownership_errors) = if sema.valid {
+        let mut pass = crate::ownership_pass::OwnershipPass::new();
+        pass.set_type_props(sema.type_prop_map.clone());
+        let node_type_ids: std::collections::HashMap<_, _> =
+            sema.iter_node_type_ids().map(|(n, tid)| (n, tid.0)).collect();
+        pass.set_node_type_ids(node_type_ids);
+        pass.set_ownership_signatures(sema.ownership_signatures.clone());
+        pass.set_deep_duplicated_field_reads(sema.deep_duplicated_field_read_nodes(&arena));
+        let mut symbol_strings: std::collections::HashMap<_, _> =
+            std::collections::HashMap::new();
+        for i in 0..sema.pool().len() {
+            let sym = SymbolId(i);
+            symbol_strings.insert(sym, sema.pool().get(sym).to_string());
+        }
+        pass.set_spans(spans.clone());
+        pass.run(&arena, root, symbol_strings);
+        let valid = pass.valid();
+        let errors: Vec<String> = pass.diagnostics().iter().map(|d| d.message.clone()).collect();
+        (valid, errors)
+    } else {
+        (true, Vec::new())
+    };
+    let semantic_valid = sema.valid && ownership_valid;
+    let mut semantic_errors: Vec<String> = sema.diagnostics.iter().map(|d| d.message.clone()).collect();
+    semantic_errors.extend(ownership_errors);
 
     let (arena_mir_functions, mut mir_errors) = if semantic_valid {
         let mut a2m = crate::arena_to_mir::ArenaToMir::new(&sema);
@@ -984,9 +1079,9 @@ pub fn compare_pipelines(source: &str) -> ComparisonReport {
     let (outcome, evidence_drift) = classify_outcome(&sections, old_terminal, new_terminal);
 
     // An ownership-program split has a specific cause: the legacy semantic
-    // analyzer folds a move check into `errors()`, while the arena defers
-    // ownership to `OwnershipPass`, which this harness does not run. State it
-    // instead of reporting a bare semantic difference.
+    // analyzer folds a move check into `errors()`, while the arena folds
+    // `OwnershipPass` diagnostics into its semantic verdict. State it instead
+    // of reporting a bare semantic difference.
     let ownership_attribution = if outcome == ComparisonOutcome::VerdictDifference
         && !sem_match
         && (old
@@ -996,8 +1091,9 @@ pub fn compare_pipelines(source: &str) -> ComparisonReport {
             .any(|e| e.contains("ملكية")))
     {
         Some(
-            "OWNERSHIP-NOT-RUN: legacy folds an ownership error into the semantic verdict; \
-             the arena defers it to OwnershipPass, which this harness does not execute"
+            "OWNERSHIP-AXIS: legacy folds an ownership error into the semantic verdict; \
+             the arena OwnershipPass is executed and folds its diagnostics into the \
+             arena semantic verdict"
                 .to_string(),
         )
     } else {
@@ -1051,10 +1147,17 @@ fn classify_outcome(
         .map(|section| section.label.clone())
         .collect();
 
-    let outcome = if !verdict_axis_match || old_terminal.is_failure() != new_terminal.is_failure() {
+    // A program that both routes ultimately refuse is parity on a broken
+    // program, not a verdict split: the stage at which each route reports the
+    // refusal (semantic vs MIR) is an architectural artifact, not a semantic
+    // disagreement. Only a one-sided failure (one accepts, the other refuses)
+    // or a verdict-axis mismatch on a program both accepted is a real drift.
+    let outcome = if old_terminal.is_failure() != new_terminal.is_failure() {
         ComparisonOutcome::VerdictDifference
-    } else if old_terminal.is_failure() {
+    } else if old_terminal.is_failure() && new_terminal.is_failure() {
         ComparisonOutcome::BothFailedIdentically
+    } else if !verdict_axis_match {
+        ComparisonOutcome::VerdictDifference
     } else if evidence_drift.is_empty() {
         ComparisonOutcome::Match
     } else {
@@ -1101,8 +1204,8 @@ impl ComparisonReport {
     /// and what a script parses can never diverge.
     pub fn machine_lines(&self) -> Vec<String> {
         let mut lines = vec![
-            "ownership: NOT RUN — this harness compares the front end, MIR and IR only; \
-             OwnershipPass and the terminal gate are not executed (M7/#86)."
+            "ownership: RUN — the arena OwnershipPass is executed; the legacy route folds \
+             ownership into semantic analysis."
                 .to_string(),
             format!(
                 "[COMPARE] semantic old={} errors={} new={} errors={} same={}",
@@ -1113,7 +1216,7 @@ impl ComparisonReport {
                 self.old_semantic == self.new_semantic
             ),
             format!(
-                "[COMPARE] outcome={} stage={}/{} ownership=NOT_RUN evidence-drift={}",
+                "[COMPARE] outcome={} stage={}/{} ownership=RUN evidence-drift={}",
                 self.outcome.as_str(),
                 self.old_terminal.as_str(),
                 self.new_terminal.as_str(),
@@ -1159,7 +1262,7 @@ impl ComparisonReport {
             println!();
         }
 
-        // Always explicit: this harness never executes the ownership chain.
+        // Always explicit: the ownership axis is reported on every report.
         for line in self.machine_lines() {
             println!("{}", line);
         }
@@ -1355,12 +1458,12 @@ mod tests {
         assert_eq!(report.old_terminal, TerminalStage::Parser);
         assert_eq!(report.new_terminal, TerminalStage::Parser);
         let text = report.machine_lines().join("\n");
-        assert!(text.contains("ownership: NOT RUN"), "got {text}");
+        assert!(text.contains("ownership: RUN"), "got {text}");
         assert!(text.contains("outcome=BOTH-FAILED"), "got {text}");
     }
 
     #[test]
-    fn every_report_declares_that_ownership_was_not_run() {
+    fn every_report_declares_that_ownership_was_run() {
         for source in [
             "دالة رئيسية() { متغير س = 5 }\n",
             "دالة رئيسية() {\n    متغير س = 5 @ 3\n}\n",
@@ -1368,11 +1471,11 @@ mod tests {
         ] {
             let lines = compare_pipelines(source).machine_lines();
             assert!(
-                lines.iter().any(|l| l.starts_with("ownership: NOT RUN")),
-                "report must declare the unrun axis, got {lines:?}"
+                lines.iter().any(|l| l.starts_with("ownership: RUN")),
+                "report must declare that the ownership axis ran, got {lines:?}"
             );
             assert!(
-                lines.iter().any(|l| l.contains("ownership=NOT_RUN")),
+                lines.iter().any(|l| l.contains("ownership=RUN")),
                 "machine outcome must carry the axis, got {lines:?}"
             );
         }

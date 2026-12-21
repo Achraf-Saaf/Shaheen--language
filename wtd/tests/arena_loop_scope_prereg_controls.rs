@@ -610,3 +610,357 @@ fn arena_loop_scope_prereg_control_reassign_chain_borrow_closure() {
 {}", String::from_utf8_lossy(&compile.stdout), String::from_utf8_lossy(&compile.stderr));
     println!("REASSIGN_CHAIN: success={} has_escape={}", compile.status.success(), diag.contains("AO-ARENA-CLOSURE-BORROW-ESCAPED"));
 }
+
+
+/// Positive control: a move-capture (`نقل`) closure that captures an OWNED
+/// local and is called within its defining scope does not escape and must be
+/// accepted (no false reject).
+#[test]
+fn arena_loop_scope_prereg_control_move_closure_does_not_escape() {
+    let dir = tempfile::tempdir().expect("workspace");
+    let source_path = dir.path().join("move_non_escape.sha");
+    fs::write(
+        &source_path,
+        "هيكل صندوق { قيم: نص }\n\nدالة رئيسية() -> عدد {\n    متغير س = صندوق { قيم: \"owned\" }\n    متغير ف = نقل || { س.قيم }\n    متغير ن = ف()\n    اطبع_نص(ن)\n    ارجع 0\n}\n",
+    )
+    .expect("write");
+    let compile = Command::new(env!("CARGO_BIN_EXE_shahin"))
+        .arg("--dump-gate-report")
+        .arg("--arena")
+        .arg(&source_path)
+        .current_dir(dir.path())
+        .env("TEMP", dir.path())
+        .env("TMP", dir.path())
+        .output()
+        .expect("spawn");
+    let diag = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&compile.stdout),
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    assert!(compile.status.success(), "a non-escaping move closure must compile: {diag}");
+    assert!(
+        diag.contains("drop_violation=0"),
+        "drop obligation must be clean: {diag}"
+    );
+    assert!(
+        diag.contains("dblfree_violation=0"),
+        "no double-free: {diag}"
+    );
+    let executable = dir.path().join("output.exe");
+    assert!(executable.exists(), "Arena must produce output.exe");
+    let run = Command::new(&executable)
+        .current_dir(dir.path())
+        .output()
+        .expect("run");
+    assert!(run.status.success(), "runtime failed: {}", String::from_utf8_lossy(&run.stderr));
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "owned");
+}
+
+/// Positive control: a closure stored in a struct field and called in scope
+/// must be accepted (no false reject).
+#[test]
+fn arena_loop_scope_prereg_control_struct_field_closure_in_scope() {
+    let dir = tempfile::tempdir().expect("workspace");
+    let source_path = dir.path().join("struct_field_closure_in_scope.sha");
+    fs::write(
+        &source_path,
+        "هيكل نقطة { قيم: عدد }\nهيكل حاوية { ف: auto }\n\nدالة رئيسية() -> عدد {\n    متغير س = نقطة { قيم: 10 }\n    متغير ح = حاوية { ف: || { س.قيم } }\n    متغير ف = ح.ف\n    متغير ن = ف()\n    اطبع_عدد(ن)\n    ارجع 0\n}\n",
+    )
+    .expect("write");
+    let compile = Command::new(env!("CARGO_BIN_EXE_shahin"))
+        .arg("--dump-gate-report")
+        .arg("--arena")
+        .arg(&source_path)
+        .current_dir(dir.path())
+        .env("TEMP", dir.path())
+        .env("TMP", dir.path())
+        .output()
+        .expect("spawn");
+    let diag = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&compile.stdout),
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    assert!(compile.status.success(), "an in-scope struct-field closure must compile: {diag}");
+    assert!(
+        diag.contains("drop_violation=0"),
+        "drop obligation must be clean: {diag}"
+    );
+    assert!(
+        diag.contains("dblfree_violation=0"),
+        "no double-free: {diag}"
+    );
+    let executable = dir.path().join("output.exe");
+    assert!(executable.exists(), "Arena must produce output.exe");
+    let run = Command::new(&executable)
+        .current_dir(dir.path())
+        .output()
+        .expect("run");
+    assert!(run.status.success(), "runtime failed: {}", String::from_utf8_lossy(&run.stderr));
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "10");
+}
+
+/// Positive control: a closure stored in an array element and called in scope
+/// must be accepted (no false reject).
+#[test]
+fn arena_loop_scope_prereg_control_array_field_closure_in_scope() {
+    let dir = tempfile::tempdir().expect("workspace");
+    let source_path = dir.path().join("array_field_closure_in_scope.sha");
+    fs::write(
+        &source_path,
+        "هيكل نقطة { قيم: عدد }\n\nدالة رئيسية() -> عدد {\n    متغير س = نقطة { قيم: 10 }\n    متغير م = [|| { س.قيم }]\n    متغير ف = م[0]\n    متغير ن = ف()\n    اطبع_عدد(ن)\n    ارجع 0\n}\n",
+    )
+    .expect("write");
+    let compile = Command::new(env!("CARGO_BIN_EXE_shahin"))
+        .arg("--dump-gate-report")
+        .arg("--arena")
+        .arg(&source_path)
+        .current_dir(dir.path())
+        .env("TEMP", dir.path())
+        .env("TMP", dir.path())
+        .output()
+        .expect("spawn");
+    let diag = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&compile.stdout),
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    assert!(compile.status.success(), "an in-scope array-element closure must compile: {diag}");
+    assert!(
+        diag.contains("drop_violation=0"),
+        "drop obligation must be clean: {diag}"
+    );
+    assert!(
+        diag.contains("dblfree_violation=0"),
+        "no double-free: {diag}"
+    );
+    let executable = dir.path().join("output.exe");
+    assert!(executable.exists(), "Arena must produce output.exe");
+    let run = Command::new(&executable)
+        .current_dir(dir.path())
+        .output()
+        .expect("run");
+    assert!(run.status.success(), "runtime failed: {}", String::from_utf8_lossy(&run.stderr));
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "10");
+}
+
+/// Positive control: a move-capture closure stored in a struct field and called
+/// in scope must be accepted (no false reject).
+#[test]
+fn arena_loop_scope_prereg_control_struct_field_move_closure_in_scope() {
+    let dir = tempfile::tempdir().expect("workspace");
+    let source_path = dir.path().join("struct_field_move_closure_in_scope.sha");
+    fs::write(
+        &source_path,
+        "هيكل صندوق { قيم: نص }\nهيكل حاوية { ف: auto }\n\nدالة رئيسية() -> عدد {\n    متغير س = صندوق { قيم: \"owned\" }\n    متغير ح = حاوية { ف: نقل || { س.قيم } }\n    متغير ف = ح.ف\n    متغير ن = ف()\n    اطبع_نص(ن)\n    ارجع 0\n}\n",
+    )
+    .expect("write");
+    let compile = Command::new(env!("CARGO_BIN_EXE_shahin"))
+        .arg("--dump-gate-report")
+        .arg("--arena")
+        .arg(&source_path)
+        .current_dir(dir.path())
+        .env("TEMP", dir.path())
+        .env("TMP", dir.path())
+        .output()
+        .expect("spawn");
+    let diag = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&compile.stdout),
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    assert!(compile.status.success(), "an in-scope struct-field move closure must compile: {diag}");
+    assert!(
+        diag.contains("drop_violation=0"),
+        "drop obligation must be clean: {diag}"
+    );
+    assert!(
+        diag.contains("dblfree_violation=0"),
+        "no double-free: {diag}"
+    );
+    let executable = dir.path().join("output.exe");
+    assert!(executable.exists(), "Arena must produce output.exe");
+    let run = Command::new(&executable)
+        .current_dir(dir.path())
+        .output()
+        .expect("run");
+    assert!(run.status.success(), "runtime failed: {}", String::from_utf8_lossy(&run.stderr));
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "owned");
+}
+
+/// Positive control: a closure stored in a struct field called DIRECTLY
+/// (`ح.ف()`) in scope must compile, run, and print 10.
+#[test]
+fn arena_loop_scope_prereg_control_struct_field_direct_call_in_scope() {
+    let dir = tempfile::tempdir().expect("workspace");
+    let source_path = dir.path().join("struct_field_direct_call.sha");
+    fs::write(
+        &source_path,
+        "هيكل نقطة { قيم: عدد }\nهيكل حاوية { ف: auto }\n\nدالة رئيسية() -> عدد {\n    متغير س = نقطة { قيم: 10 }\n    متغير ح = حاوية { ف: || { س.قيم } }\n    متغير ن = ح.ف()\n    اطبع_عدد(ن)\n    ارجع 0\n}\n",
+    )
+    .expect("write");
+    let compile = Command::new(env!("CARGO_BIN_EXE_shahin"))
+        .arg("--dump-gate-report")
+        .arg("--arena")
+        .arg(&source_path)
+        .current_dir(dir.path())
+        .env("TEMP", dir.path())
+        .env("TMP", dir.path())
+        .output()
+        .expect("spawn");
+    let diag = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&compile.stdout),
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    assert!(compile.status.success(), "a direct struct-field closure call must compile: {diag}");
+    assert!(
+        diag.contains("drop_violation=0"),
+        "drop obligation must be clean: {diag}"
+    );
+    assert!(
+        diag.contains("dblfree_violation=0"),
+        "no double-free: {diag}"
+    );
+    let executable = dir.path().join("output.exe");
+    assert!(executable.exists(), "Arena must produce output.exe");
+    let run = Command::new(&executable)
+        .current_dir(dir.path())
+        .output()
+        .expect("run");
+    assert!(run.status.success(), "runtime failed: {}", String::from_utf8_lossy(&run.stderr));
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "10");
+}
+
+/// Positive control: a closure stored in an array element called DIRECTLY
+/// (`م[0]()`) in scope must compile, run, and print 10.
+#[test]
+fn arena_loop_scope_prereg_control_array_field_direct_call_in_scope() {
+    let dir = tempfile::tempdir().expect("workspace");
+    let source_path = dir.path().join("array_field_direct_call.sha");
+    fs::write(
+        &source_path,
+        "هيكل نقطة { قيم: عدد }\n\nدالة رئيسية() -> عدد {\n    متغير س = نقطة { قيم: 10 }\n    متغير م = [|| { س.قيم }]\n    متغير ن = م[0]()\n    اطبع_عدد(ن)\n    ارجع 0\n}\n",
+    )
+    .expect("write");
+    let compile = Command::new(env!("CARGO_BIN_EXE_shahin"))
+        .arg("--dump-gate-report")
+        .arg("--arena")
+        .arg(&source_path)
+        .current_dir(dir.path())
+        .env("TEMP", dir.path())
+        .env("TMP", dir.path())
+        .output()
+        .expect("spawn");
+    let diag = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&compile.stdout),
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    assert!(compile.status.success(), "a direct array-element closure call must compile: {diag}");
+    assert!(
+        diag.contains("drop_violation=0"),
+        "drop obligation must be clean: {diag}"
+    );
+    assert!(
+        diag.contains("dblfree_violation=0"),
+        "no double-free: {diag}"
+    );
+    let executable = dir.path().join("output.exe");
+    assert!(executable.exists(), "Arena must produce output.exe");
+    let run = Command::new(&executable)
+        .current_dir(dir.path())
+        .output()
+        .expect("run");
+    assert!(run.status.success(), "runtime failed: {}", String::from_utf8_lossy(&run.stderr));
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "10");
+}
+
+/// Positive control: a move-capture closure stored in a struct field called
+/// DIRECTLY (`ح.ف()`) in scope must compile, run, and print "owned".
+#[test]
+fn arena_loop_scope_prereg_control_struct_field_direct_move_call_in_scope() {
+    let dir = tempfile::tempdir().expect("workspace");
+    let source_path = dir.path().join("struct_field_direct_move_call.sha");
+    fs::write(
+        &source_path,
+        "هيكل صندوق { قيم: نص }\nهيكل حاوية { ف: auto }\n\nدالة رئيسية() -> عدد {\n    متغير س = صندوق { قيم: \"owned\" }\n    متغير ح = حاوية { ف: نقل || { س.قيم } }\n    متغير ن = ح.ف()\n    اطبع_نص(ن)\n    ارجع 0\n}\n",
+    )
+    .expect("write");
+    let compile = Command::new(env!("CARGO_BIN_EXE_shahin"))
+        .arg("--dump-gate-report")
+        .arg("--arena")
+        .arg(&source_path)
+        .current_dir(dir.path())
+        .env("TEMP", dir.path())
+        .env("TMP", dir.path())
+        .output()
+        .expect("spawn");
+    let diag = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&compile.stdout),
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    assert!(compile.status.success(), "a direct struct-field move closure call must compile: {diag}");
+    assert!(
+        diag.contains("drop_violation=0"),
+        "drop obligation must be clean: {diag}"
+    );
+    assert!(
+        diag.contains("dblfree_violation=0"),
+        "no double-free: {diag}"
+    );
+    let executable = dir.path().join("output.exe");
+    assert!(executable.exists(), "Arena must produce output.exe");
+    let run = Command::new(&executable)
+        .current_dir(dir.path())
+        .output()
+        .expect("run");
+    assert!(run.status.success(), "runtime failed: {}", String::from_utf8_lossy(&run.stderr));
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "owned");
+}
+
+/// Positive control: a move-capture closure stored in an array element called
+/// DIRECTLY (`م[0]()`) in scope must compile, run, and print "owned".
+#[test]
+fn arena_loop_scope_prereg_control_array_field_direct_move_call_in_scope() {
+    let dir = tempfile::tempdir().expect("workspace");
+    let source_path = dir.path().join("array_field_direct_move_call.sha");
+    fs::write(
+        &source_path,
+        "هيكل صندوق { قيم: نص }\n\nدالة رئيسية() -> عدد {\n    متغير س = صندوق { قيم: \"owned\" }\n    متغير م = [نقل || { س.قيم }]\n    متغير ن = م[0]()\n    اطبع_نص(ن)\n    ارجع 0\n}\n",
+    )
+    .expect("write");
+    let compile = Command::new(env!("CARGO_BIN_EXE_shahin"))
+        .arg("--dump-gate-report")
+        .arg("--arena")
+        .arg(&source_path)
+        .current_dir(dir.path())
+        .env("TEMP", dir.path())
+        .env("TMP", dir.path())
+        .output()
+        .expect("spawn");
+    let diag = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&compile.stdout),
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    assert!(compile.status.success(), "a direct array-element move closure call must compile: {diag}");
+    assert!(
+        diag.contains("drop_violation=0"),
+        "drop obligation must be clean: {diag}"
+    );
+    assert!(
+        diag.contains("dblfree_violation=0"),
+        "no double-free: {diag}"
+    );
+    let executable = dir.path().join("output.exe");
+    assert!(executable.exists(), "Arena must produce output.exe");
+    let run = Command::new(&executable)
+        .current_dir(dir.path())
+        .output()
+        .expect("run");
+    assert!(run.status.success(), "runtime failed: {}", String::from_utf8_lossy(&run.stderr));
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "owned");
+}

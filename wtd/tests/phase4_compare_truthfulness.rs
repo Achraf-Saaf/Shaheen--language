@@ -16,9 +16,9 @@
 //!
 //! The repair separates the **verdict axis** (parser / semantic / terminal
 //! stage) from the **evidence axis** (AST / declarations / MIR / LLVM IR), and
-//! states in every report that the ownership chain was **NOT RUN** — the
-//! harness never called `OwnershipPass`, and a MATCH on these axes says nothing
-//! about ownership safety.
+//! states in every report that the ownership axis was **RUN** — the harness
+//! calls the arena `OwnershipPass` and folds its diagnostics into the arena
+//! semantic verdict.
 //!
 //! Fixtures live in `tests/phase4/fixtures/`; this file stays ASCII-only (the
 //! convention in `tests/b6_arena_gate_report.rs`).
@@ -105,8 +105,8 @@ fn t10_01_valid_program_never_claims_a_verdict_difference() {
         tail(&text)
     );
     assert!(
-        text.contains("ownership: NOT RUN"),
-        "the unrun axis must be stated even on a green program:\n{}",
+        text.contains("ownership: RUN"),
+        "the ownership axis must be stated even on a green program:\n{}",
         tail(&text)
     );
     if o == "EVIDENCE-DRIFT" {
@@ -165,30 +165,25 @@ fn t10_03_identical_failure_is_reported_as_a_failure_not_a_match() {
 // ── T10 cell 3: the ownership axis is declared, never implied ───────────
 
 #[test]
-fn t10_05_ownership_axis_is_declared_not_run() {
+fn t10_05_ownership_axis_is_declared_run() {
     let (code, text) = compare("05_use_after_move.sha");
     assert!(
-        text.contains("ownership: NOT RUN"),
+        text.contains("ownership: RUN"),
         "a use-after-move program must not be allowed to imply an ownership verdict:\n{}",
         tail(&text)
     );
     assert!(
-        text.contains("ownership=NOT_RUN"),
+        text.contains("ownership=RUN"),
         "the machine outcome line must carry the axis too:\n{}",
         tail(&text)
     );
     // The legacy analyzer folds a move check into its semantic error list while
-    // the arena defers ownership to `OwnershipPass`; the split therefore has a
-    // named cause rather than being reported as an unexplained verdict gap.
+    // the arena folds `OwnershipPass` diagnostics into its semantic verdict;
+    // both routes now reject, so this is a shared failure, not a verdict gap.
     assert_eq!(
         outcome(&text),
-        "VERDICT-DIFF",
-        "legacy rejects on an ownership error, the arena cannot answer without the pass:\n{}",
-        tail(&text)
-    );
-    assert!(
-        text.contains("attribution=OWNERSHIP-NOT-RUN"),
-        "the ownership-shaped semantic split must be attributed:\n{}",
+        "BOTH-FAILED",
+        "legacy rejects on an ownership error and the arena OwnershipPass also rejects:\n{}",
         tail(&text)
     );
     assert!(
@@ -197,6 +192,185 @@ fn t10_05_ownership_axis_is_declared_not_run() {
         tail(&text)
     );
     assert_exit_matches_outcome(code, &text);
+}
+
+/// Control: refused ownership programs must stay equal failures at
+/// `semantic/semantic`, with the arena rejection coming from `OwnershipPass`
+/// diagnostics. Neither route may start accepting, and neither rejection may
+/// drop to a weaker stage. Covers the field write, the partial-move whole use,
+/// and the four borrow/move witnesses whose legacy diagnostics need real source
+/// spans or materialized move facts in the compare harness.
+#[test]
+fn ownership_controls_stay_both_failed_at_semantic_semantic() {
+    // (fixture, text that proves the arena error is an OwnershipPass diagnostic)
+    let cases = [
+        ("tests/ao_mir_holder_still_live.sha", "MutateWhileBorrowed"),
+        (
+            "tests/ao_projected_move_whole_use.sha",
+            // "بعد نقل حقل منه" — after moving a field out of it
+            "\u{628}\u{639}\u{62f} \u{646}\u{642}\u{644} \u{62d}\u{642}\u{644} \u{645}\u{646}\u{647}",
+        ),
+        // \u{645}\u{646}\u{642}\u{648}\u{644} \u{648}\u{644}\u{627} \u{64a}\u{645}\u{643}\u{646} \u{627}\u{633}\u{62a}\u{62e}\u{62f}\u{627}\u{645}\u{647}
+        // — "... moved and cannot be used" (the arena partial-move diagnostic)
+        (
+            "tests/ao_projected_move_field.sha",
+            "\u{645}\u{646}\u{642}\u{648}\u{644} \u{648}\u{644}\u{627} \u{64a}\u{645}\u{643}\u{646} \u{627}\u{633}\u{62a}\u{62e}\u{62f}\u{627}\u{645}\u{647}",
+        ),
+        ("tests/ao_mir_mut_holder_read.sha", "UseWhileBorrowed"),
+        ("tests/ao_mir_p5_move_while_borrowed.sha", "UseWhileBorrowed"),
+        ("tests/ao_ref_annot_same_stmt.sha", "UseWhileBorrowed"),
+    ];
+    for (rel, pass_marker) in cases {
+        let path = manifest_dir().join(rel);
+        assert!(path.is_file(), "fixture {rel} missing at {}", path.display());
+        let out = Command::new(env!("CARGO_BIN_EXE_shahin"))
+            .arg("--compare")
+            .arg(&path)
+            .current_dir(manifest_dir())
+            .env("TEMP", "A:\\wtd\\test-tmp")
+            .env("TMP", "A:\\wtd\\test-tmp")
+            .output()
+            .expect("run shahin --compare");
+        let code = out.status.code();
+        let text = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let o = outcome(&text);
+        assert_eq!(
+            o, "BOTH-FAILED",
+            "{rel}: both routes must refuse this program:\n{}",
+            tail(&text)
+        );
+        let outcome_line = text
+            .lines()
+            .find(|l| l.starts_with("[COMPARE] outcome="))
+            .unwrap_or("<missing outcome line>");
+        assert!(
+            outcome_line.contains("stage=semantic/semantic"),
+            "{rel}: refusal stage drifted: {outcome_line}"
+        );
+        assert!(
+            outcome_line.contains("ownership=RUN"),
+            "{rel}: OwnershipPass must run for this compare:\n{}",
+            tail(&text)
+        );
+        assert!(
+            text.contains("ownership: RUN"),
+            "{rel}: ownership axis must be declared RUN:\n{}",
+            tail(&text)
+        );
+        let semantic = text
+            .lines()
+            .find(|l| l.starts_with("[COMPARE] semantic old="))
+            .unwrap_or("<missing semantic line>");
+        assert!(
+            semantic.contains("old=invalid") && semantic.contains("new=invalid"),
+            "{rel}: both routes must stay invalid: {semantic}"
+        );
+        assert!(
+            text.contains("new='") && text.contains(pass_marker),
+            "{rel}: the arena refusal must carry the OwnershipPass diagnostic:\n{}",
+            tail(&text)
+        );
+        assert_ne!(
+            code,
+            Some(0),
+            "{rel}: BOTH-FAILED must not exit 0:\n{}",
+            tail(&text)
+        );
+        assert_exit_matches_outcome(code, &text);
+    }
+}
+
+/// Run `--compare` on a path relative to the crate root (not only the
+/// `tests/phase4/fixtures` directory).
+fn compare_path(rel: &str) -> (Option<i32>, String) {
+    let path = manifest_dir().join(rel);
+    assert!(
+        path.is_file(),
+        "fixture {rel} missing at {}",
+        path.display()
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_shahin"))
+        .arg("--compare")
+        .arg(&path)
+        .current_dir(manifest_dir())
+        .env("TEMP", "A:\\wtd\\test-tmp")
+        .env("TMP", "A:\\wtd\\test-tmp")
+        .output()
+        .expect("run shahin --compare");
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (out.status.code(), text)
+}
+
+/// Control: every program the curated compare harness currently grades as
+/// `BOTH-FAILED` must stay a shared failure after the legacy pipeline fix.
+/// This pins the fixed span source, move/borrow fact materialization, and
+/// ownership diagnostic folding against a future regression. The stage is
+/// recorded per case because the parser fixture stops earlier than the
+/// semantic cases.
+#[test]
+fn all_ten_both_failed_cases_stay_both_failed() {
+    let cases = [
+        ("tests/ao_mir_holder_still_live.sha", "semantic/semantic"),
+        ("tests/ao_mir_mut_holder_read.sha", "semantic/semantic"),
+        ("tests/ao_mir_p5_move_while_borrowed.sha", "semantic/semantic"),
+        ("tests/ao_projected_move_field.sha", "semantic/semantic"),
+        ("tests/ao_projected_move_whole_use.sha", "semantic/semantic"),
+        ("tests/ao_ref_annot_same_stmt.sha", "semantic/semantic"),
+        ("tests/parser/test_ast.sha", "semantic/semantic"),
+        ("tests/phase4/fixtures/03_illegal_token.sha", "parser/parser"),
+        ("tests/phase4/fixtures/05_use_after_move.sha", "semantic/semantic"),
+        ("tmp/rawstr.sha", "semantic/semantic"),
+    ];
+    for (rel, stage) in cases {
+        let (code, text) = compare_path(rel);
+        let o = outcome(&text);
+        assert_eq!(
+            o, "BOTH-FAILED",
+            "{rel}: both routes must refuse this program:\n{}",
+            tail(&text)
+        );
+        let outcome_line = text
+            .lines()
+            .find(|l| l.starts_with("[COMPARE] outcome="))
+            .unwrap_or("<missing outcome line>");
+        assert!(
+            outcome_line.contains(&format!("stage={stage}")),
+            "{rel}: refusal stage drifted: {outcome_line}"
+        );
+        assert!(
+            outcome_line.contains("ownership=RUN"),
+            "{rel}: OwnershipPass must run for this compare:\n{}",
+            tail(&text)
+        );
+        assert!(
+            text.contains("ownership: RUN"),
+            "{rel}: ownership axis must be declared RUN:\n{}",
+            tail(&text)
+        );
+        let semantic = text
+            .lines()
+            .find(|l| l.starts_with("[COMPARE] semantic old="))
+            .unwrap_or("<missing semantic line>");
+        assert!(
+            semantic.contains("old=invalid") && semantic.contains("new=invalid"),
+            "{rel}: both routes must stay invalid: {semantic}"
+        );
+        assert_ne!(
+            code,
+            Some(0),
+            "{rel}: BOTH-FAILED must not exit 0:\n{}",
+            tail(&text)
+        );
+        assert_exit_matches_outcome(code, &text);
+    }
 }
 
 // ── T10 cell 4: the same report drives both readers ────────────────────

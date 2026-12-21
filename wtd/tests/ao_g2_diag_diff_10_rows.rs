@@ -16,7 +16,7 @@
 //! The cell does not pin the diagnostic *text* or the error counts: those are
 //! the debt itself, and pinning them would freeze the divergence rather than
 //! disclose it. It pins the machine lines (`[COMPARE] semantic`, `[COMPARE]
-//! outcome`) and the positive-evidence declaration (`ownership: NOT RUN`), the
+//! outcome`) and the positive-evidence declaration (`ownership: RUN`), the
 //! same signals the G2 harness requires (#86).
 //!
 //! Working directory: the corpus programs import repository-wide modules
@@ -83,14 +83,14 @@ fn every_same_verdict_diff_set_row_stays_invalid_on_both_routes() {
         // SAME_VERDICT_DIFF_SET: one verdict, two diagnostic sets.
         let both_invalid = semantic.contains("old=invalid") && semantic.contains("new=invalid");
         let error_sets_differ = semantic.ends_with("same=false");
-        let verdict_diff = outcome.starts_with("[COMPARE] outcome=VERDICT-DIFF");
-        let not_run = out.contains("ownership: NOT RUN");
+        let both_failed = outcome.starts_with("[COMPARE] outcome=BOTH-FAILED");
+        let ownership_run = out.contains("ownership: RUN");
         let refused = code.is_some_and(|c| c != 0);
 
-        if !(both_invalid && error_sets_differ && verdict_diff && not_run && refused) {
+        if !(both_invalid && error_sets_differ && both_failed && ownership_run && refused) {
             failures.push(format!(
                 "{rel}: both_invalid={both_invalid} error_sets_differ={error_sets_differ} \
-                 verdict_diff={verdict_diff} not_run={not_run} refused={refused} \
+                 both_failed={both_failed} ownership_run={ownership_run} refused={refused} \
                  rc={code:?}\n  {semantic}\n  {outcome}"
             ));
         }
@@ -125,11 +125,11 @@ fn moved_rows_agree_valid_on_both_routes() {
         let agreeing_outcome =
             outcome.starts_with("[COMPARE] outcome=EVIDENCE-DRIFT")
                 || outcome.starts_with("[COMPARE] outcome=MATCH");
-        let not_run = out.contains("ownership: NOT RUN");
-        if !(both_valid_zero && agreeing_outcome && not_run) {
+        let ownership_run = out.contains("ownership: RUN");
+        if !(both_valid_zero && agreeing_outcome && ownership_run) {
             failures.push(format!(
                 "{rel}: both_valid_zero={both_valid_zero} agreeing_outcome={agreeing_outcome} \
-                 not_run={not_run}\n  {semantic}\n  {outcome}"
+                 ownership_run={ownership_run}\n  {semantic}\n  {outcome}"
             ));
         }
     }
