@@ -159,6 +159,51 @@ fn p2_s1_queue_dequeue_move_transfer() {
     assert!(shahin::check(src).is_ok(), "expected accept, got {:?}", shahin::check(src));
 }
 
+/// Assert the detailed record of one whole-local collection Drop site.
+fn assert_single_collection_drop(sites: &[shahin::DropSite], label: &str) {
+    assert_eq!(
+        sites.len(),
+        1,
+        "{label} drop must emit exactly one Drop site: {:?}",
+        sites
+    );
+    let site = &sites[0];
+    let expected_fn = shahin::name_sanitizer::NameSanitizer::sanitize("استهلك");
+    let expected_local = "نسخة".replace('\u{0629}', "\u{0647}");
+    assert_eq!(
+        site.function.as_deref(),
+        Some(expected_fn.as_str()),
+        "{label} drop must sit in the consumer function: {:?}",
+        site
+    );
+    assert_eq!(
+        site.local_name.as_deref(),
+        Some(expected_local.as_str()),
+        "{label} drop must target the collection local: {:?}",
+        site
+    );
+    assert_eq!(
+        site.local, 1,
+        "{label} drop must target the collection local slot: {:?}",
+        site
+    );
+    assert!(
+        site.path.is_empty(),
+        "{label}: whole-local collection drop has no field path: {:?}",
+        site
+    );
+    assert_eq!(
+        site.block, 0,
+        "{label} drop must sit in entry block 0: {:?}",
+        site
+    );
+    assert_eq!(
+        site.statement, 2,
+        "{label} drop must sit at statement 2: {:?}",
+        site
+    );
+}
+
 // ─── Control 8: Vector drop yields one Drop site. ───
 #[test]
 fn p2_s1_vector_drop_sites() {
@@ -171,9 +216,9 @@ fn p2_s1_vector_drop_sites() {
             أرجع 0
         }
     "#;
-    let drops = shahin::check_with_drop_sites(src)
+    let sites = shahin::check_with_drop_sites(src)
         .unwrap_or_else(|e| panic!("expected accept, got {:?}", e));
-    assert_eq!(drops, 1, "vector drop must emit exactly one Drop site");
+    assert_single_collection_drop(&sites, "vector");
 }
 
 // ─── Control 9: Map drop yields one Drop site. ───
@@ -188,9 +233,9 @@ fn p2_s1_map_drop_sites() {
             أرجع 0
         }
     "#;
-    let drops = shahin::check_with_drop_sites(src)
+    let sites = shahin::check_with_drop_sites(src)
         .unwrap_or_else(|e| panic!("expected accept, got {:?}", e));
-    assert_eq!(drops, 1, "map drop must emit exactly one Drop site");
+    assert_single_collection_drop(&sites, "map");
 }
 
 // ─── Control 10: Queue drop yields one Drop site. ───
@@ -205,9 +250,9 @@ fn p2_s1_queue_drop_sites() {
             أرجع 0
         }
     "#;
-    let drops = shahin::check_with_drop_sites(src)
+    let sites = shahin::check_with_drop_sites(src)
         .unwrap_or_else(|e| panic!("expected accept, got {:?}", e));
-    assert_eq!(drops, 1, "queue drop must emit exactly one Drop site");
+    assert_single_collection_drop(&sites, "queue");
 }
 
 // ─── Control 11: Unknown element type. ───
@@ -441,4 +486,61 @@ fn p2_s1_collection_push_move_vector_reuse_rejected_3() {
     "#;
     let res = shahin::check(src);
     assert!(res.is_err(), "expected rejection (Move), got {:?}", res);
+}
+
+// ─── Control 16: Projected field drop reports its field path, block, and statement. ───
+#[test]
+fn p2_s1_projected_field_drop_site() {
+    let src = r#"
+        هيكل زوج { أ: نص, ب: نص }
+        دالة main() -> عدد {
+            متغير س = زوج { أ: "ا", ب: "ب" };
+            متغير ج = س.أ;
+            أرجع 0
+        }
+    "#;
+    let sites = shahin::check_with_drop_sites(src)
+        .unwrap_or_else(|e| panic!("expected accept, got {:?}", e));
+    let projected: Vec<&shahin::DropSite> =
+        sites.iter().filter(|site| !site.path.is_empty()).collect();
+    assert_eq!(
+        projected.len(),
+        1,
+        "expected exactly one projected field drop: {:?}",
+        sites
+    );
+    let site = projected[0];
+    assert_eq!(
+        site.function.as_deref(),
+        Some("shahin_main"),
+        "projected drop must sit in main: {:?}",
+        site
+    );
+    assert_eq!(
+        site.local_name.as_deref(),
+        Some("س"),
+        "projected drop must target the partially moved struct local: {:?}",
+        site
+    );
+    assert_eq!(
+        site.local, 0,
+        "projected drop must target the struct local slot: {:?}",
+        site
+    );
+    assert_eq!(
+        site.path,
+        vec!["ب".to_string()],
+        "remaining field ب must be reported as the drop field path: {:?}",
+        site
+    );
+    assert_eq!(
+        site.block, 0,
+        "projected drop must sit in entry block 0: {:?}",
+        site
+    );
+    assert_eq!(
+        site.statement, 8,
+        "projected drop must sit at statement 8: {:?}",
+        site
+    );
 }

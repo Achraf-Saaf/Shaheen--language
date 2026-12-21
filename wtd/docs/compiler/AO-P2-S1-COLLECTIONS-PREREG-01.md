@@ -44,9 +44,10 @@ Drop site; each must break ≥3 controls; restore source byte-identically.
 
 `shahin::check_with_drop_sites` runs the same validation as `shahin::check`,
 then lowers the Arena AST to MIR, schedules last-use drops, elaborates them,
-and returns the emitted `Drop` instruction count. Controls 8–10 now initialize
-a collection local by moving a parameter into it and assert exactly one Drop
-site. The collection Generic `is_drop: true -> false` mutation removes those
+and returns every emitted `Drop` instruction as a `DropSite` record (function,
+local name or field path, block, statement). Controls 8–10 now initialize a
+collection local by moving a parameter into it and assert exactly one Drop
+site, including its local name, empty field path, block, and statement. Control 16 (`p2_s1_projected_field_drop_site`) moves one string field out of a two-field struct and asserts the remaining-field Drop site: field path `["ب"]`, local `س`, block 0, statement 8, so the non-empty field-path branch of `DropSite` is covered. The collection Generic `is_drop: true -> false` mutation removes those
 sites and is killed by all three drop-site controls. The three Copy-derivation
 mutations target Str, Number, and collection Generic; each mutation is killed
 by its registered controls, and all restores are byte-identical.

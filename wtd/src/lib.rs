@@ -470,13 +470,108 @@ pub fn check(source: &str) -> Result<Vec<String>, Vec<String>> {
     })
 }
 
+/// One emitted `Instruction::Drop` observed in the lowered MIR.
+///
+/// Reports the dropped place (root local and, for a projected place, its
+/// field path) plus the MIR block and statement holding the Drop instruction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DropSite {
+    /// Name of the function that contains the Drop, when it has one.
+    pub function: Option<String>,
+    /// Root local of the dropped place.
+    pub local: usize,
+    /// Debug name of the root local. `None` for compiler temporaries.
+    pub local_name: Option<String>,
+    /// Field path from the root local: field names when the struct layout is
+    /// known, otherwise an explicit `f<index>` marker. Empty for a whole-local
+    /// drop.
+    pub path: Vec<String>,
+    /// MIR block id that holds the Drop instruction.
+    pub block: usize,
+    /// Index of the Drop instruction inside that block.
+    pub statement: usize,
+}
+
+/// Resolve the projected field path of a dropped place for [`DropSite`].
+fn drop_site_path(func: &crate::mir::MirFunction, place: &crate::mir::Place) -> Vec<String> {
+    use crate::mir::Projection;
+    let mut path = Vec::new();
+    let mut ty = func.locals.get(place.local()).map(|decl| decl.ty.0);
+    for projection in place.projection() {
+        match projection {
+            Projection::Field(index) => {
+                let resolved = ty.and_then(|tid| {
+                    func.struct_layouts
+                        .get(&tid)
+                        .and_then(|layout| layout.get(*index as usize))
+                        .map(|(name, field_ty)| (name.clone(), *field_ty))
+                });
+                match resolved {
+                    Some((name, field_ty)) => {
+                        path.push(name);
+                        ty = Some(field_ty);
+                    }
+                    None => {
+                        path.push(format!("f{}", index));
+                        ty = None;
+                    }
+                }
+            }
+            Projection::Index(_) => {
+                path.push("[..]".to_string());
+                ty = None;
+            }
+            Projection::ConstantIndex { offset, .. } => {
+                path.push(format!("[{}]", offset));
+                ty = None;
+            }
+            Projection::Subslice { .. } => {
+                path.push("[..]".to_string());
+                ty = None;
+            }
+            Projection::Downcast(variant) => {
+                path.push(format!("<variant {}>", variant));
+                ty = None;
+            }
+            Projection::Deref => {
+                path.push("*".to_string());
+                ty = None;
+            }
+        }
+    }
+    path
+}
+
+/// Collect every emitted `Drop` instruction of `func` in MIR order.
+fn collect_drop_sites(func: &crate::mir::MirFunction) -> Vec<DropSite> {
+    let mut sites = Vec::new();
+    for block in &func.blocks {
+        for (statement, instr) in block.instructions.iter().enumerate() {
+            if let crate::mir::Instruction::Drop(place, _) = instr {
+                sites.push(DropSite {
+                    function: func.name.clone(),
+                    local: place.local(),
+                    local_name: func
+                        .locals
+                        .get(place.local())
+                        .and_then(|decl| decl.name.clone()),
+                    path: drop_site_path(func, place),
+                    block: block.id,
+                    statement,
+                });
+            }
+        }
+    }
+    sites
+}
+
 /// Run the same validation as [`check`], then lower the Arena AST to MIR,
-/// schedule last-use drops, elaborate drops, and return the number of emitted
-/// `Drop` instructions across all functions.
+/// schedule last-use drops, elaborate drops, and return every emitted `Drop`
+/// instruction (local/field, block, statement) across all functions.
 ///
 /// P2/S1 controls use this to observe actual Drop behavior instead of only
 /// semantic acceptance.
-pub fn check_with_drop_sites(source: &str) -> Result<usize, Vec<String>> {
+pub fn check_with_drop_sites(source: &str) -> Result<Vec<DropSite>, Vec<String>> {
     let source = source.to_owned();
     with_compiler_stack(move || {
         let lexer = Lexer::new(&source);
@@ -527,7 +622,7 @@ pub fn check_with_drop_sites(source: &str) -> Result<usize, Vec<String>> {
             return Err(mir_errors);
         }
         let bool_type = semantic_arena.boolean_type();
-        let mut drop_sites = 0usize;
+        let mut drop_sites: Vec<DropSite> = Vec::new();
         for mut func in mir_functions {
             crate::nll::insert_automatic_drops(&mut func, &semantic_arena);
             crate::arena_to_mir::attach_struct_layouts_from_arena(&mut func, &semantic_arena);
@@ -537,12 +632,7 @@ pub fn check_with_drop_sites(source: &str) -> Result<usize, Vec<String>> {
                 return Err(errors);
             }
             func.commit_drop_schedule(bool_type);
-            drop_sites += func
-                .blocks
-                .iter()
-                .flat_map(|block| block.instructions.iter())
-                .filter(|instr| matches!(instr, crate::mir::Instruction::Drop(..)))
-                .count();
+            drop_sites.extend(collect_drop_sites(&func));
         }
         Ok(drop_sites)
     })
