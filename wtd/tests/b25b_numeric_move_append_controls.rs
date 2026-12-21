@@ -5851,3 +5851,144 @@ const STR_PUSH_POSITIVE: &str = r#"دالة رئيسية() -> عدد {
 fn str_push_move_positive_control() {
     assert_runs(STR_PUSH_POSITIVE, "str_push_positive.sha", &["مرحبا"], false);
 }
+
+#[derive(Clone, Copy)]
+enum SyntheticMissingLayout {
+    FieldRead,
+    StructConstruct,
+}
+
+fn synthetic_missing_layout_status(kind: SyntheticMissingLayout) -> ObligationStatus {
+    let number = tid(0);
+    let array = tid(1);
+    let reference = tid(3);
+    let pointer = tid(4);
+    let aggregate = tid(5);
+    let mut props = TypePropertyMap::new();
+    props.set(0, shahin::type_properties::TypeProperties::copy_type());
+    props.set(1, shahin::type_properties::TypeProperties::move_type());
+
+    let mut mir = MirFunction::new();
+    for ty in [array, number, aggregate, reference, pointer, number] {
+        mir.add_local(ty, Mutability::Mutable, None);
+    }
+    // Deliberately no struct_layouts entry for `aggregate`: field identity is
+    // unknown to the walk, so it must fail closed when taint may be involved.
+    mir.add_block();
+    for local in 0..6 {
+        mir.blocks[0]
+            .instructions
+            .push(Instruction::StorageLive(local));
+    }
+    mir.blocks[0].instructions.push(Instruction::Assign(
+        place(3),
+        Rvalue::Borrow(reference, BorrowKind::Shared, place(1)),
+    ));
+    match kind {
+        SyntheticMissingLayout::FieldRead => {
+            mir.blocks[0].instructions.push(Instruction::Assign(
+                Place::Local {
+                    local: 2,
+                    projection: vec![Projection::Field(0)],
+                },
+                Rvalue::Use(pointer, copy(3, 3)),
+            ));
+            mir.blocks[0].instructions.push(Instruction::Assign(
+                place(4),
+                Rvalue::FieldAccess {
+                    result_ty: pointer,
+                    object: copy(2, 5),
+                    field: "ع".to_string(),
+                    struct_type: "حامل".to_string(),
+                },
+            ));
+            mir.blocks[0].instructions.push(Instruction::Assign(
+                place(5),
+                Rvalue::Cast(number, copy(4, 4), number),
+            ));
+        }
+        SyntheticMissingLayout::StructConstruct => {
+            mir.blocks[0].instructions.push(Instruction::Assign(
+                place(2),
+                Rvalue::StructConstruct {
+                    result_ty: aggregate,
+                    fields: vec![("ع".to_string(), copy(3, 3))],
+                    struct_type: "حامل".to_string(),
+                },
+            ));
+        }
+    }
+    finish_synthetic_numeric_move(&mut mir, 0, &[5, 4, 3, 2]);
+    synthetic_move_obligation(&mir, props, MoveTransferClass::CallArgument)
+}
+
+/// B25B closure control: numeric move-append fails closed.
+///
+/// - Unknown field identity (missing struct layout) with alias taint on a
+///   field read or struct construction fails closed (OGA-MOVE Failed).
+/// - Missing join targets fail closed for locals and fields, with or without
+///   alias taint.
+/// - Dead missing targets stay legal, so this is judgement, not blanket reject.
+/// - Program level: laundering through an opaque pointer channel is rejected
+///   in the gate on both routes.
+#[test]
+fn b25b_numeric_move_append_fail_closed_control() {
+    for (label, kind) in [
+        (
+            "field read with unknown layout",
+            SyntheticMissingLayout::FieldRead,
+        ),
+        (
+            "struct construct with unknown layout",
+            SyntheticMissingLayout::StructConstruct,
+        ),
+    ] {
+        assert_eq!(
+            synthetic_missing_layout_status(kind),
+            ObligationStatus::Failed,
+            "b25b closure: {label} must fail closed"
+        );
+    }
+    for (label, kind) in [
+        (
+            "local join missing target",
+            SyntheticMissingJoin::LocalRead,
+        ),
+        (
+            "field join missing target",
+            SyntheticMissingJoin::FieldRead,
+        ),
+        (
+            "untainted local join missing target",
+            SyntheticMissingJoin::LocalReadUnalias,
+        ),
+        (
+            "untainted field join missing target",
+            SyntheticMissingJoin::FieldReadUnalias,
+        ),
+    ] {
+        assert_eq!(
+            synthetic_missing_join_status(kind),
+            ObligationStatus::Failed,
+            "b25b closure: {label} must fail closed"
+        );
+    }
+    assert_eq!(
+        synthetic_missing_join_status(SyntheticMissingJoin::LocalDead),
+        ObligationStatus::Satisfied,
+        "b25b closure: dead missing local target must remain legal"
+    );
+    assert_eq!(
+        synthetic_missing_join_status(SyntheticMissingJoin::FieldDead),
+        ObligationStatus::Satisfied,
+        "b25b closure: dead missing field target must remain legal"
+    );
+    assert_move_conflict_rejected_routes(
+        POINTER_BIT_SOURCE_LAUNDERING,
+        "b25b-fail-closed-pointer-bit.sha",
+    );
+    assert_move_conflict_rejected_routes(
+        DEREF_STORE_SOURCE_LAUNDERING,
+        "b25b-fail-closed-deref-store.sha",
+    );
+}

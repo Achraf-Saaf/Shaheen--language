@@ -2,8 +2,8 @@
 
 **Slice:** B25B — numeric move-append (`مصفوفة_أضف_نقل` / `shahin_array_push_move`)
 **Reviewed file:** `src/ownership_gate.rs` (`NumericMoveAliasState` and related helpers)
-**Date:** 2026-12-17
-**Status:** Review complete. No code changes required (all findings are by design or already handled).
+**Date:** 2026-12-17 (review); 2026-12-21 (closure)
+**Status:** **CLOSED (2026-12-21).** Review complete. The closure control exposed one fail-closed gap for unknown field identity, fixed in `src/ownership_gate.rs` without weakening the gate.
 
 ## 1. Scope of review
 
@@ -127,16 +127,25 @@ When `numeric_move_reference_target` returns `None` for a tainted place:
 - If the place type is NOT a reference/pointer type → taint does not propagate.
   This is correct because non-reference types cannot carry alias information.
 
-### 4.2 Untracked field paths in `Rvalue::FieldAccess`
+### 4.2 Untracked field paths in `Rvalue::FieldAccess` and `Rvalue::StructConstruct`
 
-When `numeric_move_field_access_path` returns `None` (e.g., the object type is not
-in `struct_layouts`, or the field name is not found), the field access does not
-propagate taint through `field_reference_targets`. However, the `carries_alias`
-check still uses `numeric_move_operand_is_alias(object, &state.aliases)`, so if the
-object is a known alias, the field access is still marked as carrying alias.
+When `numeric_move_field_access_path` returns `None` (object type not in
+`struct_layouts`, or field name not found), the original review relied on
+`numeric_move_operand_is_alias(object)`. That preserves taint only when the whole
+object local is an alias. The 2026-12-21 closure control showed a fail-open: an
+object carrying only field-level taint (`tainted_fields` or
+`field_reference_targets`) lost that taint and the move was judged `Satisfied`.
+The same loss was present for `StructConstruct` when the layout was missing,
+ambiguous, or lacked a field name.
 
-**Finding:** Fail-closed. The field reference target is lost, but the alias bit is
-preserved. The move will still be detected if the object is a known alias.
+**Finding (corrected and fixed 2026-12-21):** Fail closed. In
+`Rvalue::FieldAccess`, when `numeric_move_field_access_path` returns `None` and
+`numeric_move_operand_may_carry_alias` is true (object is an alias, or its root
+has tainted fields or field reference targets), the result is marked
+alias-tainted and `escaped_through_call = true`. In `Rvalue::StructConstruct`,
+when the layout is missing/ambiguous or a field name has no index, any field
+operand that may carry alias taint sets the same alias-tainted result and
+escape. Unrelated non-tainted reads stay legal. This only strengthens the gate.
 
 ### 4.3 Opaque stores
 
@@ -157,6 +166,61 @@ No code changes required. The review confirms:
 4. The mutation evidence (M1–M25) is sound and load-bearing.
 5. No accessibility gaps or evidence claim inaccuracies were found.
 
-The implementation is sound. B25B remains tracked and **not closed**; P1 stays open.
-No changes to `src/semantic_arena.rs`.
+The 2026-12-17 review found no gaps in its original scope. The 2026-12-21
+closure pass added the fail-closed control and closed one gap the review missed
+(unknown field identity in §4.2). No threshold, obligation, or exception was
+weakened. `reference_targets` and `field_reference_targets` remain consulted on
+all relevant paths; `Rvalue::Dereference` taint propagation and the opaque-store
+channel are unchanged; M1–M25 evidence stands.
+
+## 6. Final disposition (2026-12-21)
+
+**Status: CLOSED.**
+
+- Closure control:
+  `tests/b25b_numeric_move_append_controls.rs::b25b_numeric_move_append_fail_closed_control`.
+  It pins:
+  - unknown field identity (missing struct layout) with alias taint on a field
+    read or struct construction -> `ObligationStatus::Failed`;
+  - missing join targets for locals and fields, tainted and untainted ->
+    `Failed`;
+  - dead missing local/field targets remain `Satisfied` (not blanket reject);
+  - program-level laundering through an opaque pointer channel
+    (`POINTER_BIT_SOURCE_LAUNDERING`, `DEREF_STORE_SOURCE_LAUNDERING`) rejected
+    on both routes with `[GATE-REPORT] verdict=Reject` and
+    `[OGA-MOVE-FALSE-MOVE]`.
+- Controls: `b25b_numeric_move_append_controls` 20/20 in debug and 20/20 in
+  release (was 19; +1 closure control).
+- Full chain rerun (2026-12-21, debug; every target exit 0):
+  - lib 2079 passed / 0 failed / 7 ignored;
+  - closure_capture_struct_field_type_arena 4/4,
+    closure_capture_struct_field_type 3/3, arena_closure_binding_forms 8/8,
+    c56_closures 4/4, p1_t5_type_inference_controls 31/31,
+    e18_type_system_completion 10/10, dx2_lsp_gates 12/12;
+  - b25b 20/20, b25a 13/13, b26 14/14, b27 8/8, b28 10/10;
+  - differential_tests 5/5, e032_differential_parity 9/9,
+    sh_unification_01_parity_v2 15/15, cross_pipeline_comparison 1/1,
+    golden_test 3/3;
+  - e3_g2_result_smoke 12/12, e3_g3_f03_scope_lifecycle 9/9,
+    sh_audit_e3_g2_team2_result 1/1, c30_contract_freeze 32/32,
+    audit_independent 1/1, phase4_compare_truthfulness 6/6;
+  - p2_s1_collections_controls 24/24, copy_move_authority_guard 3/3.
+- Release controls (2026-12-21; all exit 0): b25b 20/20, b25a 13/13,
+  b26 14/14, b27 8/8, b28 10/10, p2_s1_collections_controls 24/24,
+  copy_move_authority_guard 3/3.
+- Mutation gate (2026-12-21): no earlier B25B manifest was present in the tree
+  or git history, so a 25-entry manifest was authored for this rerun at
+  `tools/mutations/b25b-numeric-move-2026-12-21.json`. Result: killed 25/25,
+  restored 25/25 byte-identically. Killer split: M1–M16 by
+  `c18_gate_copy_exception_is_exact_call_only`; M17–M21 and M24–M25 by
+  `c14_live_source_borrow_is_rejected`; M22–M23 (closure fallback) by
+  `b25b_numeric_move_append_fail_closed_control`.
+- Not rerun in this pass: full `cargo test --tests` suite (including the
+  ten-million fuzz test) and the curated G2/G3/observable/json-mir corpus
+  compare. The chain's G2/G3 result targets passed.
+- Gate change: `src/ownership_gate.rs` fail-closed handling for unresolved field
+  identity (§4.2); no threshold, obligation, or exception weakened; no lowering
+  change (`src/semantic_arena.rs` untouched).
+- `CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force.
+- P1 stays open. Closing B25B does not close P1 or lift CAUTION.
 "

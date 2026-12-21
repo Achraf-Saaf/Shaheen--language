@@ -2760,6 +2760,39 @@ fn numeric_move_operand_has_tainted_field(
         .is_some_and(|path| tainted_fields.contains(&path))
 }
 
+/// True when `op` is alias-tainted itself or names a place whose root has
+/// tracked alias taint below it (tainted fields or field reference targets).
+/// Used only when a field identity cannot be resolved: the walk must fail
+/// closed instead of dropping the taint.
+fn numeric_move_operand_may_carry_alias(
+    op: &Operand,
+    state: &NumericMoveAliasState,
+) -> bool {
+    let Some(place) = numeric_move_operand_place(op) else {
+        return false;
+    };
+    if state.aliases.contains(&place.local()) {
+        return true;
+    }
+    match numeric_move_field_path(place) {
+        Some((root, prefix)) => {
+            state
+                .tainted_fields
+                .iter()
+                .any(|(field_root, path)| *field_root == root && path.starts_with(&prefix))
+                || state
+                    .field_reference_targets
+                    .keys()
+                    .any(|(field_root, path)| *field_root == root && path.starts_with(&prefix))
+        }
+        None => {
+            let root = place.local();
+            state.tainted_fields.iter().any(|(r, _)| *r == root)
+                || state.field_reference_targets.keys().any(|(r, _)| *r == root)
+        }
+    }
+}
+
 fn numeric_move_field_access_path(
     func: &MirFunction,
     object: &Operand,
@@ -2959,43 +2992,74 @@ fn propagate_numeric_move_alias_assignment(
                     object,
                     field,
                     ..
-                } => {
-                    if let Some(path) = numeric_move_field_access_path(func, object, field) {
+                } => match numeric_move_field_access_path(func, object, field) {
+                    Some(path) => {
                         tainted_paths.extend(numeric_move_relative_tainted_fields(
                             &path,
                             &state.tainted_fields,
                         ));
+                        numeric_move_type_carries_alias(
+                            *result_ty,
+                            reference_types,
+                            aggregate_types,
+                            pointer_types,
+                        ) && numeric_move_operand_is_alias(object, &state.aliases)
                     }
-                    numeric_move_type_carries_alias(
-                        *result_ty,
-                        reference_types,
-                        aggregate_types,
-                        pointer_types,
-                    ) && numeric_move_operand_is_alias(object, &state.aliases)
-                }
+                    None => {
+                        // Untracked layout or field name: the walk cannot name
+                        // the field being read. If the object may carry source
+                        // taint, fail closed: mark the result alias-tainted and
+                        // treat the read as an escape instead of dropping it.
+                        if numeric_move_operand_may_carry_alias(object, &state) {
+                            tainted_paths.insert(Vec::new());
+                            escaped_through_call = true;
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                },
                 Rvalue::StructConstruct {
                     result_ty, fields, ..
                 } => {
                     let mut carries_alias = false;
-                    if let Some((_, layout)) =
-                        numeric_move_struct_construct_layout(func, place, *result_ty, fields)
-                    {
-                        for (name, op) in fields {
-                            let relative_paths = numeric_move_operand_tainted_fields(
-                                op,
-                                &state.aliases,
-                                &state.tainted_fields,
-                            );
-                            if let Some(field_index) =
-                                layout.iter().position(|(field_name, _)| field_name == name)
-                            {
-                                for relative in relative_paths {
-                                    let mut path = vec![field_index as u32];
-                                    path.extend(relative);
-                                    tainted_paths.insert(path);
+                    match numeric_move_struct_construct_layout(func, place, *result_ty, fields) {
+                        Some((_, layout)) => {
+                            for (name, op) in fields {
+                                let relative_paths = numeric_move_operand_tainted_fields(
+                                    op,
+                                    &state.aliases,
+                                    &state.tainted_fields,
+                                );
+                                if let Some(field_index) =
+                                    layout.iter().position(|(field_name, _)| field_name == name)
+                                {
+                                    for relative in relative_paths {
+                                        let mut path = vec![field_index as u32];
+                                        path.extend(relative);
+                                        tainted_paths.insert(path);
+                                    }
+                                    carries_alias |=
+                                        numeric_move_operand_is_alias(op, &state.aliases);
+                                } else if numeric_move_operand_may_carry_alias(op, &state) {
+                                    // Field identity unknown: fail closed.
+                                    tainted_paths.insert(Vec::new());
+                                    escaped_through_call = true;
+                                    carries_alias = true;
                                 }
                             }
-                            carries_alias |= numeric_move_operand_is_alias(op, &state.aliases);
+                        }
+                        None => {
+                            // No unambiguous layout: the walk cannot place any
+                            // tainted field operand. Fail closed when a field
+                            // operand may carry source taint.
+                            for (_, op) in fields {
+                                if numeric_move_operand_may_carry_alias(op, &state) {
+                                    tainted_paths.insert(Vec::new());
+                                    escaped_through_call = true;
+                                    carries_alias = true;
+                                }
+                            }
                         }
                     }
                     carries_alias

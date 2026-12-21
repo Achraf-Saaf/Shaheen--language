@@ -1,0 +1,507 @@
+{
+  "schema": 1,
+  "slice": "b25b-numeric-move-append-closure-2026-12-21",
+  "comment": "Deliberate source mutations for B25B numeric move-append and the closure fail-closed fallback. Each entry must be KILLED by its named control; the runner restores the file byte-for-byte and verifies the SHA-256. Anchors are single-line so CRLF/LF trees match identically.",
+  "mutations": [
+    {
+      "name": "M1-kind-guard-off",
+      "file": "src/ownership_gate.rs",
+      "find": "    if fact.kind != MoveTransferClass::CallArgument",
+      "replace": "    if false",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b25b_numeric_move_append_controls",
+        "c18_gate_copy_exception_is_exact_call_only",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "c18_gate_copy_exception_is_exact_call_only"
+      ],
+      "note": "Disabling the transfer-class guard admits a Bind move into the exact numeric-move-append exception."
+    },
+    {
+      "name": "M2-kind-guard-always-fail",
+      "file": "src/ownership_gate.rs",
+      "find": "    if fact.kind != MoveTransferClass::CallArgument",
+      "replace": "    if true",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b25b_numeric_move_append_controls",
+        "c18_gate_copy_exception_is_exact_call_only",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "c18_gate_copy_exception_is_exact_call_only"
+      ],
+      "note": "Forcing the transfer-class guard to fail rejects the valid exact numeric-move-append call."
+    },
+    {
+      "name": "M3-position-check-always-fail",
+      "file": "src/ownership_gate.rs",
+      "find": "    if loc.statement != block.instructions.len() {",
+      "replace": "    if true {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b25b_numeric_move_append_controls",
+        "c18_gate_copy_exception_is_exact_call_only",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "c18_gate_copy_exception_is_exact_call_only"
+      ],
+      "note": "Forcing the terminal-statement check to fail rejects the valid exact numeric-move-append call."
+    },
+    {
+      "name": "M4-destination-check-off",
+      "file": "src/ownership_gate.rs",
+      "find": "if !destination.is_none() || !return_type.is_some() || args.len() != 3 {",
+      "replace": "if false || !return_type.is_some() || args.len() != 3 {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b25b_numeric_move_append_controls",
+        "c18_gate_copy_exception_is_exact_call_only",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "c18_gate_copy_exception_is_exact_call_only"
+      ],
+      "note": "Disabling the destination check admits a call with a bound destination into the exception."
+    },
+    {
+      "name": "M5-return-type-check-always-fail",
+      "file": "src/ownership_gate.rs",
+      "find": "if !destination.is_none() || !return_type.is_some() || args.len() != 3 {",
+      "replace": "if !destination.is_none() || true || args.len() != 3 {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b25b_numeric_move_append_controls",
+        "c18_gate_copy_exception_is_exact_call_only",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "c18_gate_copy_exception_is_exact_call_only"
+      ],
+      "note": "Forcing the return-type check to fail rejects the valid exact numeric-move-append call."
+    },
+    {
+      "name": "M6-arity-check-always-fail",
+      "file": "src/ownership_gate.rs",
+      "find": "if !destination.is_none() || !return_type.is_some() || args.len() != 3 {",
+      "replace": "if !destination.is_none() || !return_type.is_some() || true {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b25b_numeric_move_append_controls",
+        "c18_gate_copy_exception_is_exact_call_only",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "c18_gate_copy_exception_is_exact_call_only"
+      ],
+      "note": "Forcing the arity check to fail rejects the valid exact numeric-move-append call."
+    },
+    {
+      "name": "M7-wrong-symbol-accepted",
+      "file": "src/ownership_gate.rs",
+      "find": "    if symbol != \"shahin_array_push_move\" {",
+      "replace": "    if false {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b25b_numeric_move_append_controls",
+        "c18_gate_copy_exception_is_exact_call_only",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "c18_gate_copy_exception_is_exact_call_only"
+      ],
+      "note": "Disabling the symbol check leaks the exception to shahin_array_push."
+    },
+    {
+      "name": "M8-array-pattern-shifted",
+      "file": "src/ownership_gate.rs",
+      "find": "    let Operand::Copy(_, array_place) = &args[0] else {",
+      "replace": "    let Operand::Copy(_, array_place) = &args[1] else {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b25b_numeric_move_append_controls",
+        "c18_gate_copy_exception_is_exact_call_only",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "c18_gate_copy_exception_is_exact_call_only"
+      ],
+      "note": "Reading the array operand from the source slot rejects a valid exact numeric-move-append call."
+    },
+    {
+      "name": "M9-source-pattern-shifted",
+      "file": "src/ownership_gate.rs",
+      "find": "    let Operand::Move(source_ty, source_place) = &args[1] else {",
+      "replace": "    let Operand::Move(source_ty, source_place) = &args[0] else {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b25b_numeric_move_append_controls",
+        "c18_gate_copy_exception_is_exact_call_only",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "c18_gate_copy_exception_is_exact_call_only"
+      ],
+      "note": "Reading the moved source from the array slot rejects a valid exact numeric-move-append call."
+    },
+    {
+      "name": "M10-source-pattern-copy",
+      "file": "src/ownership_gate.rs",
+      "find": "    let Operand::Move(source_ty, source_place) = &args[1] else {",
+      "replace": "    let Operand::Copy(source_ty, source_place) = &args[1] else {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b25b_numeric_move_append_controls",
+        "c18_gate_copy_exception_is_exact_call_only",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "c18_gate_copy_exception_is_exact_call_only"
+      ],
+      "note": "Requiring Copy instead of Move for the source rejects a valid exact numeric-move-append call."
+    },
+    {
+      "name": "M11-size-tag-wrong",
+      "file": "src/ownership_gate.rs",
+      "find": "    let Operand::Constant(_, Constant::Int(8)) = &args[2] else {",
+      "replace": "    let Operand::Constant(_, Constant::Int(4)) = &args[2] else {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b25b_numeric_move_append_controls",
+        "c18_gate_copy_exception_is_exact_call_only",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "c18_gate_copy_exception_is_exact_call_only"
+      ],
+      "note": "A wrong size tag rejects a valid exact numeric-move-append call."
+    },
+    {
+      "name": "M12-source-simple-always-fail",
+      "file": "src/ownership_gate.rs",
+      "find": "        || !source_place.is_simple()",
+      "replace": "        || true",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b25b_numeric_move_append_controls",
+        "c18_gate_copy_exception_is_exact_call_only",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "c18_gate_copy_exception_is_exact_call_only"
+      ],
+      "note": "Forcing the source-simple guard to fail rejects a valid exact numeric-move-append call."
+    },
+    {
+      "name": "M13-source-place-match-always-fail",
+      "file": "src/ownership_gate.rs",
+      "find": "        || source_place != place",
+      "replace": "        || true",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b25b_numeric_move_append_controls",
+        "c18_gate_copy_exception_is_exact_call_only",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "c18_gate_copy_exception_is_exact_call_only"
+      ],
+      "note": "Forcing the source/place identity guard to fail rejects a valid exact numeric-move-append call."
+    },
+    {
+      "name": "M14-source-type-match-always-fail",
+      "file": "src/ownership_gate.rs",
+      "find": "        || *source_ty != fact.ty",
+      "replace": "        || true",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b25b_numeric_move_append_controls",
+        "c18_gate_copy_exception_is_exact_call_only",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "c18_gate_copy_exception_is_exact_call_only"
+      ],
+      "note": "Forcing the source-type match guard to fail rejects a valid exact numeric-move-append call."
+    },
+    {
+      "name": "M15-alias-local-distinct-always-fail",
+      "file": "src/ownership_gate.rs",
+      "find": "        || array_place.local() == source_place.local()",
+      "replace": "        || true",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b25b_numeric_move_append_controls",
+        "c18_gate_copy_exception_is_exact_call_only",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "c18_gate_copy_exception_is_exact_call_only"
+      ],
+      "note": "Forcing the array/source distinctness guard to fail rejects a valid exact numeric-move-append call."
+    },
+    {
+      "name": "M16-exact-call-always-fail",
+      "file": "src/ownership_gate.rs",
+      "find": "    !numeric_move_has_live_borrow_alias(func, source_place.local(), loc)",
+      "replace": "    false",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b25b_numeric_move_append_controls",
+        "c18_gate_copy_exception_is_exact_call_only",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "c18_gate_copy_exception_is_exact_call_only"
+      ],
+      "note": "Replacing the final guard with false rejects a valid exact numeric-move-append call."
+    },
+    {
+      "name": "M17-live-borrow-guard-off",
+      "file": "src/ownership_gate.rs",
+      "find": "    !numeric_move_has_live_borrow_alias(func, source_place.local(), loc)",
+      "replace": "    true",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b25b_numeric_move_append_controls",
+        "c14_live_source_borrow_is_rejected",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "c14_live_source_borrow_is_rejected"
+      ],
+      "note": "Disabling the live-borrow alias guard admits laundering through an exact numeric-move-append call."
+    },
+    {
+      "name": "M18-escape-fail-closed-off",
+      "file": "src/ownership_gate.rs",
+      "find": "    if escaped_through_call {",
+      "replace": "    if false {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b25b_numeric_move_append_controls",
+        "c14_live_source_borrow_is_rejected",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "c14_live_source_borrow_is_rejected"
+      ],
+      "note": "Disabling the escaped-through-call verdict lets an escaped alias pass as a dead local."
+    },
+    {
+      "name": "M19-borrow-alias-record-off",
+      "file": "src/ownership_gate.rs",
+      "find": "                    borrowed.local() == source || state.aliases.contains(&borrowed.local())",
+      "replace": "                    false",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b25b_numeric_move_append_controls",
+        "c14_live_source_borrow_is_rejected",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "c14_live_source_borrow_is_rejected"
+      ],
+      "note": "Dropping the Borrow alias edge loses the live source alias before the move."
+    },
+    {
+      "name": "M20-divergent-join-off",
+      "file": "src/ownership_gate.rs",
+      "find": "divergent_reference = true;",
+      "replace": "divergent_reference = false;",
+      "occurrences": 4,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b25b_numeric_move_append_controls",
+        "c14_live_source_borrow_is_rejected",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "c14_live_source_borrow_is_rejected"
+      ],
+      "note": "Clearing every divergent-reference flag turns disagreeing and missing join targets into a silent pass."
+    },
+    {
+      "name": "M21-clear-assignment-off",
+      "file": "src/ownership_gate.rs",
+      "find": "            numeric_move_clear_assignment(state, place);",
+      "replace": "            let _ = (&state, place);",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b25b_numeric_move_append_controls",
+        "c14_live_source_borrow_is_rejected",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "c14_live_source_borrow_is_rejected"
+      ],
+      "note": "Skipping assignment clearing keeps stale alias/field targets after an overwrite."
+    },
+    {
+      "name": "M22-unknown-field-read-fallback-off",
+      "file": "src/ownership_gate.rs",
+      "find": "                        if numeric_move_operand_may_carry_alias(object, &state) {",
+      "replace": "                        if false {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b25b_numeric_move_append_controls",
+        "b25b_numeric_move_append_fail_closed_control",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "b25b_numeric_move_append_fail_closed_control"
+      ],
+      "note": "Closure fallback: disabling the unknown-field-read escape drops field-level taint when the layout is missing."
+    },
+    {
+      "name": "M23-unknown-struct-construct-fallback-off",
+      "file": "src/ownership_gate.rs",
+      "find": "if numeric_move_operand_may_carry_alias(op, &state) {",
+      "replace": "if false {",
+      "occurrences": 2,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b25b_numeric_move_append_controls",
+        "b25b_numeric_move_append_fail_closed_control",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "b25b_numeric_move_append_fail_closed_control"
+      ],
+      "note": "Closure fallback: disabling the unknown-field and missing-layout StructConstruct branches drops tainted construction operands."
+    },
+    {
+      "name": "M24-delete-read-taint",
+      "file": "src/ownership_gate.rs",
+      "find": "                    let target_tainted = target.is_some_and(|target| {",
+      "replace": "                    let target_tainted = false && target.is_some_and(|target| {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b25b_numeric_move_append_controls",
+        "c14_live_source_borrow_is_rejected",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "c14_live_source_borrow_is_rejected"
+      ],
+      "note": "M24 (original load-bearing mutation): delete Dereference read-taint computation from the target."
+    },
+    {
+      "name": "M25-delete-opaque-store-escape",
+      "file": "src/ownership_gate.rs",
+      "find": "            if opaque_destination && (carries_alias || !tainted_paths.is_empty()) {",
+      "replace": "            if false {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b25b_numeric_move_append_controls",
+        "c14_live_source_borrow_is_rejected",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "c14_live_source_borrow_is_rejected"
+      ],
+      "note": "M25 (original load-bearing mutation): delete the opaque-destination escape."
+    }
+  ]
+}

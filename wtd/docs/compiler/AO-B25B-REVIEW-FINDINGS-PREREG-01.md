@@ -1,6 +1,6 @@
 # AO-B25B-REVIEW-FINDINGS-01 — Pre-registration (frozen before code)
 
-Status: **review completed, no code change** (2026-12-17). B25B remains tracked and **not closed**.
+Status: **CLOSED (2026-12-21)** (review completed 2026-12-17). See §9 closure note.
 Date: 2026-12-17. Scope: review-findings resolution and final verification for B25B
 (`src/ownership_gate.rs` `NumericMoveAliasState` + adjacent lowering in
 `src/ast_to_mir.rs` / `src/semantic_arena.rs`); no new feature code unless a finding
@@ -78,7 +78,7 @@ Path: `docs/compiler/B25B-REVIEW-FINDINGS.md` (authored 2026-12-17).
 Review result: no code changes required; all findings are by design or already handled.
 Mutations M1–M25 all detected; source restored byte-identically.
 
-B25B remains tracked and **not closed**. P1 stays open.
+B25B remained tracked and **not closed** at the 2026-12-17 review; closure is recorded in §9 (2026-12-21). P1 stays open.
 
 ## 8. Execution result (2026-12-17)
 
@@ -92,5 +92,41 @@ B25B remains tracked and **not closed**. P1 stays open.
   - `cargo test --lib`: 2079 passed, 0 failed, 7 ignored.
 - No unanchored sites added, no threshold change, no gate weakening.
 - `src/semantic_arena.rs` not touched.
-- B25B remains tracked and **not closed**. P1 stays open.
+- B25B remained tracked and **not closed** at the 2026-12-17 review. P1 stays open.
+
+## 9. Closure note (2026-12-21)
+
+B25B is **CLOSED** as recorded in `docs/compiler/B25B-REVIEW-FINDINGS.md` §6.
+The closure control `b25b_numeric_move_append_fail_closed_control` was added to
+`tests/b25b_numeric_move_append_controls.rs` (count 19 -> 20). Writing the control
+exposed a fail-closed gap for unknown field identity in `Rvalue::FieldAccess` /
+`Rvalue::StructConstruct` when the object carried field-level taint but was not a
+whole-object alias. `src/ownership_gate.rs` now marks such results alias-tainted
+and treats the read/construction as an escape when field identity cannot be
+resolved. No threshold, obligation, or exception was weakened; no lowering
+change.
+- Rerun verification (2026-12-21):
+  - Full chain (debug, 26 targets, all exit 0): lib 2079/0/7,
+    closure_capture_struct_field_type_arena 4/4,
+    closure_capture_struct_field_type 3/3, arena_closure_binding_forms 8/8,
+    c56_closures 4/4, p1_t5_type_inference_controls 31/31,
+    e18_type_system_completion 10/10, dx2_lsp_gates 12/12,
+    b25b 20/20, b25a 13/13, b26 14/14, b27 8/8, b28 10/10,
+    differential_tests 5/5, e032_differential_parity 9/9,
+    sh_unification_01_parity_v2 15/15, cross_pipeline_comparison 1/1,
+    golden_test 3/3, e3_g2_result_smoke 12/12,
+    e3_g3_f03_scope_lifecycle 9/9, sh_audit_e3_g2_team2_result 1/1,
+    c30_contract_freeze 32/32, audit_independent 1/1,
+    phase4_compare_truthfulness 6/6, p2_s1_collections_controls 24/24,
+    copy_move_authority_guard 3/3.
+  - Release controls (all exit 0): b25b 20/20, b25a 13/13, b26 14/14,
+    b27 8/8, b28 10/10, p2_s1_collections_controls 24/24,
+    copy_move_authority_guard 3/3.
+  - M1-M25 mutation gate: no earlier manifest was present in the tree or git
+    history, so `tools/mutations/b25b-numeric-move-2026-12-21.json` was authored
+    for this rerun. Killed 25/25, restored 25/25 byte-identically (M1–M16 by
+    c18; M17–M21 and M24–M25 by c14; M22–M23 by the closure control).
+  - Not rerun: full `cargo test --tests` suite (including the ten-million fuzz
+    test) and the curated G2/G3/observable/json-mir corpus compare.
+- P1 stays open; `CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force.
 "
