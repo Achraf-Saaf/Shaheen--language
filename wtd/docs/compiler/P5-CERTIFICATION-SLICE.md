@@ -2,21 +2,22 @@
 
 Command: `cargo xtask certify --fast`
 
-Result: FAIL.
+Result: PASS after the closure-registry fix.
 
 Passing checks:
 - Build
 - Unit tests
 - Ownership/security master gate
 - Golden programs
+- Formal invariants / invariant audit
 - Pipeline validator
 - Runtime ABI
 - Determinism
 - Security
 - Memory model
 
-Failing check:
-- Formal invariants / invariant audit: string-keyed registry in semantic decision in `src/arena_to_mir.rs` (lines 310, 16709, 16715, 17130).
+Certification Level: Level 3 — Security Certified.
+Trust score: 100.00/100.
 
 Trust score: 90.48/100.
 
