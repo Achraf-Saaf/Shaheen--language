@@ -23,6 +23,7 @@ These cases are not compiler defects. They are expected text-level representatio
 ## Observed count
 
 Current curated run: 113 `EVIDENCE-DRIFT` cases out of 122 programs with a parameterless `دالة رئيسية()` entry.
+All 113 cases have the same drift label: `AST,MIR,LLVM IR`.
 
 ## Sample case
 
