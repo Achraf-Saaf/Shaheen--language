@@ -16,8 +16,11 @@ Passing checks:
 - Security
 - Memory model
 
-Certification Level: Level 3 — Security Certified.
+Fast certification: Level 3 — Security Certified (PASS).
+Release certification: Level 6 — Production Grade (PASS).
 Trust score: 100.00/100.
+
+CAUTION remains in force until an explicit written decision.
 
 Trust score: 90.48/100.
 
