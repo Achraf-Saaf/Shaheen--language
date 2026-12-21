@@ -316,7 +316,7 @@ fn compare_path(rel: &str) -> (Option<i32>, String) {
 /// recorded per case because the parser fixture stops earlier than the
 /// semantic cases.
 #[test]
-fn all_ten_both_failed_cases_stay_both_failed() {
+fn all_nine_both_failed_cases_stay_both_failed() {
     let cases = [
         ("tests/ao_mir_holder_still_live.sha", "semantic/semantic"),
         ("tests/ao_mir_mut_holder_read.sha", "semantic/semantic"),
@@ -326,7 +326,6 @@ fn all_ten_both_failed_cases_stay_both_failed() {
         ("tests/ao_ref_annot_same_stmt.sha", "semantic/semantic"),
         ("tests/parser/test_ast.sha", "semantic/semantic"),
         ("tests/phase4/fixtures/03_illegal_token.sha", "parser/parser"),
-        ("tests/phase4/fixtures/05_use_after_move.sha", "semantic/semantic"),
         ("tests/phase4/fixtures/05_use_after_move.sha", "semantic/semantic"),
     ];
     for (rel, stage) in cases {
