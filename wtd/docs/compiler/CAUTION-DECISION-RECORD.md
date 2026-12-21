@@ -4,6 +4,13 @@ Decision: `CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force
 
 This record does not lift CAUTION.
 
+Evidence considered:
+- Release certification passed on 2026-12-21 (Level 6 — Production Grade).
+- Fast certification passed on 2026-12-21 (Level 3 — Security Certified).
+- `VERIFY_OK` is recorded for the live tree.
+
+The certification result stays intact. CAUTION is not lifted by certification alone.
+
 CAUTION may be lifted only by a later explicit written decision.
 
 Required before lifting:
