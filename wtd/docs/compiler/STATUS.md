@@ -4,7 +4,6 @@
 
 - Targeted P1 controls passed in debug and release on both routes.
 - Full suite result recorded on 2026-12-21: 306 targets, 4911 passed, 0 failed, 46 ignored.
-- `VERIFY_OK` is recorded for the live tree.
 - No compiler behavior changed in the documentation pass.
 
 ## P5
