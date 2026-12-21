@@ -22,9 +22,12 @@ Production readiness is reached only when all of these are true:
 
 ## Current blockers
 
-- The P5 certification gate has not been completed.
 - No explicit written decision has lifted `CAUTION`.
-- `VERIFY_OK` is not claimed for the live tree.
+
+## Recorded result
+
+- `VERIFY_OK` recorded for the live tree on 2026-12-21 via release certification (Level 6 — Production Grade).
+- `CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force.
 
 ## Notes
 

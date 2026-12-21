@@ -47,6 +47,6 @@ Verified results:
 
 Limits:
 
-- `VERIFY_OK` is not claimed for the live tree.
+- `VERIFY_OK` recorded for the live tree on 2026-12-21 via release certification (Level 6).
 - `CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force.
 - Production readiness is not claimed.
