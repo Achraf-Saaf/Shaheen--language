@@ -24,6 +24,10 @@ These cases are not compiler defects. They are expected text-level representatio
 
 Current curated run: 113 `EVIDENCE-DRIFT` cases out of 122 programs with a parameterless `دالة رئيسية()` entry.
 
+## Sample case
+
+`./tests/ao_mir_shared_arg_then_read.sha` is one accepted case. Its verdict axis agrees (`ok/ok`, `valid=true` on both routes, ownership `RUN`). Its drift is limited to AST, MIR, and LLVM IR representation. This is expected during migration and does not indicate a compiler defect.
+
 ## Accepted cases
 
 - `./tests/ao_mir_shared_arg_then_read.sha`
