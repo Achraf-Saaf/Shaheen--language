@@ -1,8 +1,10 @@
 # CAUTION Decision Record
 
-Decision: `CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force.
+Decision: Keep `CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` in force.
 
 This record does not lift CAUTION.
+
+Status: Final decision for now.
 
 Evidence considered:
 - Release certification passed on 2026-12-21 (Level 6 — Production Grade).
