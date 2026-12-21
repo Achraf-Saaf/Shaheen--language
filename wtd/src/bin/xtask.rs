@@ -504,27 +504,10 @@ fn scan_file(file_path: &str, findings: &mut Vec<Finding>) {
             ),
         ];
 
-        let mut pending_test = false;
-        let mut in_test = false;
-        let mut test_depth: i32 = 0;
         let mut skip_rest = false;
         for (line_num, line) in lines.iter().enumerate() {
             if skip_rest {
                 break;
-            }
-            if pending_test {
-                pending_test = false;
-                in_test = true;
-                test_depth = 0;
-                for ch in line.chars() {
-                    if ch == '{' { test_depth += 1; }
-                    if ch == '}' { test_depth -= 1; }
-                }
-                if test_depth <= 0 {
-                    in_test = false;
-                    test_depth = 0;
-                }
-                continue;
             }
             if line.trim() == "#[cfg(test)]" {
                 let next = lines[line_num + 1..]
@@ -534,23 +517,6 @@ fn scan_file(file_path: &str, findings: &mut Vec<Finding>) {
                     .unwrap_or("");
                 if next.starts_with("mod ") {
                     skip_rest = true;
-                    continue;
-                }
-                pending_test = true;
-                continue;
-            }
-            if line.contains("#[test]") {
-                pending_test = true;
-                continue;
-            }
-            if in_test {
-                for ch in line.chars() {
-                    if ch == '{' { test_depth += 1; }
-                    if ch == '}' { test_depth -= 1; }
-                }
-                if test_depth <= 0 {
-                    in_test = false;
-                    test_depth = 0;
                 }
                 continue;
             }
