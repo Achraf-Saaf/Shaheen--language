@@ -126,7 +126,9 @@ change.
     history, so `tools/mutations/b25b-numeric-move-2026-12-21.json` was authored
     for this rerun. Killed 25/25, restored 25/25 byte-identically (M1–M16 by
     c18; M17–M21 and M24–M25 by c14; M22–M23 by the closure control).
-  - Not rerun: full `cargo test --tests` suite (including the ten-million fuzz
-    test) and the curated G2/G3/observable/json-mir corpus compare.
+  - Full `cargo test --locked --tests` suite rerun on 2026-12-21: 306 targets,
+    4911 passed, 0 failed, 46 ignored, exit 0, including
+    `fuzz_ten_million_programs_no_ice` (ok, 1183.94 s).
+  - The curated G2/G3/observable/json-mir corpus compare was not rerun.
 - P1 stays open; `CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force.
 "

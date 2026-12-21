@@ -215,9 +215,11 @@ channel are unchanged; M1–M25 evidence stands.
   `c18_gate_copy_exception_is_exact_call_only`; M17–M21 and M24–M25 by
   `c14_live_source_borrow_is_rejected`; M22–M23 (closure fallback) by
   `b25b_numeric_move_append_fail_closed_control`.
-- Not rerun in this pass: full `cargo test --tests` suite (including the
-  ten-million fuzz test) and the curated G2/G3/observable/json-mir corpus
-  compare. The chain's G2/G3 result targets passed.
+- Full `cargo test --locked --tests` suite rerun on 2026-12-21: 306 targets,
+  4911 passed, 0 failed, 46 ignored, exit 0, including
+  `fuzz_ten_million_programs_no_ice` (ok, 1183.94 s).
+- The curated G2/G3/observable/json-mir corpus compare was not rerun. The
+  chain's G2/G3 result targets passed.
 - Gate change: `src/ownership_gate.rs` fail-closed handling for unresolved field
   identity (§4.2); no threshold, obligation, or exception weakened; no lowering
   change (`src/semantic_arena.rs` untouched).
