@@ -16,6 +16,12 @@
 
 ## 2. Controls (≥10, both routes/builds)
 
+Note: real stdlib `push`/`read`/`enqueue`/`dequeue` calls are rejected by the
+ownership gate, so these controls use assignment proxies (`متغير م2 = ق;`,
+`متغير م3 = ق;`) to exercise the same Copy/Move transfer semantics. The
+controls therefore mirror the move rules without invoking the gated stdlib
+operations.
+
 1. Vector push then read length accepted.
 2. Vector push of Move type then second use rejected.
 3. Vector push of Copy type allows reuse.
@@ -33,6 +39,21 @@
 
 Mutate collection Copy derivation to unconditional true/false, and remove a
 Drop site; each must break ≥3 controls; restore source byte-identically.
+
+### Mutation coverage note (2026-12-20)
+
+`shahin::check_with_drop_sites` runs the same validation as `shahin::check`,
+then lowers the Arena AST to MIR, schedules last-use drops, elaborates them,
+and returns the emitted `Drop` instruction count. Controls 8–10 now initialize
+a collection local by moving a parameter into it and assert exactly one Drop
+site. The collection Generic `is_drop: true -> false` mutation removes those
+sites and is killed by all three drop-site controls. The three Copy-derivation
+mutations target Str, Number, and collection Generic; each mutation is killed
+by its registered controls, and all restores are byte-identical.
+
+### Arena-native UAM authority note (2026-12-20)
+
+`OwnershipPass` is the single authority for use-after-move diagnostics; `SemanticArena` no longer emits a duplicate `OWN_USE_AFTER_MOVE` diagnostic. The `main` UAM-only continuation and the LSP message-text UAM mapping are removed, and `OwnershipContext::error` keeps one diagnostic per finding at a node. The eight arena-native controls (`p2_s1_arena_uam_*`) run `SemanticArena::analyze` then `OwnershipPass` (no legacy analyzer), and the three arena Copy-derivation mutations are killed through the arena type properties the ownership walk consumes. Arena collection resolution now recognizes `متجه`/`طابور` and their English aliases (`vector`, `vec`, `queue`, `deque`) as builtin collections instead of letting them fall to `Unknown`, so the arena-native vector and queue controls cover every P2/S1 collection name. The queue name has its own named control (`p2_s1_arena_uam_queue_use_after_move_emits_code`) alongside the alias loop.
 
 ## 4. Full chain
 

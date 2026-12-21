@@ -407,7 +407,16 @@ pub fn check(source: &str) -> Result<Vec<String>, Vec<String>> {
 
         // Normalize the AST (unify conditionals/loops)
 
-        let normalized_program = crate::normalizer::normalize_program(&program);
+        // Expand imports (stdlib + local modules) so imported names resolve,
+        // mirroring the CLI route (AO-ARENA-IMPORT-LOWERING-INCOMPLETE-01).
+        let mut import_sources = crate::source_manager::SourceManager::new();
+        let (expanded_program, import_errors) =
+            crate::arena_imports::expand_program_imports(&program, None, &mut import_sources);
+        if !import_errors.is_empty() {
+            return Err(import_errors);
+        }
+
+        let normalized_program = crate::normalizer::normalize_program(&expanded_program);
 
         // ── NEW: Arena-based semantic pipeline (authority) ─────────────────
 
@@ -458,6 +467,84 @@ pub fn check(source: &str) -> Result<Vec<String>, Vec<String>> {
         }
 
         Ok(vec!["????? ????!".to_string()])
+    })
+}
+
+/// Run the same validation as [`check`], then lower the Arena AST to MIR,
+/// schedule last-use drops, elaborate drops, and return the number of emitted
+/// `Drop` instructions across all functions.
+///
+/// P2/S1 controls use this to observe actual Drop behavior instead of only
+/// semantic acceptance.
+pub fn check_with_drop_sites(source: &str) -> Result<usize, Vec<String>> {
+    let source = source.to_owned();
+    with_compiler_stack(move || {
+        let lexer = Lexer::new(&source);
+        let mut session = crate::compiler_session::CompilerSession::default();
+        let file_id = crate::source_manager::FileId::new();
+        let mut parser = Parser::new(lexer, &mut session, file_id);
+        let program = parser.parse_program();
+        if !parser.errors().is_empty() {
+            return Err(parser.errors().to_vec());
+        }
+        let mut import_sources = crate::source_manager::SourceManager::new();
+        let (expanded_program, import_errors) =
+            crate::arena_imports::expand_program_imports(&program, None, &mut import_sources);
+        if !import_errors.is_empty() {
+            return Err(import_errors);
+        }
+        let normalized_program = crate::normalizer::normalize_program(&expanded_program);
+        let mut pool = crate::intern::InternPool::new();
+        let mut spans = crate::intern::SpanTable::new();
+        let (arena_nodes, root_node_id) =
+            crate::convert::convert_program(&normalized_program, &mut pool, &mut spans);
+        let mut semantic_arena = crate::semantic_arena::SemanticArena::new();
+        semantic_arena.set_pool(pool);
+        semantic_arena.analyze(&arena_nodes, root_node_id);
+        let arena_error_messages: Vec<String> = semantic_arena
+            .diagnostics
+            .iter()
+            .map(|diag| diag.message.clone())
+            .collect();
+        for message in &arena_error_messages {
+            session.diagnostics.push_message(message.clone());
+        }
+        let mut legacy_analyzer = SemanticAnalyzer::new();
+        legacy_analyzer.analyze(&normalized_program);
+        let legacy_errors = legacy_analyzer.errors();
+        if !semantic_arena.valid && !arena_error_messages.is_empty() {
+            return Err(arena_error_messages);
+        }
+        if !legacy_errors.is_empty() {
+            return Err(legacy_errors);
+        }
+        let mut lowering =
+            crate::arena_to_mir::ArenaToMir::new_with_element_handles(&mut semantic_arena)
+                .with_gate_ownership_authority(true);
+        let (mir_functions, mir_errors) =
+            lowering.generate_mir(&arena_nodes, &semantic_arena, root_node_id);
+        if !mir_errors.is_empty() {
+            return Err(mir_errors);
+        }
+        let bool_type = semantic_arena.boolean_type();
+        let mut drop_sites = 0usize;
+        for mut func in mir_functions {
+            crate::nll::insert_automatic_drops(&mut func, &semantic_arena);
+            crate::arena_to_mir::attach_struct_layouts_from_arena(&mut func, &semantic_arena);
+            let errors =
+                crate::drop_elaboration::elaborate_drops(&mut func, &semantic_arena, bool_type);
+            if !errors.is_empty() {
+                return Err(errors);
+            }
+            func.commit_drop_schedule(bool_type);
+            drop_sites += func
+                .blocks
+                .iter()
+                .flat_map(|block| block.instructions.iter())
+                .filter(|instr| matches!(instr, crate::mir::Instruction::Drop(..)))
+                .count();
+        }
+        Ok(drop_sites)
     })
 }
 
@@ -4720,7 +4807,7 @@ const LEXER_EXTERN_HEADER: &str = r#"
 fn strip_imports(source: &str) -> String {
     source
         .lines()
-        .filter(|line| !line.trim_start().starts_with("?????? "))
+        .filter(|line| !line.trim_start().starts_with("استورد "))
         .collect::<Vec<&str>>()
         .join("\n")
 }

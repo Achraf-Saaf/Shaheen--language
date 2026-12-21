@@ -51,6 +51,11 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def read_source_text(path: Path) -> str:
+    # Decode raw bytes so CRLF and LF behave the same in --verify-only and --run.
+    return path.read_bytes().decode("utf-8")
+
+
 def read_manifest(path: Path) -> list[dict]:
     data = json.loads(path.read_text(encoding="utf-8"))
     if data.get("schema") != 1:
@@ -85,7 +90,7 @@ def run_entry(entry: dict, *, dry_run: bool) -> dict:
     path = REPO_ROOT / entry["file"]
     original = path.read_bytes()
     before_sha = sha256_bytes(original)
-    text = original.decode("utf-8")
+    text = read_source_text(path)
     check_occurrences(entry, text)
 
     record = {
@@ -206,7 +211,7 @@ def main(argv: list[str]) -> int:
         ok = True
         for m in mutations:
             path = REPO_ROOT / m["file"]
-            text = path.read_text(encoding="utf-8")
+            text = read_source_text(path)
             found = text.count(m["find"])
             expected = int(m.get("occurrences", 1))
             marker = "OK" if found == expected else "STALE"

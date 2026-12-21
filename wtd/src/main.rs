@@ -1515,7 +1515,8 @@ fn real_main() {
                         Some((sp.start_line, sp.start_column))
                     }
                 });
-                match (d.code, pos) {
+                let code = d.code.map(|c| c.to_string());
+                match (code, pos) {
                     (Some(c), Some((line, col))) => {
                         println!("  - [{}] {} (السطر {}، العمود {})", c, d.message, line, col)
                     }

@@ -122,6 +122,12 @@ fn a_live_holder_still_blocks_the_conflicting_write() {
         "refused, but not with the borrow-conflict tag of the diagnostic model:\n{}",
         tail(&out)
     );
+    assert_eq!(
+        out.matches("[E-BORROW-CONFLICT]").count(),
+        1,
+        "one refused write must be reported once, not once per access check:\n{}",
+        tail(&out)
+    );
     assert!(
         out.contains("السطر") && out.contains("العمود"),
         "the refusal must carry a real position:\n{}",

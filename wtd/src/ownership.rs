@@ -1646,6 +1646,21 @@ impl OwnershipSystem {
             });
         }
 
+        // AO-LEGACY-PARTIAL-MOVE-01: moving a partially-moved struct by value
+        // is refused (a field has already been moved out).
+        if self.is_partially_moved(from) {
+            return Err(OwnershipError::UseAfterPartialMove {
+                variable: self
+                    .id_to_name
+                    .get(&from)
+                    .unwrap_or(&from.to_string())
+                    .clone(),
+                field: String::new(),
+                move_location: location.to_span(),
+                use_location: location.to_span(),
+            });
+        }
+
         // Check if source has active borrows — can't move while borrowed
         // NLL: only reject if a borrow is LIVE at the move location.
         let has_live_borrow = self.active_borrows.iter().any(|b| {
@@ -2121,6 +2136,21 @@ impl OwnershipSystem {
                     .unwrap_or(&local_id.to_string())
                     .clone(),
                 move_location: location.clone(),
+                use_location: location,
+            });
+        }
+
+        // AO-LEGACY-PARTIAL-MOVE-01: a partially-moved struct cannot be used
+        // as a whole.
+        if self.is_partially_moved(local_id) {
+            return Err(OwnershipError::UseAfterPartialMove {
+                variable: self
+                    .id_to_name
+                    .get(&local_id)
+                    .unwrap_or(&local_id.to_string())
+                    .clone(),
+                field: String::new(),
+                move_location: location,
                 use_location: location,
             });
         }
@@ -3757,6 +3787,20 @@ impl OwnershipSystem {
     }
 
     /// تسجيل نقل جزئي (حقل واحد من هيكل)
+    pub fn is_partially_moved(&self, local_id: LocalId) -> bool {
+        matches!(self.owners.get(&local_id), Some(OwnerState::PartiallyMoved { moved_fields, .. }) if !moved_fields.is_empty())
+    }
+
+    pub fn clear_partial_move_field(&mut self, struct_local: LocalId, field_name: &str) {
+        if let Some(OwnerState::PartiallyMoved { moved_fields, .. }) = self.owners.get_mut(&struct_local) {
+            moved_fields.remove(field_name);
+            if moved_fields.is_empty() {
+                // Restore to Owned. Need declared_scope etc; fall back to default.
+                // Keep it simple: leave as PartiallyMoved with empty set; is_partially_moved returns false.
+            }
+        }
+    }
+
     pub fn register_partial_move(
         &mut self,
         struct_local: LocalId,

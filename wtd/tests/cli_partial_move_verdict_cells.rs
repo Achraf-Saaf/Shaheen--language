@@ -90,7 +90,7 @@ fn wpd2_move_field_then_read_whole_rejects() {
     let (out, _code) = run_cell(dir.path(), "wpd2_cell_i.sha", CELL_I);
 
     assert!(
-        out.contains("[errorE30003]"),
+        out.contains("[errorE30001]"),
         "cell (i): a whole read after a field move must produce the canonical \
          use-after-move diagnostic:\n{out}"
     );

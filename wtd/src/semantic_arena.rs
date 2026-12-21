@@ -2015,7 +2015,7 @@ impl SemanticArena {
     }
 
     /// Determine TypeProperties for a given ArenaTypeKind.
-    fn type_properties_for_kind(&self, kind: &ArenaTypeKind) -> TypeProperties {
+    pub fn type_properties_for_kind(&self, kind: &ArenaTypeKind) -> TypeProperties {
         match kind {
             ArenaTypeKind::Number
             | ArenaTypeKind::Int32
@@ -2148,6 +2148,15 @@ impl SemanticArena {
                 is_drop: true,
                 is_zero_sized: false,
                 is_trivial: true,
+            },
+            // Collections (Generic) are move-only by default; an explicit arm
+            // gives a collection-specific mutation anchor.
+            ArenaTypeKind::Generic(_, _) => TypeProperties {
+                is_copy: false,
+                is_move: true,
+                is_drop: true,
+                is_zero_sized: false,
+                is_trivial: false,
             },
             // All other types (Array, Function, etc.) are move-only
             _ => TypeProperties {
@@ -2904,7 +2913,11 @@ impl SemanticArena {
             })
             .collect();
         let id = self.begin_composite_registration(ArenaTypeKind::Enum(symbol, arena_variants));
-        self.commit_composite(id);
+        // Idempotent: if this composite was already registered (e.g. via a
+        // re-imported/inlined module), do not re-run the state machine.
+        if self.registration_state(id) == RegistrationState::Declared {
+            self.commit_composite(id);
+        }
     }
 
     /// Legacy: look up an enum by name. Wraps lookup_type.
@@ -4315,7 +4328,7 @@ impl SemanticArena {
             if Self::is_result_base(&base) {
                 return self.resolve_result_annotation(&name_str, node);
             }
-            if let Some(arity) = Self::collection_arity(&base) {
+            if let Some(arity) = self.collection_arity_for(&base) {
                 return self.resolve_collection_annotation(&base, &parts, arity, node);
             }
             // Generic struct annotation: `صندوق<نص>` resolves to an instantiated
@@ -4371,7 +4384,7 @@ impl SemanticArena {
             if Self::is_result_base(&base) {
                 return self.resolve_result_annotation(elem, node);
             }
-            if let Some(arity) = Self::collection_arity(&base) {
+            if let Some(arity) = self.collection_arity_for(&base) {
                 return self.resolve_collection_annotation(&base, &parts, arity, node);
             }
         }
@@ -4636,13 +4649,36 @@ impl SemanticArena {
     /// must resolve to `Generic(name, args)` so that `قائمة<ت>` and
     /// `خريطة<ت، ق>` keep their arity-checked identity. Returns the required
     /// arity for a collection base, or `None` for any other name.
-    fn collection_arity(base: &str) -> Option<usize> {
+    fn canonical_collection(base: &str) -> Option<(&'static str, usize)> {
         let normalized = crate::trait_checker::normalize_arabic_name(base).to_lowercase();
         match normalized.as_str() {
-            "قائمة" | "list" => Some(1),
-            "خريطة" | "map" => Some(2),
+            "قائمة" | "list" => Some(("قائمة", 1)),
+            "خريطة" | "map" => Some(("خريطة", 2)),
+            // P2/S1: vector/queue names and their English aliases are builtin
+            // collections too, not opaque names that fall to Unknown/Copy.
+            // Normalization folds final ه to ة, so متجه matches as متجة.
+            "متجه" | "متجة" | "vector" | "vec" => Some(("متجه", 1)),
+            "طابور" | "queue" | "deque" => Some(("طابور", 1)),
             _ => None,
         }
+    }
+
+    fn is_declared_generic_struct(&self, base: &str) -> bool {
+        self.generic_structs.contains_key(base)
+            || self
+                .generic_structs
+                .contains_key(&crate::trait_checker::normalize_arabic_name(base))
+    }
+
+    fn collection_arity_for(&self, base: &str) -> Option<usize> {
+        let (canonical, arity) = Self::canonical_collection(base)?;
+        // Keep a declared generic struct (stdlib `هيكل متجه<T>`) as that
+        // struct; builtin collection handling applies when no declaration
+        // shadows the name (direct arena, aliases, undeclared vector/queue).
+        if canonical == "متجه" && self.is_declared_generic_struct(base) {
+            return None;
+        }
+        Some(arity)
     }
 
     /// E1.10: resolve `قائمة<ت>` / `خريطة<ت، ق>` into `Generic(base, args)`.
@@ -4666,9 +4702,10 @@ impl SemanticArena {
                 self.intern_type(kind)
             })
             .collect();
-        let sym = self
-            .pool
-            .intern(crate::trait_checker::normalize_arabic_name(base).as_str());
+        let canonical = Self::canonical_collection(base)
+            .map(|(name, _)| name)
+            .unwrap_or(base);
+        let sym = self.pool.intern(canonical);
         ArenaTypeKind::Generic(sym, args)
     }
 
@@ -13207,7 +13244,7 @@ impl ArenaVisitor for SemanticArena {
             ArenaTypeKind::Optional(self.intern_type(inner))
         } else if Self::is_result_base(&base_norm) && params.len() >= 1 {
             self.resolve_annotation_kind(name, Some(id))
-        } else if let Some(arity) = Self::collection_arity(&base_norm) {
+        } else if let Some(arity) = self.collection_arity_for(&base_norm) {
             if params.len() == arity {
                 let args: Vec<TypeId> = params
                     .iter()
@@ -13216,7 +13253,10 @@ impl ArenaVisitor for SemanticArena {
                         self.intern_type(k)
                     })
                     .collect();
-                let sym = self.pool.intern(&base_norm);
+                let canonical_base = Self::canonical_collection(&base_norm)
+                    .map(|(name, _)| name)
+                    .unwrap_or(base_norm.as_str());
+                let sym = self.pool.intern(canonical_base);
                 ArenaTypeKind::Generic(sym, args)
             } else {
                 self.resolve_annotation_kind(name, Some(id))

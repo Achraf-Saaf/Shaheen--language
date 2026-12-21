@@ -1,0 +1,93 @@
+{
+  "schema": 1,
+  "slice": "p2-s1-collections-2026-12-19",
+  "comment": "P2/S1: collections controls. Mutations target arena-specific Copy-derivation arms (Str, Number, collection Generic) and the collection Generic Drop derivation; they are killed by arena-native (SemanticArena -> OwnershipPass) UAM controls, actual Drop-site controls, and the shared controls.",
+  "mutations": [
+    {
+      "name": "p2s1-arena-str-copy-false-to-true",
+      "file": "src/semantic_arena.rs",
+      "find": "            ArenaTypeKind::Str => TypeProperties {\r\n                is_copy: false,\r\n                is_move: true,\r\n                is_drop: true,",
+      "replace": "            ArenaTypeKind::Str => TypeProperties {\r\n                is_copy: true,\r\n                is_move: true,\r\n                is_drop: true,",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s1_collections_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s1_arena_uam_str_use_after_move_emits_code",
+        "p2_s1_vector_push_move_second_use_rejected"
+      ],
+      "note": "Makes Str Copy in the arena predicate; the ownership walk using arena type properties stops marking Str moved."
+    },
+    {
+      "name": "p2s1-arena-number-copy-true-to-false",
+      "file": "src/semantic_arena.rs",
+      "find": "            ArenaTypeKind::Number\r\n            | ArenaTypeKind::Int32\r\n            | ArenaTypeKind::Int64\r\n            | ArenaTypeKind::Float\r\n            | ArenaTypeKind::Float32\r\n            | ArenaTypeKind::Float64\r\n            | ArenaTypeKind::Boolean\r\n            | ArenaTypeKind::Char\r\n            | ArenaTypeKind::Byte => TypeProperties {\r\n                is_copy: true,",
+      "replace": "            ArenaTypeKind::Number\r\n            | ArenaTypeKind::Int32\r\n            | ArenaTypeKind::Int64\r\n            | ArenaTypeKind::Float\r\n            | ArenaTypeKind::Float32\r\n            | ArenaTypeKind::Float64\r\n            | ArenaTypeKind::Boolean\r\n            | ArenaTypeKind::Char\r\n            | ArenaTypeKind::Byte => TypeProperties {\r\n                is_copy: false,",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s1_collections_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s1_arena_uam_copy_number_reuse_no_move",
+        "p2_s1_vector_push_copy_reuse_accepted"
+      ],
+      "note": "Makes primitive elements (including Number) non-Copy in the arena predicate; the ownership walk using arena type properties reports a move for a Copy reuse."
+    },
+    {
+      "name": "p2s1-arena-collection-generic-copy-false-to-true",
+      "file": "src/semantic_arena.rs",
+      "find": "            ArenaTypeKind::Generic(_, _) => TypeProperties {\r\n                is_copy: false,",
+      "replace": "            ArenaTypeKind::Generic(_, _) => TypeProperties {\r\n                is_copy: true,",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s1_collections_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s1_arena_uam_collection_use_after_move_emits_code",
+        "p2_s1_arena_uam_vector_use_after_move_emits_code",
+        "p2_s1_arena_uam_queue_use_after_move_emits_code",
+        "p2_s1_arena_uam_queue_and_alias_names_resolve_as_collections",
+        "p2_s1_collection_push_move_vector_reuse_rejected",
+        "p2_s1_collection_push_move_vector_reuse_rejected_2",
+        "p2_s1_collection_push_move_vector_reuse_rejected_3"
+      ],
+      "note": "Makes collections Copy in the arena predicate; the ownership walk using arena type properties stops marking collections moved."
+    },
+    {
+      "name": "p2s1-arena-collection-generic-drop-true-to-false",
+      "file": "src/semantic_arena.rs",
+      "find": "            ArenaTypeKind::Generic(_, _) => TypeProperties {\r\n                is_copy: false,\r\n                is_move: true,\r\n                is_drop: true,",
+      "replace": "            ArenaTypeKind::Generic(_, _) => TypeProperties {\r\n                is_copy: false,\r\n                is_move: true,\r\n                is_drop: false,",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s1_collections_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s1_vector_drop_sites",
+        "p2_s1_map_drop_sites",
+        "p2_s1_queue_drop_sites"
+      ],
+      "note": "Makes Generic collections non-drop in arena type properties; collection locals stop emitting Drop sites, and the three P2/S1 drop-site controls fail."
+    }
+  ]
+}

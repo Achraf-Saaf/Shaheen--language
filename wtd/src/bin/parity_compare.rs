@@ -7,8 +7,8 @@
 //! `--arena`) and compares them with the PRODUCTION comparator
 //! `shahin::parity_observable::compare_observable`. It decides nothing about
 //! compilation and changes no verdict — it is a pure read-only measurement
-//! sibling to `--compare` (which measures only the semantic verdict axis and
-//! prints `ownership: NOT RUN`).
+//! sibling to `--compare` (which measures the semantic verdict axis, runs the
+//! arena `OwnershipPass`, and prints `ownership: RUN`).
 //!
 //! Why a separate bin (additive, lowest risk): the faithful instrument is the
 //! shipping emitter itself (pre-reg Addendum A, H1′), proven faithful and inert

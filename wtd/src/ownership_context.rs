@@ -597,6 +597,16 @@ impl OwnershipContext {
     pub fn error(&mut self, msg: String, node: Option<NodeId>) {
         self.valid = false;
         let kind = OwnershipDiagKind::classify(&msg);
+        // One use site can pass both the read check and the move check (e.g.
+        // the source identifier of `متغير م = س`). They describe the same
+        // finding at the same node; keep one diagnostic for that node/kind.
+        if self
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == kind && d.node == node)
+        {
+            return;
+        }
         self.diagnostics.push(OwnershipDiagnostic {
             message: msg,
             node,

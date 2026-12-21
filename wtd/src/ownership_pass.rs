@@ -1607,6 +1607,37 @@ impl ArenaVisitor for OwnershipPass {
                 // re-init is lossless (WP-D D5), and with the gate, which already
                 // Accepts the same shape after drop elaboration.
                 self.moved_fields.remove(name);
+                // AO-ARENA-USE-AFTER-MOVE-ON-ASSIGN-01: a whole-place assignment
+                // `dest = src` transfers ownership of `src` when `src` is not a
+                // Copy type, mirroring the declaration rule above. Without this,
+                // a later read of `src` is not flagged as use-after-move, while
+                // the legacy route rejects it.
+                if let Node::Identifier { name: src_name, .. } = arena.get(right) {
+                    if let Some((src_decl, _)) = self.scope_resolve(*src_name) {
+                        if let Some(src_var_id) = self.ctx.lookup_variable(src_decl) {
+                            if let Some(src_info) = self.ctx.variables().get(src_var_id) {
+                                let src_is_copy = self.type_props.is_copy(src_info.type_id);
+                                if !src_is_copy {
+                                    if self
+                                        .moved_fields
+                                        .get(src_name)
+                                        .map_or(false, |s| !s.is_empty())
+                                    {
+                                        self.ctx.error(
+                                            format!(
+                                                "لا يمكن نقل الهيكل '{}' بعد نقل حقل منه",
+                                                self.sym_str(*src_name)
+                                            ),
+                                            Some(right),
+                                        );
+                                    } else {
+                                        self.resolve_and_move(arena, *src_name, 0xFFFF, right);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 self.resolve_and_assign(arena, *name, left);
             } else {
                 // R3-B.3: place-based write access for field/index/deref targets.
@@ -1642,7 +1673,13 @@ impl ArenaVisitor for OwnershipPass {
                 }
                 // Place targets still read the object/pointer being written
                 // through, so visit them (records the holder's last use).
+                // The write access above already checked the full place; suppress
+                // the target's read-access check so a refused write is not reported
+                // a second time as a read at the same site (holder-still-live).
+                let prev_suppress = self.suppress_read_access;
+                self.suppress_read_access = true;
                 self.visit_node(arena, left);
+                self.suppress_read_access = prev_suppress;
             }
         } else {
             self.visit_node(arena, left);

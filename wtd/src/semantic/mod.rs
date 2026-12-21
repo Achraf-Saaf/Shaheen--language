@@ -358,12 +358,12 @@ pub type StructOffsetMap = HashMap<String, u64>;
 impl ShahinType {
     pub fn is_builtin_collection_name(name: &str) -> bool {
         let normalized = crate::trait_checker::normalize_arabic_name(name).to_lowercase();
-        matches!(normalized.as_str(), "قائمة" | "list" | "خريطة" | "map")
+        matches!(normalized.as_str(), "قائمة" | "list" | "متجه" | "متجة" | "vector" | "vec" | "طابور" | "queue" | "deque" | "خريطة" | "map")
     }
 
     pub fn is_builtin_collection_type(name: &str, arity: usize) -> bool {
         let normalized = crate::trait_checker::normalize_arabic_name(name).to_lowercase();
-        (matches!(normalized.as_str(), "قائمة" | "list") && arity == 1)
+        (matches!(normalized.as_str(), "قائمة" | "list" | "متجه" | "متجة" | "vector" | "vec" | "طابور" | "queue" | "deque") && arity == 1)
             || (matches!(normalized.as_str(), "خريطة" | "map") && arity == 2)
     }
 
@@ -1962,6 +1962,8 @@ impl SemanticAnalyzer {
     /// answer; `is_copy_field_inner` is that predicate and is used verbatim.
     fn is_copy_for_move(&mut self, ty: &ShahinType) -> bool {
         let resolved = self.resolve_type(ty.clone());
+        // The shared predicate is the only source of Copy/Move. Arena type
+        // properties are derived from the same rules and are not read here.
         self.is_copy_field_inner(&resolved, 0)
     }
 
@@ -2043,6 +2045,8 @@ impl SemanticAnalyzer {
                     .iter()
                     .all(|ty| self.is_copy_field_inner(ty, depth + 1))
             }
+            ShahinType::Str => false,
+            ShahinType::Generic(..) => false,
             _ => false,
         }
     }
@@ -5423,6 +5427,23 @@ impl SemanticAnalyzer {
                 }
 
                 value_type
+            } else if let Some(field_access) = value.as_any().downcast_ref::<FieldAccess>() {
+                let value_type = self.analyze_expression(value.as_ref());
+                let resolved = self.resolve_type(value_type.clone());
+                // AO-LEGACY-PARTIAL-MOVE-01: `متغير م = ص.حقل` moves the field
+                // out of `ص` when the field is not Copy; record a partial move
+                // so a later whole-struct use of `ص` is refused.
+                if !self.is_copy_for_move(&resolved) {
+                    if let Some(obj_ident) = field_access.object.as_any().downcast_ref::<Identifier>() {
+                        let struct_local = self.get_or_create_local_id(&obj_ident.value);
+                        self.ownership.register_partial_move(
+                            struct_local,
+                            &field_access.field.value,
+                            self.span_of(&stmt.span).unwrap_or_else(|| Span::new(0, 0)),
+                        );
+                    }
+                }
+                value_type
             } else {
                 self.analyze_expression(value.as_ref())
             }
@@ -7386,6 +7407,19 @@ impl SemanticAnalyzer {
                             }
                         }
                     }
+                } else if let Some(field_access) = expr.right.as_any().downcast_ref::<FieldAccess>() {
+                    // AO-LEGACY-PARTIAL-MOVE-01: `ب = ص.حقل` moves the field
+                    // out of `ص`; record a partial move.
+                    if let Some(obj_ident) = field_access.object.as_any().downcast_ref::<Identifier>() {
+                        let struct_local = self.get_or_create_local_id(&obj_ident.value);
+                        let node_span = self.span_of(&expr.span);
+                        let span = node_span.unwrap_or_else(|| Span::new(0, 0));
+                        self.ownership.register_partial_move(
+                            struct_local,
+                            &field_access.field.value,
+                            span,
+                        );
+                    }
                 }
             } else {
                 // For Copy types: check that we're not reading while mutably borrowed
@@ -7399,6 +7433,15 @@ impl SemanticAnalyzer {
                         let span = Self::ownership_error_span(&e);
                         self.add_ownership_error(e.to_string(), error_codes::OWN_CANNOT_MOVE, span);
                     }
+                }
+            }
+
+            // AO-LEGACY-PARTIAL-MOVE-01: reassigning a field (`ص.ح = ق`) restores
+            // that field, so clear it from the partial-move state (mirroring arena).
+            if let Some(field_access) = expr.left.as_any().downcast_ref::<FieldAccess>() {
+                if let Some(obj_ident) = field_access.object.as_any().downcast_ref::<Identifier>() {
+                    let struct_local = self.get_or_create_local_id(&obj_ident.value);
+                    self.ownership.clear_partial_move_field(struct_local, &field_access.field.value);
                 }
             }
 
@@ -8135,7 +8178,18 @@ impl SemanticAnalyzer {
                         // value that was never consumed. A callee that actually
                         // releases its parameter is still judged by the release
                         // axis (U1/R1), so nothing here weakens the verdict.
-                        ParamOwnership::Move | ParamOwnership::Copy => {}
+                        ParamOwnership::Move | ParamOwnership::Copy => {
+                            // AO-LEGACY-PARTIAL-MOVE-01: passing a partially-moved
+                            // struct by value is refused.
+                            let local_id = self.get_or_create_local_id(&ident.value);
+                            if self.ownership.is_partially_moved(local_id) {
+                                self.add_ownership_error(
+                                    format!("لا يمكن استخدام '{}' بعد نقل حقل منه", ident.value),
+                                    error_codes::OWN_CANNOT_MOVE,
+                                    self.span_of(&ident.span),
+                                );
+                            }
+                        }
                     }
                 }
             }

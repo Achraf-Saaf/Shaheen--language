@@ -47,7 +47,7 @@ fn pipeline(src: &str) -> Result<(), Vec<String>> {
         let sym = SymbolId(i);
         symbol_strings.insert(sym, sema.pool().get(sym).to_string());
     }
-    ownership.run(&arena, root, symbol_strings);
+    ownership.run(&arena, root, symbol_strings.clone());
 
     let mut a2m = ArenaToMir::new(&sema);
     a2m.set_authoritative_registry(&build_std_trait_registry());
@@ -56,7 +56,7 @@ fn pipeline(src: &str) -> Result<(), Vec<String>> {
         errors.push(d.message.clone());
     }
     for d in ownership.diagnostics() {
-        errors.push(d.message.clone());
+        errors.push(d.display_message(&symbol_strings));
     }
     if errors.is_empty() {
         Ok(())

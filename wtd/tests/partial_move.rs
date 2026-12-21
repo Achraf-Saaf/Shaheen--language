@@ -536,3 +536,22 @@ fn wp_l2_whole_move_after_field_move_is_a_use_after_move() {
         violations
     );
 }
+
+// ── Assignment partial move: dest = src.field then whole-use → ERROR ──
+
+#[test]
+fn pm_assign_field_then_whole_use_rejected() {
+    let pass = run_ownership_pass(
+        "دالة ف() {\
+            هيكل ن { قيم: نص }\
+            متغير س = ن { قيم: \\\"ا\\\" };\
+            متغير ج: نص;\
+            ج = س.قيم;\
+            اطبع(س);\
+        }",
+    );
+    assert!(
+        !pass.valid(),
+        "assignment partial move: whole-use after field move must be rejected"
+    );
+}
