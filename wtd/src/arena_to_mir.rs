@@ -5360,7 +5360,77 @@ impl ArenaToMir {
             }
         }
     }
-
+        /// Prepend the captured outer locals of a closure to its call arguments,
+    /// matching the closure function's parameter layout. Fails closed when a
+    /// capture is out of scope or unresolved. Returns the new argument list.
+    fn prepend_closure_captures(
+        &mut self,
+        mir: &MirFunction,
+        cname: &str,
+        args: Vec<Operand>,
+        node_id: usize,
+    ) -> Vec<Operand> {
+        match self.closure_capture_locals.get(cname).cloned() {
+            Some(caps) => {
+                let is_move_closure =
+                    self.closure_is_move.get(cname).copied().unwrap_or(false);
+                let caps_owned = self
+                    .closure_capture_owned
+                    .get(cname)
+                    .cloned()
+                    .unwrap_or_default();
+                let caps_scopes = self
+                    .closure_capture_scopes
+                    .get(cname)
+                    .cloned()
+                    .unwrap_or_default();
+                let same_function = self
+                    .closure_def_function
+                    .get(cname)
+                    .map_or(false, |f| *f == self.current_function_id);
+                let mut cap_args: Vec<Operand> = Vec::with_capacity(caps.len());
+                for (idx, lid) in caps.into_iter().enumerate() {
+                    let decl_scope = caps_scopes.get(idx).copied().unwrap_or(0);
+                    let cap_in_scope = same_function
+                        && self.scope_id_stack.contains(&decl_scope);
+                    if !cap_in_scope {
+                        if !is_move_closure {
+                            self.lower_errors.push(format!(
+                                "AO-ARENA-CLOSURE-BORROW-ESCAPED: المتغير الملتقط {} للدالة المغلقة '{}' خرج من نطاقه قبل الاستدعاء (العقدة {})؛ يُرفض بدل استخدام استعارة معلقة",
+                                lid, cname, node_id
+                            ));
+                        } else if caps_owned.get(idx).copied().unwrap_or(false) {
+                            self.lower_errors.push(format!(
+                                "AO-ARENA-CLOSURE-MOVE-ESCAPED: المتغير الملتقط {} المملوك للدالة المغلقة '{}' خرج من نطاقه قبل الاستدعاء (العقدة {})؛ يُرفض بدل تمرير نسخة معلقة",
+                                lid, cname, node_id
+                            ));
+                        }
+                    }
+                    match mir.locals.get(lid) {
+                        Some(local) => {
+                            let ty = local.ty;
+                            cap_args.push(Operand::Copy(ty, Place::local_only(lid)));
+                        }
+                        None => {
+                            self.lower_errors.push(format!(
+                                "AO-ARENA-CLOSURE-CAPTURE-UNRESOLVED: المحلي الملتقط {} للدالة المغلقة '{}' غير موجود عند الاستدعاء (العقدة {})؛ يُرفض بدل حذف معامل الالتقاط",
+                                lid, cname, node_id
+                            ));
+                        }
+                    }
+                }
+                cap_args.extend(args);
+                cap_args
+            }
+            None => {
+                self.lower_errors.push(format!(
+                    "AO-ARENA-CLOSURE-CAPTURE-UNRESOLVED: لا توجد قائمة التقاط مسجلة للدالة المغلقة '{}' عند الاستدعاء (العقدة {})؛ يُرفض بدل حذف معاملات الالتقاط",
+                    cname, node_id
+                ));
+                args
+            }
+        }
+    }
     /// Resolve the closure name produced by an expression, if any.
     fn closure_name_for_expr(&self, expr: NodeId, arena: &Arena<Node>) -> Option<String> {
         match arena.get(expr) {
@@ -5555,6 +5625,24 @@ impl ArenaToMir {
                                 }
                             }
                         }
+                        // A direct call of a closure stored in a struct field or
+                        // array element (`ح.ف()` / `م[0]()`): resolve the
+                        // closure's return type so the binding slot matches.
+                        if let Node::MethodCall { object, method, .. } = arena.get(*value) {
+                            let field_name = self.sym_str(*method);
+                            if let Some((base, mut proj)) = self.resolve_place_base_and_proj(*object, arena) {
+                                proj.push(PlaceProjKey::Field(field_name));
+                                if let Some(cname) = self
+                                    .place_closure_binding
+                                    .get(&PlaceKey { local: base, proj })
+                                    .cloned()
+                                {
+                                    if let Some(&tid) = self.fn_return_types.get(&cname) {
+                                        return Some(tid);
+                                    }
+                                }
+                            }
+                        }
                         self.mir_type_of(semantic, *value)
                     })
                 {
@@ -5597,6 +5685,7 @@ impl ArenaToMir {
                     || matches!(
                         arena.get(*value),
                         Node::CallExpression { .. }
+                            | Node::MethodCall { .. }
                             | Node::IndexExpression { .. }
                             | Node::ArrayLiteral { .. }
                             | Node::OptionalValue { .. }
@@ -6158,7 +6247,7 @@ impl ArenaToMir {
 
                 if matches!(
                     arena.get(*value),
-                    Node::CallExpression { .. } | Node::IndexExpression { .. }
+                    Node::CallExpression { .. } | Node::MethodCall { .. } | Node::IndexExpression { .. }
                 ) {
                     self.initializer_dest_hint = Some((*value, local_id));
                 }
@@ -8646,78 +8735,9 @@ impl ArenaToMir {
                 }
                 // A closure call passes its captured outer locals as the leading
                 // arguments, matching the closure function's parameter layout.
-                if let Some((cname, _)) = &closure_call_override {
-                    match self.closure_capture_locals.get(cname).cloned() {
-                        Some(caps) => {
-                            let is_move_closure =
-                                self.closure_is_move.get(cname).copied().unwrap_or(false);
-                            let caps_owned = self
-                                .closure_capture_owned
-                                .get(cname)
-                                .cloned()
-                                .unwrap_or_default();
-                            let caps_scopes = self
-                                .closure_capture_scopes
-                                .get(cname)
-                                .cloned()
-                                .unwrap_or_default();
-                            let same_function = self
-                                .closure_def_function
-                                .get(cname)
-                                .map_or(false, |f| *f == self.current_function_id);
-                            let mut cap_args: Vec<Operand> = Vec::with_capacity(caps.len());
-                            for (idx, lid) in caps.into_iter().enumerate() {
-                                // AO-ARENA-LOOP-SCOPE-01: a captured local may not be
-                                // used after the scope that declared it has exited, or
-                                // from a different function (local ids collide across
-                                // functions). Fail closed instead of reading a dangling
-                                // slot or a coincidental caller local.
-                                let decl_scope = caps_scopes.get(idx).copied().unwrap_or(0);
-                                let cap_in_scope = same_function
-                                    && self.scope_id_stack.contains(&decl_scope);
-                                if !cap_in_scope {
-                                    if !is_move_closure {
-                                        self.lower_errors.push(format!(
-                                            "AO-ARENA-CLOSURE-BORROW-ESCAPED: المتغير الملتقط {} للدالة المغلقة '{}' خرج من نطاقه قبل الاستدعاء (العقدة {})؛ يُرفض بدل استخدام استعارة معلقة",
-                                            lid, cname, function.0
-                                        ));
-                                    } else if caps_owned.get(idx).copied().unwrap_or(false) {
-                                        // A move-capture closure still passes a shallow
-                                        // copy at the call site; after the captured
-                                        // owned local left scope its buffer was
-                                        // released, so the copy would dangle.
-                                        self.lower_errors.push(format!(
-                                            "AO-ARENA-CLOSURE-MOVE-ESCAPED: المتغير الملتقط {} المملوك للدالة المغلقة '{}' خرج من نطاقه قبل الاستدعاء (العقدة {})؛ يُرفض بدل تمرير نسخة معلقة",
-                                            lid, cname, function.0
-                                        ));
-                                    }
-                                }
-                                match mir.locals.get(lid) {
-                                    Some(local) => {
-                                        let ty = local.ty;
-                                        cap_args.push(Operand::Copy(
-                                            ty,
-                                            Place::local_only(lid),
-                                        ));
-                                    }
-                                    None => {
-                                        self.lower_errors.push(format!(
-                                            "AO-ARENA-CLOSURE-CAPTURE-UNRESOLVED: المحلي الملتقط {} للدالة المغلقة '{}' غير موجود عند الاستدعاء (العقدة {})؛ يُرفض بدل حذف معامل الالتقاط",
-                                            lid, cname, function.0
-                                        ));
-                                    }
-                                }
-                            }
-                            cap_args.extend(args);
-                            args = cap_args;
-                        }
-                        None => {
-                            self.lower_errors.push(format!(
-                                "AO-ARENA-CLOSURE-CAPTURE-UNRESOLVED: لا توجد قائمة التقاط مسجلة للدالة المغلقة '{}' عند الاستدعاء (العقدة {})؛ يُرفض بدل حذف معاملات الالتقاط",
-                                cname, function.0
-                            ));
-                        }
-                    }
+                                if let Some((cname, _)) = &closure_call_override {
+                    let cname = cname.clone();
+                    args = self.prepend_closure_captures(mir, &cname, args, function.0);
                 }
                 if numeric_move_append && args.len() == 2 {
                     args.push(Operand::Constant(self.number_type(), Constant::Int(8)));
@@ -8980,6 +9000,71 @@ impl ArenaToMir {
                         return self.lower_enum_constructor(
                             arena, semantic, &qualified, arguments, mir, block,
                         );
+                    }
+                }
+                // AO-ARENA-CLOSURE-FIELD-CALL-01: a method call on a struct whose
+                // field holds a closure must call that closure directly instead
+                // of synthesising a `Struct#method` function that does not exist.
+                let method_str_for_closure = self.sym_str(*method);
+                if let Some((base, mut proj)) = self.resolve_place_base_and_proj(*object, arena) {
+                    proj.push(PlaceProjKey::Field(method_str_for_closure.clone()));
+                    if let Some(cname) = self
+                        .place_closure_binding
+                        .get(&PlaceKey { local: base, proj })
+                        .cloned()
+                    {
+                        self.check_closure_escape(&cname, expr_id);
+                        let mut cur = block;
+                        let mut args = Vec::new();
+                        for arg_id in arguments {
+                            let (arg_op, blk) =
+                                self.lower_expression(arena, semantic, *arg_id, mir, cur);
+                            cur = blk;
+                            args.push(arg_op);
+                        }
+                        // Prepend captured outer locals, matching the closure's
+                        // parameter layout (same as CallExpression path).
+                        args = self.prepend_closure_captures(mir, &cname, args, expr_id.0);
+                        let ret_type = self
+                            .fn_return_types
+                            .get(&cname)
+                            .copied()
+                            .or_else(|| self.mir_type_of(semantic, expr_id))
+                            .unwrap_or_else(|| self.number_type());
+                        // Honor an enclosing binding's slot, like the CallExpression path,
+                        // so a direct call RHS does not materialise a temporary owner
+                        // that the binding would copy (double free for owned types).
+                        let uses_hint = matches!(
+                            self.initializer_dest_hint,
+                            Some((hint_node, hint_local))
+                                if hint_node == expr_id
+                                    && mir.locals.get(hint_local as usize).map_or(false, |d| d.ty == ret_type)
+                        );
+                        let local_id = if uses_hint {
+                            let hint_local = self.initializer_dest_hint.take().unwrap().1;
+                            hint_local
+                        } else {
+                            self.fresh_local_typed(mir, ret_type)
+                        };
+                        let dest = Place::Local {
+                            local: local_id,
+                            projection: vec![],
+                        };
+                        let next_block = mir.add_block();
+                        if let Some(b) = mir.blocks.get_mut(cur) {
+                            if !uses_hint {
+                                b.push_instruction(Instruction::StorageLive(local_id));
+                            }
+                            b.terminator = Terminator::Call {
+                                func: Operand::Constant(self.number_type(), Constant::String(cname)),
+                                args,
+                                destination: Some((dest.clone(), next_block)),
+                                target: next_block,
+                                unwind: next_block,
+                                return_type: Some(ret_type),
+                            };
+                        }
+                        return (Operand::Copy(ret_type, dest), next_block);
                     }
                 }
 
