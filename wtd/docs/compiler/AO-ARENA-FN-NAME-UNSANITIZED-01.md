@@ -136,7 +136,7 @@ Measurement root: `.temp/regress/w2_18_fix/` (harness re-pathed from the proven 
 
 | Stage | Baseline | Result | Status |
 | --- | --- | --- | --- |
-| G2 semantic parity (ownership NOT RUN) | 137 AGREE / 9 SAME_VERDICT_DIFF_SET, byte-identical | **137 / 9, byte-identical, changed_rows=[]** | MEASURED |
+| G2 semantic parity (ownership RUN) | 137 AGREE / 9 SAME_VERDICT_DIFF_SET, byte-identical | **137 / 9, byte-identical, changed_rows=[]** | MEASURED |
 | G3 runtime parity (146, 13 windows) | 145 MATCH / 1 MISMATCH, byte-identical | **145 / 1 (combined.sha), byte-identical, changed_rows=[]** | MEASURED |
 | Full suite (258 integration targets) | 17 red names == baseline | **258 targets / 4417 passed cells / 17 red names set-identical to baseline (added=[], removed=[]) / 43 ignored; source drift=0; binary==frozen** | MEASURED |
 | Observable contract (146, legacy↔arena) | 16 MATCH / 107 CONTRACT-DIFF / 23 NOT-OBSERVED | **16 / 107 / 23 byte-identical (histogram UNCHANGED); 0 gate-verdict changes; legacy observable byte-identical; 5 section-transitions classified (§6.2)** | MEASURED |

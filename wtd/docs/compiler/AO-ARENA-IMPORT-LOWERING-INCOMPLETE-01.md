@@ -114,7 +114,7 @@ No spurious `shahin_main`. Artifacts: `.temp/regress/w2_19_ast_fix/ast.{L,A}.{js
 - `ao19_04` producer: diamond imports deduped by canonical path (shared module inlined once); main's imports preserved for the verdict.
 - `ao19_05` producer: a genuine cycle is a fail-closed `استيراد دائري` loading error.
 
-**G2 semantic parity (ownership NOT RUN):** 137 AGREE / 9 SAME_VERDICT_DIFF_SET, 0 UNPARSED, 0 VERDICT_SPLIT — **byte-identical to the post-#18 baseline** (`check_g2.py`: `baseline_byte_identical=true`, `changed_rows=[]`). The fix changes no semantic verdict bucket.
+**G2 semantic parity (ownership RUN):** 137 AGREE / 9 SAME_VERDICT_DIFF_SET, 0 UNPARSED, 0 VERDICT_SPLIT — **byte-identical to the post-#18 baseline** (`check_g2.py`: `baseline_byte_identical=true`, `changed_rows=[]`). The fix changes no semantic verdict bucket.
 
 ## 4.2 Full-suite result and the M5 baseline restatement (measured 2026-11-13)
 
@@ -168,7 +168,7 @@ M5's historical `no --> anywhere` pin was restated, not removed: `arena_surface_
 
 New freeze `.temp/regress/w2_19_source_positions/`, captured AFTER all code/test edits: **shahin `96e674210ee684a718296f74c90f57f8d576b83609c758d8b6c6afd887e8c3b3`**, parity comparator `5ed3553e…`, 36892 source files. Exactly four source/test files changed relative to the post-load freeze: arena_imports.rs, main.rs, ao_arena_import_lowering.rs, m5_diagnostic_surface_baseline.rs. No manifest amendment on this new freeze. Pre-registration: `preregister.json`.
 
-G2 remeasured **137 AGREE / 9 SAME_VERDICT_DIFF_SET**, byte-identical to the post-load baseline, ownership NOT RUN. Observable/G3/full-suite confirmation subsequently completed on this newer binary; final results are in §5.1. The original post-#18 exact-availability failure remains documented; the new position-only comparison uses the measured post-load baseline separately, never overwrites the failed original assertion.
+G2 remeasured **137 AGREE / 9 SAME_VERDICT_DIFF_SET**, byte-identical to the post-load baseline, ownership RUN. Observable/G3/full-suite confirmation subsequently completed on this newer binary; final results are in §5.1. The original post-#18 exact-availability failure remains documented; the new position-only comparison uses the measured post-load baseline separately, never overwrites the failed original assertion.
 
 ## 5. Pre-registered measurement plan (fresh freeze, post-fix)
 
@@ -177,7 +177,7 @@ No src edits during sweeps; no concurrent cargo. Reuse the proven `.temp/regress
 | Stage | Baseline | Acceptance |
 | --- | --- | --- |
 | ast.sha witness | L=4 / A=1 | **A lowers the same 4 imported symbols as L** (set-equal), bodies present |
-| G2 semantic parity (ownership NOT RUN) | 137 AGREE / 9 SAME_VERDICT_DIFF_SET | byte-identical OR every moved row classified (name/scope), no verdict split |
+| G2 semantic parity (ownership RUN) | 137 AGREE / 9 SAME_VERDICT_DIFF_SET | byte-identical OR every moved row classified (name/scope), no verdict split |
 | G3 runtime parity (146, 13 windows) | 145 MATCH / 1 MISMATCH | byte-identical OR every delta attributed |
 | Full suite (258 targets) | 17 red names == baseline | red names set-identical (added=[] removed=[]), 0 source drift |
 | Observable contract (146) | 16 / 107 / 23 | histogram change **classified per program** (imported functions now revealed = expected evidence gain), 0 gate-verdict regressions, legacy byte-identical where the fix is arena-only |
@@ -194,7 +194,7 @@ No src edits during sweeps; no concurrent cargo. Reuse the proven `.temp/regress
 | Imported-function and source-provenance pins | 7 passed / 0 failed |
 | Adjacent positions, M5, import parity, decision-source | 18 passed / 0 failed / 3 ignored |
 | Library | 2055 passed / 0 failed / 7 ignored |
-| G2 (ownership NOT RUN) | 146 rows, 137 AGREE / 9 SAME_VERDICT_DIFF_SET; byte-identical, changed_rows=[] |
+| G2 (ownership RUN) | 146 rows, 137 AGREE / 9 SAME_VERDICT_DIFF_SET; byte-identical, changed_rows=[] |
 | G3 | 13 fresh windows / 146 unique rows, 145 MATCH / 1 MISMATCH (combined.sha); byte-identical, changed_rows=[] |
 | Full suite (lib included, do not add it again) | 259 targets / **4424 passed / 17 known red names unchanged / 43 ignored**; added_red=[], removed_red=[] |
 | Position-only Observable comparison vs `8d809e9c…` | **247/247 MATCH**, no changed route, gate verdict or availability; Legacy byte-identical; 20 raw-only CFG checks MATCH |

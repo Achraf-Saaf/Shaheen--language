@@ -512,7 +512,7 @@ pub fn check(req: CheckRequest) -> CheckResult;
 - `main.rs` **لا** يستدعي `Lexer`/`Parser`/`SemanticArena`/`OwnershipPass` مباشرة بعد الترحيل؛ يستدعي `check` ويُمرّر النتيجة إلى العارض.
 - `lib::check` و`check_for_lsp` يُعيدان `CheckResult` (أو مشتقاً رقيقاً منه).
 - `lsp::lint::analyze` يصبح: `check(req)` ثم تحويل `SourceSpan` إلى UTF-16 عبر `Utf16Converter`. **لا تحليل، لا دمج، لا تصنيف.**
-- `--compare` يستدعي `check` مرتين (Legacy adapter مقابل Unified) على **نفس** `ParsedUnit`، ويقارن `CheckResult`، ويطبع `ownership: NOT RUN` إن لم تُطلَب.
+- `--compare` يستدعي `check` مرتين (Legacy adapter مقابل Unified) على **نفس** `ParsedUnit`، ويقارن `CheckResult`، ويطبع `ownership: RUN` مع تشغيل `OwnershipPass` على الساحة.
 
 **الحارس:** اختبار معماري (بند T7 في §9) يفشل إذا ظهر خارج `pipeline.rs` أي استدعاء لـ`Lexer::new` أو `Parser::new` أو `SemanticArena::analyze` أو `OwnershipPass::run` في ملفات `main.rs`/`lib.rs`/`lsp/*`. هذا هو الضمان القابل للقياس، لا الانضباط الشخصي.
 
@@ -639,7 +639,7 @@ pub fn check(req: CheckRequest) -> CheckResult;
 | T7 | `phase4_architecture_guard` | شجرة `src/` | لا `Lexer::new`/`Parser::new`/`SemanticArena::analyze`/`OwnershipPass::run` خارج `frontend.rs`/`pipeline.rs` | منع السلطة الثانية |
 | T8 | `phase4_lsp_incremental` | مستند متغير | زمن إعادة التحليل ≤ حدّ محدد، ونتيجة مطابقة للتحليل الكامل | R6 |
 | T9 | `phase4_import_parity` | 06 من دليلين مختلفين + مشروع متعدد | نفس الحكم ونفس الخطأ مع `FileId` الصحيح | R8، #85 |
-| T10 | `phase4_compare_truthfulness` | 01، 03، 05 | لا DIFF لبرنامج متطابق؛ لا MATCH عند فشل الاثنين؛ `ownership: NOT RUN` ظاهر | الثابت 5، #86 |
+| T10 | `phase4_compare_truthfulness` | 01، 03، 05 | لا DIFF لبرنامج متطابق؛ لا MATCH عند فشل الاثنين؛ `ownership: RUN` ظاهر | الثابت 5، #86 |
 | T11 | `phase4_behavior_freeze` | 11 + G2 + G3 | `ΔD-verdict == ∅` و`ΔD-diag` ⊂ جدول التحويل | الثابتة 1 |
 | T12 | `phase4_negative_controls` | كل برنامج مصمم للفشل | الفشل على **كل** مسار، ورفض صريح لا صامت | منع القبول الصامت |
 
@@ -691,7 +691,7 @@ pub fn check(req: CheckRequest) -> CheckResult;
 | `src/lsp/lint.rs` | حذف `analyze_inner` المستقل والدمج والتصنيف | M3/M5 | **عالية** |
 | `src/lsp/document.rs` | استهلاك `CheckResult` + ذاكرة | M3 | متوسطة |
 | `src/lsp/unicode.rs` | حدود التحويل فقط | M4 | منخفضة |
-| `src/regression_harness.rs` | مراقب `CheckResult`، `NOT RUN` صريح | M7 | متوسطة |
+| `src/regression_harness.rs` | مراقب `CheckResult`، `ownership: RUN` صريح | M7 | متوسطة |
 | `src/stdlib_loader.rs` / `stdlib_authority.rs` | prelude كحقل `CheckRequest` | M3 | منخفضة |
 | `src/normalizer.rs` | لا تغيير (دالة نقية) | — | — |
 | `src/serializer.rs` | إخراج مواضع اختياري للاختبارات | M2 | منخفضة |

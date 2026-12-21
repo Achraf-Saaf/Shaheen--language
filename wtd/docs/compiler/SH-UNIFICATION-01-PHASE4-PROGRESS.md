@@ -236,31 +236,31 @@
 | `SectionAxis::{Verdict, Evidence}` | الأقسام تصير على محورين: الحكم (Parser / Terminal stage / Semantic) يجب أن يتطابق؛ الدليل (AST / Declarations / MIR / LLVM IR) يُطبع للتشخيص ولا يصنع حكماً |
 | `TerminalStage` + قسم `Terminal stage` | أين توقّف كل مسار (`ok/parser/semantic/mir/backend`)؛ التطابق في التوقف المشترك دليل تكافؤ لا نجاح |
 | `ComparisonOutcome::{Match, EvidenceDrift, VerdictDifference, BothFailedIdentically}` + `classify_outcome` | لا `Match` إلا إذا وصل المسارَان إلى الخلفية واتّفق كل قسم؛ فشلان متطابقان ⇒ `BOTH-FAILED`؛ انحراف دليل وحده ⇒ `EVIDENCE-DRIFT` |
-| `machine_lines()` | `ownership: NOT RUN` + `[COMPARE] semantic old=… new=… same=…` + `[COMPARE] outcome=… stage=x/y ownership=NOT_RUN evidence-drift=…` (+ سطر `attribution=` عندSplit ملكي الشكل). العنوان المطبوع يُشتقّ من نفس القيم، فلا ينفصل ما يقرؤه الإنسان عمّا يقرؤه السكربت |
+| `machine_lines()` | `ownership: RUN` + `[COMPARE] semantic old=… new=… same=…` + `[COMPARE] outcome=… stage=x/y ownership=RUN evidence-drift=…` (+ سطر `attribution=` عندSplit ملكي الشكل). العنوان المطبوع يُشتقّ من نفس القيم، فلا ينفصل ما يقرؤه الإنسان عمّا يقرؤه السكربت |
 | rc | `0` حصراً لـ`MATCH`؛ وكل مطبوع فيه ❌ يرجع غير صفر (قاعدة HFL-01/SH-026) |
 
 **النتيجة المقاسة على نفس الحالات:** 01 ⇒ `outcome=EVIDENCE-DRIFT` بلا كلمة `DIFFERENCES FOUND`؛
 03 ⇒ `outcome=BOTH-FAILED stage=parser/parser` و«NO SUCCESSFUL COMPARISON» rc=1؛
 05 (نقل ثم استخدام) ⇒ `outcome=VERDICT-DIFF stage=semantic/mir` مع
-`attribution=OWNERSHIP-NOT-RUN` — لأن legacy يُدرج فحص النقل في أخطائه الدلالية بينما
-الـarena يُحيلها إلى `OwnershipPass` الذي لا يُشغَّل هنا.
+`attribution=OWNERSHIP-AXIS` — لأن legacy يُدرج فحص النقل في أخطائه الدلالية بينما
+الـarena يُحيلها إلى `OwnershipPass` الذي يُشغَّل الآن ضمن harness المقارنة.
 
 **التحقق:**
 
 | البند | القياس |
 | --- | --- |
-| خلايا T10 (`tests/phase4_compare_truthfulness.rs`) | 4/4 — 01 لا DIFF، 03 لا MATCH، 05 `ownership: NOT RUN`، وتطابق العنوان مع سطر الآلة مع rc على الثلاثة |
+| خلايا T10 (`tests/phase4_compare_truthfulness.rs`) | 4/4 — 01 لا DIFF، 03 لا MATCH، 05 `ownership: RUN`، وتطابق العنوان مع سطر الآلة مع rc على الثلاثة |
 | وحدات `regression_harness` | 26/26 (18 قبل + 8 جديدة)، منها **تحكّم مضاد يغرس انحراف MIR صناعياً** ويثبت أنه `EVIDENCE-DRIFT` لا `VERDICT-DIFF`، وانحراف قسم حكم يظل `VERDICT-DIFF`، وفشلان متطابقان لا ينجحان |
 | مصفوفة الـ11 (مسار `--compare` فقط) | `01 ok/ok EVIDENCE-DRIFT rc=1` · `02 parser/parser BOTH-FAILED` · `03 parser/parser BOTH-FAILED` · `04 semantic/semantic BOTH-FAILED` · `05 semantic/mir VERDICT-DIFF` · `06_import semantic/semantic BOTH-FAILED` · `06_mod/07/08/09 ok/ok EVIDENCE-DRIFT` · `10 semantic/semantic VERDICT-DIFF` — **خلية واحدة فقط تغيّرت في `d-verdict.tsv` وهي `compare_exit` للصف 03 (0→1)**، وهو criterion T10 نفسه؛ الملف المجمّد لا يُعاد كتابته والفرق مسجّل هنا |
 | G2 (146 برنامجاً) | الجدول **متطابق بالبايت** مع أساس ما قبل #85 (136 AGREE / 10 SAME_VERDICT_DIFF_SET / 0 split) و**0 صف `UNPARSED`** |
-| تقوية جاسوس G2 | لم يعد الغياب دليلاً: الصف يُسجَّل فقط عند وجود `[COMPARE] outcome=` و`ownership: NOT RUN` وسطر الآلة الدلالي، وبشرط تطابق rc مع outcome؛ وإلا `UNPARSED`، و`run_g2.sh` يُجهض عند أي `UNPARSED` (أجهض فعلاً أول تشغيل وأظهر صفاً حقيقياً: `combined.sha` حكمه VERDICT-DIFF لأن legacy يتوقف في MIR والـarena يبلغ الخلفية) |
+| تقوية جاسوس G2 | لم يعد الغياب دليلاً: الصف يُسجَّل فقط عند وجود `[COMPARE] outcome=` و`ownership: RUN` وسطر الآلة الدلالي، وبشرط تطابق rc مع outcome؛ وإلا `UNPARSED`، و`run_g2.sh` يُجهض عند أي `UNPARSED` (أجهض فعلاً أول تشغيل وأظهر صفاً حقيقياً: `combined.sha` حكمه VERDICT-DIFF لأن legacy يتوقف في MIR والـarena يبلغ الخلفية) |
 | دفتر outcomes (قناة جديدة، لا تغيّر الجدول) | 15 BOTH-FAILED · 120 EVIDENCE-DRIFT · 11 VERDICT-DIFF · **0 MATCH** — أي أن لا برنامج في المدونة متفق بالكامل على المحورين؛ 10 من الـ11 فرقها في مجموعة الرسائل (`semantic/semantic`) وواحد فرق مرحلة حقيقي (`combined.sha mir/ok`) |
 | G3 (146) | أُعلن في هذه الدفعة «145 MATCH / 1 MISMATCH وجدول 146 صفاً متطابق بالبايت (`sha256 b2561878…`)». **تصحيح (2026-11-05، قياس #88): القياس كان جزئياً.** النوافذ `120_132` و`132_144` و`144_146` — 26 برنامجاً — لم تُقس في ذلك التشغيل: بناء الـcargo فيها جهّز ثم انقطع (كان `src/arena_to_mir.rs` يُعدَّل أثناء الكنسة)، و`run_g3_windows.sh` ينسخ سجل النافذة من `target/e2e-sweep` بلا شرط حداثة، فأعاد نشر صفوف التشغيل السابق بعلامة زمنية جديدة تبدو طازجة. القياس الكامل الجديد في قسم #88 أعطى النتيجة نفسها (145/1) والجدول نفسه بالبايت — أي أن الإعلان **صادف الصدق ولم يُقَس**. عيب الأداة مسجَّل ومُصلَح (#120)، والدرس: `exit=101` وحده ليس دليلاً على شريحة مقاسة |
 
 **المتبقي المصرَّح به:** المُدقِّق ما زال يبني تحليلين مستقلّين بدل أن يستهلك `CheckResult`
-(نصف M7 المؤجَّل مع M3 وقرارات D-2/D-4/D-6)؛ ومحور الملكية **مُعلَن غير مُشغَّل** لا
-مُطلَب — إضافته كخيار تستلزم استدعاء مسار `Pipeline` الموحّد لا إنشاء سلطة ملكية ثانية داخل
-الأداة (وإلا خالف الثابت الذي يحمي منه #88)؛ ويبقى `AGREE` في جدول G2 معناه «محور
+(نصف M7 المؤجَّل مع M3 وقرارات D-2/D-4/D-6)؛ ومحور الملكية **مُشغَّل** الآن (`ownership: RUN`) عبر
+`OwnershipPass` بعد `SemanticArena` في `regression_harness.rs`، بلا سلطة ملكية ثانية داخل
+الأداة (حفاظاً على الثابت الذي يحمي منه #88)؛ ويبقى `AGREE` في جدول G2 معناه «محور
 الحكم الدلالي متفق» لا «الأداة خضراء»، وقناة الحقيقة الجديدة هي دفتر outcomes.
 
 ---

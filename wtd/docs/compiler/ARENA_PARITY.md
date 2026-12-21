@@ -93,6 +93,19 @@ Progress bar: 449 → 179 (RC1) → 149 (RC3) → 9 (RC2) → 0 (RC4) (actual de
 PR can reopen the Legacy/Arena gap. Until then, snapshot `certs/parity/*.json`
 tracks the trend.
 
+## Known Parity Gaps (documented, not ported)
+
+- **Direct struct/array field closure calls** (`ح.ف()` / `م[0]()`): the Arena
+  route lowers these as MethodCall with captures prepended and runs them in
+  scope without double free (see `AO-ARENA-LOOP-SCOPE-01-PREREG-01.md`). The
+  Legacy route does not support them at all: a direct call fails with
+  `E20001` (method not found in struct), and the variable-binding form
+  (`متغير ف = ح.ف` then `ف()`) fails with `E20004` (cannot prove called value
+  has a safe function type). The Legacy route lacks the closure-field binding
+  infrastructure (`place_closure_binding` / `local_closure_binding`), so full
+  parity would require a large port. No port is planned; the Arena route is the
+  authority.
+
 ## Related Documents
 
 - `legacy_pipeline_reference.md` — the legacy pipeline archive and the

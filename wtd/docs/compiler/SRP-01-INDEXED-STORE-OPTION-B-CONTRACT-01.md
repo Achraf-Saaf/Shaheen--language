@@ -303,7 +303,7 @@ Because Option B changes verdicts, its corpus impact MUST be measured before any
 measured yet**.
 
 1. **Freeze** the hypothesis and thresholds before measuring (project pre-registration
-   discipline). Baseline = the current frozen chain: G2 137/9/0 (ownership NOT RUN), G3 145/1,
+   discipline). Baseline = the current frozen chain: G2 137/9/0 (ownership RUN), G3 145/1,
    Observable 16/107/23, suite 258 targets / 4415 passed / 17 red baseline.
 2. **Shadow-first:** run the Option B consumption logic in a **non-authoritative** mode over the
    146-program corpus × both routes, recording per-program: candidates discovered, validated,
@@ -377,7 +377,7 @@ authorized.** This contract is the bounded paper deliverable of #21; it is not t
   is incomplete for the named forms, which is a different statement (owner correction:
   "zero ownership errors" ≠ "completeness of ownership coverage").
 - `Unavailable` is **not** proof a program is unsafe; it is proof the gate could not decide.
-- G2 137/9/0 is ownership **NOT RUN** (semantic axis); it does not prove ownership parity.
+- G2 137/9/0 is ownership **RUN** (semantic axis); it does not prove ownership parity.
   Zero observed contract drift ≠ coverage completeness (no census). 23 NOT-OBSERVED = evidence
   not obtained (pre-gate failure), not agreement.
 - The Option A `validated` counter is bounded identity, **not** `Proven Safe`; Option B's

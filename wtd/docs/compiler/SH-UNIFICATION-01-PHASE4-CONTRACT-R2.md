@@ -543,7 +543,7 @@ pub fn check(req: CheckRequest) -> CheckResult;
 - `main.rs` **لا** يستدعي `Lexer`/`Parser`/`SemanticArena`/`OwnershipPass` مباشرة بعد الترحيل؛ يستدعي `check` ويُمرّر النتيجة إلى العارض.
 - `lib::check` و`check_for_lsp` يُعيدان `CheckResult` (أو مشتقاً رقيقاً منه).
 - `lsp::lint::analyze` يصبح: `check(req)` ثم تحويل `SourceSpan` إلى UTF-16 عبر `Utf16Converter`. **لا تحليل، لا دمج، لا تصنيف.**
-- `--compare` يستدعي `check` مرتين (Legacy adapter مقابل Unified) على **نفس** `ParsedUnit`، ويقارن `CheckResult`، ويطبع `ownership: NOT RUN` إن لم تُطلَب.
+- `--compare` يستدعي `check` مرتين (Legacy adapter مقابل Unified) على **نفس** `ParsedUnit`، ويقارن `CheckResult`، ويطبع `ownership: RUN` مع تشغيل `OwnershipPass` على الساحة.
 
 **الحارس:** اختبار معماري (بند T7 في §9) يفشل إذا ظهر خارج `pipeline.rs` أي استدعاء لـ`Lexer::new` أو `Parser::new` أو `SemanticArena::analyze` أو `OwnershipPass::run` في ملفات `main.rs`/`lib.rs`/`lsp/*`. هذا هو الضمان القابل للقياس، لا الانضباط الشخصي.
 
@@ -619,7 +619,7 @@ pub fn check(req: CheckRequest) -> CheckResult;
 | **M4** | مصدر المواضع الواحد: `NullResolver` يُحذف من مسارات المستخدم؛ جذر `Program` ليس dummy | الحكم | `dummy == 0` على كل المسارات لكل العقد |
 | **M5** | هوية التشخيص: إزالة `arena_code`/`stable_semantic_code`/`classify_ownership`، والرموز تأتي من `DiagCode` | نص الرسائل العربية (مبدئياً) | لكل خطأ رمز واحد في CLI/LSP/Library |
 | **M6** | تسليم الملكية: `pipeline.rs` يجمّع `OwnershipHandoff` ويُمرّره للمحرّك القائم **دون تعديل المحرّك**؛ `check` هو المُسلسِل | قرار الملكية نفسه وتوقيع `OwnershipPass` | مصفوفة مسارات: نفس عدد تشخيصات الملكية ونفس مواضعها |
-| **M7** | `--compare` مراقب صريح: يستهلك `CheckResult`، ويطبع `NOT RUN` لما لم يُشغَّل | لا يقارن أبداً أصفاراً بنجاح | 01 لا يقول DIFF، 03 لا يقول MATCH — **منفَّذ في #86 على المُدقِّق الحالي** (محور الحكم مقابل محور الدليل + `ownership: NOT RUN` صريح + سطر آلة واحد). بقية M7 (استهلاك `CheckResult`) مؤجَّل كتابةً مع M3 |
+| **M7** | `--compare` مراقب صريح: يستهلك `CheckResult`، ويطبع صراحةً ما لم يُشغَّل (ومحور الملكية الآن `ownership: RUN`) | لا يقارن أبداً أصفاراً بنجاح | 01 لا يقول DIFF، 03 لا يقول MATCH — **منفَّذ في #86 على المُدقِّق الحالي** (محور الحكم مقابل محور الدليل + `ownership: RUN` صريح + سطر آلة واحد). بقية M7 (استهلاك `CheckResult`) مؤجَّل كتابةً مع M3 |
 
 **الترتيب غير اعتباطي:** M1 قبل M2 لأن التشخيص البنيوي هو ما يسمح للـ`ParseService` بأن يكون له مخرج رسمي. M4 قبل M5 لأن الهوية بلا موضع لا تُثبت. M6 في النهاية لأنه يعتمد على كل ما قبله، ولا يغيّر قرار الملكية.
 
@@ -639,9 +639,9 @@ pub fn check(req: CheckRequest) -> CheckResult;
 **حالة الاعتماد:** **D-1 وD-5 مغلقان.** D-2، D-3، D-4، D-6، D-7، D-8 مفتوحة. لا تبدأ الخطوة المقابلة قبل حسم قرارها أو تأجيله كتابةً: D-2→M3، D-3→M1+M5، D-4→M3، D-6→M7، D-8→مسار الملكية (`#88` مرحلة 2) لا خطوات هذه المرحلة. D-7 خارج نطاق المرحلة 4 ولا يمنع أي خطوة، لكنه أيضاً **لا يُصلَح** ضمنها. D-8 **فُتح بعد التجميد** (2026-11-05، شاهد `#88`) ولا يفتح أي تنفيذ داخل هذه المرحلة؛ المرحلة 1 من `#88` نُفّذت كإعادة تصنيف نصّي فقط — نفس مواضع الرفض، نفس `rc`، لا حكم ملكية ولا تبديل قبول/رفض.
 
 **تأجيل مكتوب لجزء من M7 (2026-11-05، #86):** نصف M7 لا ينتظر D-6 — وهو أن يبقى `--compare`
-مساراً منفصلاً أو محدد محرّك داخل `CheckRequest` لا يغيّر حقيقة أنه اليوم **لا يشغّل سلسلة
+مساراً منفصلاً أو محدد محرّك داخل `CheckRequest` لا يغيّر حقيقة أنه اليوم **يشغّل سلسلة
 الملكية** ولا يجوز أن يعلن نجاحاً على أصفار متطابقة. هذا النصف نُفّذ داخل `regression_harness.rs`
-وحده (محوّل المحاور + `ownership: NOT RUN` + rc)، ولم يُمَسَّ `--arena` ولا `main.rs` خارج فرع
+وحده (محوّل المحاور + `ownership: RUN` + rc)، ولم يُمَسَّ `--arena` ولا `main.rs` خارج فرع
 `--compare` ولا أي منتج MIR. النصف المتبقي — أن يستهلك المُدقِّق `CheckResult` بدل أن يبني
 تحليلين مستقلّين — **مؤجَّل إلى M3** لأنه يشترط D-2 وD-4 وD-6.
 
@@ -681,7 +681,7 @@ pub fn check(req: CheckRequest) -> CheckResult;
 | T7 | `phase4_architecture_guard` | شجرة `src/` | لا `Lexer::new`/`Parser::new`/`SemanticArena::analyze`/`OwnershipPass::run` خارج `frontend.rs`/`pipeline.rs` | منع السلطة الثانية |
 | T8 | `phase4_lsp_incremental` | مستند متغير | زمن إعادة التحليل ≤ حدّ محدد، ونتيجة مطابقة للتحليل الكامل | R6 |
 | T9 | `phase4_import_parity` | 06 من دليلين مختلفين + مشروع متعدد | نفس الحكم ونفس الخطأ مع `FileId` الصحيح | R8، #85 |
-| T10 | `phase4_compare_truthfulness` | 01، 03، 05 | لا DIFF لبرنامج متطابق؛ لا MATCH عند فشل الاثنين؛ `ownership: NOT RUN` ظاهر | الثابت 5، #86 — **سُلِّم 2026-11-05** (4 خلايا + 8 وحدات تضبط انحراف MIR صناعياً) |
+| T10 | `phase4_compare_truthfulness` | 01، 03، 05 | لا DIFF لبرنامج متطابق؛ لا MATCH عند فشل الاثنين؛ `ownership: RUN` ظاهر | الثابت 5، #86 — **سُلِّم 2026-11-05** (4 خلايا + 8 وحدات تضبط انحراف MIR صناعياً) |
 | T11 | `phase4_behavior_freeze` | 11 + G2 + G3 | `ΔD-verdict ⊂ {صف 02 في M1 فقط}` وفي بقية الخطوات `== ∅`؛ `ΔD-diag` ⊂ جدول التحويل | الثابتة 1 |
 | T12 | `phase4_negative_controls` | كل برنامج مصمم للفشل، ومنه **02 (D-1)** و03 | الفشل على **كل** مسار، ورفض صريح لا صامت، مع بقاء 01 و06\_mod و07 و08 و09 مقبولة | منع القبول الصامت |
 
@@ -733,7 +733,7 @@ pub fn check(req: CheckRequest) -> CheckResult;
 | `src/lsp/lint.rs` | حذف `analyze_inner` المستقل والدمج والتصنيف | M3/M5 | **عالية** |
 | `src/lsp/document.rs` | استهلاك `CheckResult` + ذاكرة | M3 | متوسطة |
 | `src/lsp/unicode.rs` | حدود التحويل فقط | M4 | منخفضة |
-| `src/regression_harness.rs` | مراقب `CheckResult`، `NOT RUN` صريح | M7 | متوسطة |
+| `src/regression_harness.rs` | مراقب `CheckResult`، `ownership: RUN` صريح | M7 | متوسطة |
 | `src/stdlib_loader.rs` / `stdlib_authority.rs` | prelude كحقل `CheckRequest` | M3 | منخفضة |
 | `src/normalizer.rs` | لا تغيير (دالة نقية) | — | — |
 | `src/serializer.rs` | إخراج مواضع اختياري للاختبارات | M2 | منخفضة |

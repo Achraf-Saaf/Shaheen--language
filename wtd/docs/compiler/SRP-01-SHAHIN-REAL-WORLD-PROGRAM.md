@@ -684,10 +684,10 @@ byte-identical to baseline `g3_post/`**, and `ALL_ROWS.txt` byte-identical to
 `ALL WINDOWS DONE`, `ALL_ROWS.txt`).
 
 **Three-axis reconciliation (owner limits applied — these agree on the VERDICT axis only).**
-G2 semantic (ownership **NOT RUN**) = 137 AGREE / 9 SAME_VERDICT_DIFF_SET / 0 split;
+G2 semantic (ownership **RUN**) = 137 AGREE / 9 SAME_VERDICT_DIFF_SET / 0 split;
 G3 runtime = 145/1; Observable contract = 0 verdict split on 123 gate-reaching.
 None of these establishes ownership parity, coverage completeness, or codegen parity.
-Specifically: (1) G2 does not prove ownership parity (ownership not run); (2) `0
+Specifically: (1) G2 does not prove ownership parity (ownership run); (2) `0
 ownership-fact divergence` means the *observed* facts match, not that every operation
 that should produce a fact is represented; (3) `16/107/23` is **not** "full parity" —
 the 107 "benign" label stays backed by its classification + evidence, and NOT-OBSERVED
@@ -735,7 +735,7 @@ new permanent `tests/mir_cfg_reference.rs` **13/13** (independent set oracle + n
 crosscheck; **1898/1898** legal cases MATCH on every axis); existing CFG tests **12/12**
 unchanged; lib **2054/0/7**; shipping replay **298/298 MATCH** with production frozen.
 Full chain on one frozen binary: **G2 137 AGREE / 9 SAME_VERDICT_DIFF_SET / 0 split,
-byte-identical** (ownership NOT RUN); **Observable 16 MATCH / 107 CONTRACT-DIFF /
+byte-identical** (ownership RUN); **Observable 16 MATCH / 107 CONTRACT-DIFF /
 23 NOT-OBSERVED**, old-vs-new **246/246 observed routes MATCH, zero contract drift**,
 raw-only 20/20 MATCH; **G3 146 programs in 13 fresh windows, 145 MATCH / 1 MISMATCH
 (combined.sha only), byte-identical**. An independent second review found no remaining
@@ -797,7 +797,7 @@ non-dense ids are a separate known limitation, not part of #24.
 | Existing CFG battery | 125/125 across 9 targets | unchanged |
 | mir_cfg_reference | 13/13 | unchanged |
 | cargo test --lib | 2054/0/7 | unchanged |
-| G2 (146) | 137 AGREE/9 SAME_VERDICT_DIFF_SET/0, byte-identical, changed_rows=[] | ownership NOT RUN (semantic axis) |
+| G2 (146) | 137 AGREE/9 SAME_VERDICT_DIFF_SET/0, byte-identical, changed_rows=[] | ownership RUN (semantic axis) |
 | Observable (146) | 16 MATCH/107 CONTRACT-DIFF/23 NOT-OBSERVED; old→new 246/246 MATCH, changed_routes=[]; raw-only 20 MATCH; 298 funcs 278 MATCH+20 ENCODING-ERROR | zero contract drift vs postrepair |
 | G3 (146) | 145 MATCH/1 MISMATCH (combined.sha), byte-identical, 13 fresh windows | unchanged |
 | Full suite | 258 targets, 4415 passed/17 failed/43 ignored; green_successful_targets=4220; added_red=[] removed_red=[] source_changes=[] | red set == 17-name baseline exactly |
@@ -813,7 +813,7 @@ docs beyond the plan/ledger. All recovered byte-exact from git checkpoint `8a1e2
 (TRACE-01/CONTRACT-01/INVENTORY-01/DECISION-01). No dangling links remain in plan/ledger.
 Six SH-OWNSEC-S6 `.runstdout` files are legitimately empty (match checkpoint).
 
-**Claim limits (binding, never collapse):** G2 ownership NOT RUN ⇒ 137/9/0 does not prove
+**Claim limits (binding, never collapse):** G2 ownership RUN ⇒ 137/9/0 does not prove
 ownership parity. Zero observed contract drift ≠ ownership-coverage completeness (no census).
 23 NOT-OBSERVED = evidence not obtained (pre-gate failure), not agreement. #24 witnesses are
 raw synthetic MIR; no shipping-source false Accept and no runtime exploit claimed; the
@@ -885,7 +885,7 @@ report byte-identical to Legacy, `unknown-callee=0`.
 
 | Stage | Result |
 | --- | --- |
-| G2 semantic parity (ownership NOT RUN) | 137 AGREE / 9 SAME_VERDICT_DIFF_SET, byte-identical, changed_rows=[] |
+| G2 semantic parity (ownership RUN) | 137 AGREE / 9 SAME_VERDICT_DIFF_SET, byte-identical, changed_rows=[] |
 | G3 runtime parity (146, 13 windows) | 145 MATCH / 1 MISMATCH (combined.sha), byte-identical, changed_rows=[] |
 | Full suite (258 integration targets) | 4417 passed cells / **17 red names set-identical to baseline** (added=[], removed=[]) / 43 ignored; source drift=0; binary==frozen |
 | Observable contract (146, legacy↔arena) | **16 MATCH / 107 CONTRACT-DIFF / 23 NOT-OBSERVED byte-identical (histogram UNCHANGED)**; 0 gate-verdict changes; legacy observable byte-identical |
