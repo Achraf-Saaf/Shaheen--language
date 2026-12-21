@@ -504,10 +504,21 @@ fn scan_file(file_path: &str, findings: &mut Vec<Finding>) {
             ),
         ];
 
-        let mut skip_rest = false;
+        let mut in_test_module = false;
+        let mut test_module_depth: i32 = 0;
+        let mut seen_open_brace = false;
         for (line_num, line) in lines.iter().enumerate() {
-            if skip_rest {
-                break;
+            if in_test_module {
+                for ch in line.chars() {
+                    if ch == '{' { test_module_depth += 1; seen_open_brace = true; }
+                    if ch == '}' { test_module_depth -= 1; }
+                }
+                if seen_open_brace && test_module_depth <= 0 {
+                    in_test_module = false;
+                    test_module_depth = 0;
+                    seen_open_brace = false;
+                }
+                continue;
             }
             if line.trim() == "#[cfg(test)]" {
                 let next = lines[line_num + 1..]
@@ -516,7 +527,8 @@ fn scan_file(file_path: &str, findings: &mut Vec<Finding>) {
                     .map(|s| s.trim())
                     .unwrap_or("");
                 if next.starts_with("mod ") {
-                    skip_rest = true;
+                    in_test_module = true;
+                    test_module_depth = 0;
                 }
                 continue;
             }
