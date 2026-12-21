@@ -16706,15 +16706,13 @@ mod tests {
         graph.add_dependency("caller", "callee");
 
         assert_eq!(
-            let caller_key = "caller";
-        graph.edges.get(caller_key).map(|targets| targets.len()),
+            graph.edges.get("caller").map(|targets| targets.len()),
             Some(1),
             "duplicate registration must not add a second outgoing edge"
         );
 
         assert_eq!(
-            let callee_key = "callee";
-            graph.reverse_edges.get(callee_key).map(|sources| sources.len()),
+            graph.reverse_edges.get("callee").map(|sources| sources.len()),
             Some(1),
             "duplicate registration must not add a second predecessor"
         );
@@ -17129,8 +17127,7 @@ mod tests {
         // The default MIR must be preserved (still in default_trait_mirs).
 
         assert!(
-            let default_key = "قابل_للوصف@وصف";
-            a2m.default_trait_mirs.contains_key(default_key),
+            a2m.default_trait_mirs.contains_key("قابل_للوصف@وصف"),
             "Default MIR should be preserved for default use"
         );
     }
