@@ -1,6 +1,0 @@
-late_line   legacy  exit=1 coords=[] codes=[] bullets=0
-late_line   arena   exit=0 coords=[] codes=[] bullets=0
-syntax      legacy  exit=1 coords=[] codes=[] bullets=0
-syntax      arena   exit=0 coords=[] codes=[] bullets=0
-two_errors  legacy  exit=1 coords=[('1', '1'), ('1', '1')] codes=['error', 'error'] bullets=4
-two_errors  arena   exit=1 coords=[] codes=[] bullets=2

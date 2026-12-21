@@ -1,6 +1,0 @@
-dbg-1322  legacy  exit=0 exe=True out=IDE-LIVE-OK
-dbg-1322  arena   exit=0 exe=True out=IDE-LIVE-OK
-gnu-0933  legacy  exit=0 exe=True out=IDE-LIVE-OK
-gnu-0933  arena   exit=0 exe=True out=2169363659904
-rel-1021  legacy  exit=0 exe=True out=IDE-LIVE-OK
-rel-1021  arena   exit=1 exe=False out=<NO-DELIM> \u064a() stderr=[DEBUG] Monomorphization loop: 0 required_instantiations

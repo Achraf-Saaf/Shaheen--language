@@ -1,4 +1,0 @@
-legacy  tabeq-ascii    exit=0 sec=IDE-LIVE-OK\n
-legacy  tabeq_nsp-var  exit=0 sec=ASCII-IN-VAR\n
-arena   tabeq-ascii    exit=0 sec=1879515888832\n
-arena   tabeq_nsp-var  exit=0 sec=ASCII-IN-VAR\n

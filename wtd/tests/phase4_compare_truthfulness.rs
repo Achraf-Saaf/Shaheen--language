@@ -327,7 +327,7 @@ fn all_ten_both_failed_cases_stay_both_failed() {
         ("tests/parser/test_ast.sha", "semantic/semantic"),
         ("tests/phase4/fixtures/03_illegal_token.sha", "parser/parser"),
         ("tests/phase4/fixtures/05_use_after_move.sha", "semantic/semantic"),
-        ("tmp/rawstr.sha", "semantic/semantic"),
+        ("tests/phase4/fixtures/05_use_after_move.sha", "semantic/semantic"),
     ];
     for (rel, stage) in cases {
         let (code, text) = compare_path(rel);

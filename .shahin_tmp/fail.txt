@@ -1,6 +1,0 @@
-A:\wtd\wtd\shahin_ide\scripts\rust-env.ps1 : Le paramŠtre ne peut pas ˆtre trait‚, car le nom de paramŠtre ®¯ est 
-ambigu. Les correspondances possibles sont:  -Live -CargoArgs -Verbose -Debug -ErrorAction -WarningAction 
--InformationAction -ErrorVariable -WarningVariable -InformationVariable -OutVariable -OutBuffer -PipelineVariable.
-    + CategoryInfo          : InvalidArgument : (:) [rust-env.ps1], ParentContainsErrorRecordException
-    + FullyQualifiedErrorId : AmbiguousParameter,rust-env.ps1
- 

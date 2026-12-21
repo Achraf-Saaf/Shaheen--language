@@ -75,3 +75,7 @@ wtd/og.diff
 /26100.7705.260126-1049.ge_release_svc_prod3_WindowsSDK/
 /*.vsix
 /clang+llvm-18.1.0-x86_64-pc-windows-msvc/
+
+# Scratch / generated temp (untracked)
+.shahin_tmp/
+wtd/tmp/

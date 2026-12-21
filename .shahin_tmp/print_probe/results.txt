@@ -1,4 +1,0 @@
-ascii   exit=0 marks=[792, 795] program_section='3014451887264\n'
-arabic  exit=0 marks=[792, 795] program_section='1947827469472\n'
-mixed   exit=0 marks=[793, 796] program_section='2334233296032\n'
-var     exit=1 marks=[] program_section='<<NO-DELIMITER>> exit=1'

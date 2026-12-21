@@ -1,1 +1,0 @@
-âŒ Failed to list errors: Error documentation path not found: docs/errors
