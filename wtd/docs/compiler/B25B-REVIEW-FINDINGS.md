@@ -218,8 +218,11 @@ channel are unchanged; M1–M25 evidence stands.
 - Full `cargo test --locked --tests` suite rerun on 2026-12-21: 306 targets,
   4911 passed, 0 failed, 46 ignored, exit 0, including
   `fuzz_ten_million_programs_no_ice` (ok, 1183.94 s).
-- The curated G2/G3/observable/json-mir corpus compare was not rerun. The
-  chain's G2/G3 result targets passed.
+- The curated G2/G3/observable/json-mir corpus compare was not part of the
+  original B25B closure pass. It was run separately on 2026-12-21 and recorded
+  here as a follow-up: MATCH=0, BOTH-FAILED=10, VERDICT-DIFF=0,
+  EVIDENCE-DRIFT=115, OTHER=0 (script exit 0). `ao_g2_diag_diff_10_rows`
+  2/2 and `phase4_compare_truthfulness` 6/6.
 - Gate change: `src/ownership_gate.rs` fail-closed handling for unresolved field
   identity (§4.2); no threshold, obligation, or exception weakened; no lowering
   change (`src/semantic_arena.rs` untouched).
