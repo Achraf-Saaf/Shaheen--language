@@ -22,4 +22,21 @@ Certification is strong, but blockers remain:
 - Repository cleanup is not complete.
 - No explicit approval to lift CAUTION has been recorded.
 
-CAUTION is not lifted. Certification results stay intact. No compiler behavior changed.
+CAUTION is not lifted. Certification results stay intact.
+
+## Closure Registries
+
+The remaining string-keyed closure registries in `src/arena_to_mir.rs` are justified.
+Their keys are compiler-generated closure names. They are unique identities, not user-facing names.
+See `src/arena_to_mir.rs` for the affected registries.
+
+## Evidence Drift
+
+113 cases are recorded as evidence drift. All are labeled `AST,MIR,LLVM IR`.
+They are accepted drift cases. They are documented, not fixed.
+
+## Both-Failed Cases
+
+Both-failed cases are real shared failures. They are pinned by `all_nine_both_failed_cases_stay_both_failed` in `tests/phase4_compare_truthfulness.rs`.
+
+No compiler behavior changed.
