@@ -11,6 +11,18 @@
 # link-arg paths) stay Windows-style.
 
 _ws_unix="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+
+# Repair a shell poisoned by an older version of this script. It exported CRT
+# link flags (crt_stub objects, vcruntime.lib/ucrt.lib/msvcrt.lib) into
+# RUSTFLAGS-like variables; every link then fails on __vcrt_initialize /
+# __acrt_initialize. Only values carrying those old flags are removed.
+for _stale in RUSTFLAGS RUSTDOCFLAGS CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS; do
+    _val="${!_stale:-}"
+    if [ -n "$_val" ] && printf '%s' "$_val" | grep -Eq 'crt_stub|vcruntime\.lib|msvcrt\.lib|ucrt\.lib'; then
+        unset "$_stale"
+        echo "Cleared stale $_stale (left by an older setup_env.sh)."
+    fi
+done
 _win() { (cd "$1" && pwd -W); }
 _unix() { printf '/a/%s' "${1#*:}"; }
 
@@ -100,7 +112,6 @@ done
 if [ -n "$_lib_entries" ]; then export LIB="$_lib_entries"; fi
 
 _crt="$(_win "$_ws_unix")/crt_stub"
-_link_args="-C link-arg=/INCLUDE:_tls_used -C link-arg=$_crt/tls_stub.obj -C link-arg=$_crt/round_stub.obj -C link-arg=$_crt/crt_stub_stripped.obj"
 
 # Cargo links dependency build scripts before this project's build.rs runs, so
 # the stub artifacts have to exist on disk already; build.rs regenerates them,
@@ -124,18 +135,17 @@ if [ -d "$_dummy_unix" ] && ! ls "$_dummy_unix"/*.lib >/dev/null 2>&1; then
     fi
 fi
 
-if [ -n "$_msvc_lib_unix" ] && [ -n "$_sdk_ucrt_unix" ] && [ -n "$_sdk_um_unix" ]; then
-    _runtime_args="-C link-arg=/LIBPATH:$(_shortp "$(_win "$_msvc_lib_unix")")"
-    _runtime_args="$_runtime_args -C link-arg=/LIBPATH:$(_shortp "$(_win "$_sdk_ucrt_unix")")"
-    _runtime_args="$_runtime_args -C link-arg=/LIBPATH:$(_shortp "$(_win "$_sdk_um_unix")")"
-    _runtime_args="$_runtime_args -C link-arg=vcruntime.lib -C link-arg=ucrt.lib -C link-arg=msvcrt.lib"
-    _link_args="$_link_args $_runtime_args"
-else
+# 6. Link flags: none are set here.
+#    build.rs puts the MSVC/UCRT library directories on the linker search
+#    path (it discovers them with vswhere and the newest Windows SDK), and
+#    .cargo/config.toml selects lld-link.exe. Extra RUSTFLAGS link-args only
+#    forced a full rebuild and duplicated CRT imports, which broke links with
+#    "__vcrt_initialize"/"__acrt_initialize" (static vs import libs).
+#    The LIB environment variable (set above) supplies the search paths to
+#    lld-link for dependency build scripts.
+if [ -z "$_msvc_lib_unix" ] || [ -z "$_sdk_ucrt_unix" ] || [ -z "$_sdk_um_unix" ]; then
     echo "setup_env: WARNING: no Visual Studio C++ runtime / Windows SDK libraries found; MSVC-target links may fail on CRT symbols." >&2
 fi
-
-export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="$_link_args"
-export RUSTDOCFLAGS="$_link_args"
 
 echo "SHAHIN_LLVM_PREFIX = $SHAHIN_LLVM_PREFIX"
 echo "SHAHIN_W64DEVKIT   = ${SHAHIN_W64DEVKIT:-<none>}"
