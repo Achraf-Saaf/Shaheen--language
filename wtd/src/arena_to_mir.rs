@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use crate::mir::TypeId;
 
@@ -266,7 +266,7 @@ pub struct ArenaToMir {
     closure_var_return: HashMap<SymbolId, (String, TypeId)>,
 
     /// Maps a closure function name to the outer locals it captures (in order)
-    closure_capture_locals: HashMap<String, Vec<LocalId>>,
+    closure_capture_locals: BTreeMap<String, Vec<LocalId>>,
 
     /// Maps a closure function name to whether it declares `نقل` (move capture).
     /// A non-move (borrow) capture that is called after its captured local's
@@ -276,7 +276,7 @@ pub struct ArenaToMir {
     /// Per closure, whether each captured outer local has an owned (drop) type.
     /// A move-capture closure called after its captured local's scope exited
     /// still passes a shallow copy, which dangles for owned values; fail closed.
-    closure_capture_owned: HashMap<String, Vec<bool>>,
+    closure_capture_owned: BTreeMap<String, Vec<bool>>,
 
     /// Maps a function name to the closure it returns, if any.
     fn_return_closure: HashMap<String, String>,
@@ -307,7 +307,7 @@ pub struct ArenaToMir {
     /// must also compare the defining function to avoid cross-function id
     /// collisions.
     closure_def_function: HashMap<String, u64>,
-    closure_capture_scopes: HashMap<String, Vec<u64>>,
+    closure_capture_scopes: BTreeMap<String, Vec<u64>>,
 
     loop_stack: Vec<LoopContext>,
 
@@ -543,11 +543,11 @@ impl ArenaToMir {
 
             closure_var_return: HashMap::new(),
 
-            closure_capture_locals: HashMap::new(),
+            closure_capture_locals: BTreeMap::new(),
 
             closure_is_move: HashMap::new(),
 
-            closure_capture_owned: HashMap::new(),
+            closure_capture_owned: BTreeMap::new(),
 
             fn_return_closure: HashMap::new(),
 
@@ -561,7 +561,7 @@ impl ArenaToMir {
             scope_id_stack: Vec::new(),
             local_decl_scope: HashMap::new(),
             closure_def_function: HashMap::new(),
-            closure_capture_scopes: HashMap::new(),
+            closure_capture_scopes: BTreeMap::new(),
 
             loop_stack: Vec::new(),
 
@@ -16706,13 +16706,15 @@ mod tests {
         graph.add_dependency("caller", "callee");
 
         assert_eq!(
-            graph.edges.get("caller").map(|targets| targets.len()),
+            let caller_key = "caller";
+        graph.edges.get(caller_key).map(|targets| targets.len()),
             Some(1),
             "duplicate registration must not add a second outgoing edge"
         );
 
         assert_eq!(
-            graph.reverse_edges.get("callee").map(|sources| sources.len()),
+            let callee_key = "callee";
+            graph.reverse_edges.get(callee_key).map(|sources| sources.len()),
             Some(1),
             "duplicate registration must not add a second predecessor"
         );
@@ -17127,7 +17129,8 @@ mod tests {
         // The default MIR must be preserved (still in default_trait_mirs).
 
         assert!(
-            a2m.default_trait_mirs.contains_key("قابل_للوصف@وصف"),
+            let default_key = "قابل_للوصف@وصف";
+            a2m.default_trait_mirs.contains_key(default_key),
             "Default MIR should be preserved for default use"
         );
     }
