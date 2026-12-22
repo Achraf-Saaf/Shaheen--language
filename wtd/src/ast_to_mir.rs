@@ -10134,6 +10134,19 @@ impl<'a> AstToMir<'a> {
         // Before this, every operator was hardcoded to Number, so a comparison
         // result was an i64 that then had to be widened back to i1 at a Boolean
         // sink (an illegal `zext i1 -> i64` immediately followed by `ret i1`).
+        // AO-P2-S2-TEXT-DEFECT-01: text concatenation (`نص + نص`) yields a text
+        // result local. Previously every arithmetic Add result was typed as
+        // Number (i64), so a stored `i8*` was later loaded as `i64` and nested
+        // concatenation fell into numeric add. Keep non-string Add as Number.
+        let is_text_concat = op == BinaryOp::Add
+            && matches!(
+                self.operand_shahin_type(&left_op),
+                Some(ShahinType::Str)
+            )
+            && matches!(
+                self.operand_shahin_type(&right_op),
+                Some(ShahinType::Str)
+            );
         let var_type = match op {
             BinaryOp::Eq
             | BinaryOp::Ne
@@ -10141,6 +10154,7 @@ impl<'a> AstToMir<'a> {
             | BinaryOp::Le
             | BinaryOp::Gt
             | BinaryOp::Ge => self.semantic.boolean_type(),
+            BinaryOp::Add if is_text_concat => self.semantic.string_type(),
             BinaryOp::Add
             | BinaryOp::Sub
             | BinaryOp::Mul

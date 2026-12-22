@@ -5801,13 +5801,22 @@ impl<'a> MirToIr<'a> {
 
                     let mut rhs_loaded = rhs_val.clone();
 
-                    let lhs_is_local = lhs_val.starts_with('%')
-                        && !lhs_val.contains(".")
-                        && lhs_val[1..].chars().all(|c| c.is_ascii_digit());
+                    // Only a bare local place is an alloca slot whose value must
+                    // be loaded. Constants and projected operands are already
+                    // materialized to an `i8*` value by `operand_to_string`;
+                    // loading their `%N` register again dereferences a string
+                    // pointer as `i8**` (AO-P2-S2-TEXT-DEFECT-01).
+                    let lhs_is_local = matches!(
+                        lhs,
+                        Operand::Copy(_, place) | Operand::Move(_, place)
+                            if place.projection().is_empty()
+                    );
 
-                    let rhs_is_local = rhs_val.starts_with('%')
-                        && !rhs_val.contains(".")
-                        && rhs_val[1..].chars().all(|c| c.is_ascii_digit());
+                    let rhs_is_local = matches!(
+                        rhs,
+                        Operand::Copy(_, place) | Operand::Move(_, place)
+                            if place.projection().is_empty()
+                    );
 
                     if lhs_is_local {
                         let load_reg = format!("%{}", self.next_reg);

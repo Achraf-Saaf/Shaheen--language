@@ -1,0 +1,189 @@
+{
+  "schema": 1,
+  "slice": "p2-s2-text-2026-12-22",
+  "comment": "P2/S2: text controls. Mutations target the UTF-8 glob matcher, codepoint find_from, double-to-text formatting, ASCII case mapping, trim, repeat count handling in runtime.c, literal-concat operand loading in mir_to_ir.rs, and Legacy text-concat result typing in ast_to_mir.rs (AO-P2-S2-TEXT-DEFECT-01). Each mutation is killed by registered controls; restores must be byte-identical.",
+  "mutations": [
+    {
+      "name": "p2s2-glob-question-disabled",
+      "file": "src/qamar/runtime.c",
+      "find": "} else if (pi < plen && p[pi] == '?') {",
+      "replace": "} else if (0 && pi < plen && p[pi] == '?') {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s2_text_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s2_glob_star_and_question_utf8",
+        "p2_s2_glob_worst_case_no_backtracking"
+      ],
+      "note": "Disables the '?' branch in shahin_str_match; codepoint glob question controls fail."
+    },
+    {
+      "name": "p2s2-glob-star-disabled",
+      "file": "src/qamar/runtime.c",
+      "find": "if (pi < plen && p[pi] == '*') {",
+      "replace": "if (0 && pi < plen && p[pi] == '*') {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s2_text_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s2_glob_star_and_question_utf8",
+        "p2_s2_glob_worst_case_no_backtracking",
+        "p2_s2_text_ops_cycle_stress_both_routes",
+        "p2_s2_routes_parity_on_combined_text_pipeline"
+      ],
+      "note": "Disables the '*' branch in shahin_str_match; star glob controls and cycle/combined fail."
+    },
+    {
+      "name": "p2s2-find-from-byte-index",
+      "file": "src/qamar/runtime.c",
+      "find": "return from + shahin_cp_of_byte(s + start, found - (const char*)s - start);",
+      "replace": "return (int64_t)(found - (const char*)s);",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s2_text_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s2_find_from_codepoint_index_and_bounds",
+        "p2_s2_routes_parity_on_combined_text_pipeline"
+      ],
+      "note": "Returns a byte offset instead of a codepoint index from shahin_str_find_from."
+    },
+    {
+      "name": "p2s2-double-to-text-precision",
+      "file": "src/qamar/runtime.c",
+      "find": "snprintf(r, 40, \"%.15g\", value);",
+      "replace": "snprintf(r, 40, \"%.17g\", value);",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s2_text_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s2_float_to_text_precision",
+        "p2_s2_text_ops_cycle_stress_both_routes",
+        "p2_s2_routes_parity_on_combined_text_pipeline"
+      ],
+      "note": "Changes double formatting from 15 to 17 significant digits; 0.1+0.2 no longer formats as 0.3."
+    },
+    {
+      "name": "p2s2-upper-ascii-disabled",
+      "file": "src/qamar/runtime.c",
+      "find": "r[i] = (c >= 'a' && c <= 'z') ? (char)(c - 32) : (char)c;",
+      "replace": "r[i] = (char)c;",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s2_text_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s2_case_mapping_ascii_only_preserves_arabic",
+        "p2_s2_routes_parity_on_combined_text_pipeline"
+      ],
+      "note": "Drops ASCII upper-case mapping in shahin_str_upper; mixed-case controls fail."
+    },
+    {
+      "name": "p2s2-trim-whole-disabled",
+      "file": "src/qamar/runtime.c",
+      "find": "char* shahin_str_trim(void* str) {\r\n    const char* s = (const char*)str;\r\n    if (s == NULL) s = \"\";\r\n    while (*s && shahin_is_space((unsigned char)*s)) s++;\r\n    size_t n = strlen(s);\r\n    while (n > 0 && shahin_is_space((unsigned char)s[n - 1])) n--;\r\n    char* r = (char*)malloc(n + 1);\r\n    if (r == NULL) return NULL;\r\n    memcpy(r, s, n);\r\n    r[n] = '\\0';\r\n    return r;\r\n}",
+      "replace": "char* shahin_str_trim(void* str) {\r\n    (void)str;\r\n    return shahin_strdup(\"\");\r\n}",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s2_text_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s2_trim_ascii_whitespace_preserves_utf8",
+        "p2_s2_text_ops_cycle_stress_both_routes",
+        "p2_s2_routes_parity_on_combined_text_pipeline"
+      ],
+      "note": "Replaces shahin_str_trim with an always-empty result; trim/cycle/combined controls fail."
+    },
+    {
+      "name": "p2s2-repeat-negative-count",
+      "file": "src/qamar/runtime.c",
+      "find": "if (count < 0) count = 0;",
+      "replace": "if (count < 0) count = 1;",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s2_text_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s2_repeat_counts_and_utf8",
+        "p2_s2_routes_parity_on_combined_text_pipeline"
+      ],
+      "note": "Negative repeat count returns one copy instead of empty; repeat controls fail."
+    },
+    {
+      "name": "p2s2-literal-concat-eager-load",
+      "file": "src/mir_to_ir.rs",
+      "find": "                    // Only a bare local place is an alloca slot whose value must\r\n                    // be loaded. Constants and projected operands are already\r\n                    // materialized to an `i8*` value by `operand_to_string`;\r\n                    // loading their `%N` register again dereferences a string\r\n                    // pointer as `i8**` (AO-P2-S2-TEXT-DEFECT-01).\r\n                    let lhs_is_local = matches!(\r\n                        lhs,\r\n                        Operand::Copy(_, place) | Operand::Move(_, place)\r\n                            if place.projection().is_empty()\r\n                    );",
+      "replace": "                    // Only a bare local place is an alloca slot whose value must\r\n                    // be loaded. Constants and projected operands are already\r\n                    // materialized to an `i8*` value by `operand_to_string`;\r\n                    // loading their `%N` register again dereferences a string\r\n                    // pointer as `i8**` (AO-P2-S2-TEXT-DEFECT-01).\r\n                    let lhs_is_local = matches!(\r\n                        lhs,\r\n                        Operand::Copy(_, place) | Operand::Move(_, place)\r\n                            if place.projection().is_empty()\r\n                    ) || matches!(lhs, Operand::Constant(_, Constant::String(_)));",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s2_text_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s2_literal_concat_both_routes"
+      ],
+      "note": "Reintroduces eager load of a materialized Constant::String left operand in the string-concat lowering; literal concat crashes as in AO-P2-S2-TEXT-DEFECT-01."
+    },
+    {
+      "name": "p2s2-legacy-concat-result-typed-number",
+      "file": "src/ast_to_mir.rs",
+      "find": "            BinaryOp::Add if is_text_concat => self.semantic.string_type(),",
+      "replace": "            BinaryOp::Add if is_text_concat => self.semantic.number_type(),",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s2_text_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s2_literal_concat_both_routes"
+      ],
+      "note": "Reverts Legacy text-concat result local type to Number (i64); nested literal concat crashes on the Legacy route as in AO-P2-S2-TEXT-DEFECT-01."
+    }
+  ]
+}
