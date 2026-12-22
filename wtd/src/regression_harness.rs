@@ -207,13 +207,20 @@ fn count_arena_nodes(
 ) -> (usize, HashMap<String, usize>) {
     let mut count = 0;
     let mut types = HashMap::new();
-    for (_, node) in arena.iter() {
-        // Structurally equivalent wrappers and differently named twin kinds.
-        // Legacy counts statements directly and does not count a Program root
-        // or a function-body block as separate nodes.
+    // Legacy counts statements directly and does not count a Program root
+    // or the block wrapper that holds a function body as separate nodes.
+    let function_body_blocks: std::collections::HashSet<crate::intern::NodeId> = arena
+        .iter()
+        .filter_map(|(_, node)| match node {
+            crate::ast_arena::Node::FunctionDeclaration { body, .. } => Some(*body),
+            _ => None,
+        })
+        .collect();
+    for (id, node) in arena.iter() {
         let name = match node {
             crate::ast_arena::Node::Program { .. } => continue,
-            crate::ast_arena::Node::BlockStatement { .. } => continue,
+            crate::ast_arena::Node::BlockStatement { .. }
+                if function_body_blocks.contains(&id) => continue,
             crate::ast_arena::Node::FunctionDeclaration { .. } => "FunctionStatement".to_string(),
             crate::ast_arena::Node::LetStatement { .. } => "VarStatement".to_string(),
             crate::ast_arena::Node::NumberLiteral { .. } => "IntegerLiteral".to_string(),
