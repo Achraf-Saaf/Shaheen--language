@@ -31,9 +31,12 @@ See `src/arena_to_mir.rs` for the affected registries.
 
 ## Evidence Drift
 
-113 cases are recorded as evidence drift. Most are labeled `AST,MIR,LLVM IR`.
-`tests/phase4/fixtures/01_valid.sha` is now labeled `MIR,LLVM IR`.
-They are accepted drift cases. They are documented, not fixed.
+Accepted evidence-drift cases remain documented, not fixed. Most are labeled `AST,MIR,LLVM IR`.
+
+Narrower labels in the current set:
+- `MIR,LLVM IR`: `tests/phase4/fixtures/01_valid.sha`, `tests/ao_ret_cast_int.sha`, `tests/f_write1_loop_accumulator.sha`, `tests/simple_test.sha`, `tests/test_matrix.sha`
+- `AST,LLVM IR`: `tests/b23_probe_ambig.sha`
+- `AST,MIR,LLVM IR`: `tests/ao_mir_temp_borrow_move.sha` and the other accepted cases
 
 ## Both-Failed Cases
 
