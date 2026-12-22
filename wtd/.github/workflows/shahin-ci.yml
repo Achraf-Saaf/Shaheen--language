@@ -55,13 +55,21 @@ jobs:
         run: cargo check --all-targets
 
       - name: Build debug compiler
-        run: cargo build --bin shahin --locked
+        run: |
+          cargo build --bin shahin --locked
+          test -x ./target/debug/shahin
 
       - name: Linux compile smoke test
         run: bash tests/linux_compile_smoke.sh ./target/debug/shahin
 
       - name: Run fast certification
-        run: cargo xtask certify --fast
+        run: |
+          if [ ! -x ./target/debug/shahin ]; then
+            echo "debug shahin binary missing; building it"
+            cargo build --bin shahin --locked
+          fi
+          test -x ./target/debug/shahin
+          cargo xtask certify --fast
 
   compiler-quality:
     runs-on: windows-latest
