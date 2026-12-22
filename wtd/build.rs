@@ -110,8 +110,10 @@ fn resolve_llvm_root() -> PathBuf {
             manifest.display()
         ));
     }
-    println!("cargo:warning=SHAHIN_LLVM_PREFIX is not set; using LLVM tools from PATH");
-    PathBuf::from("")
+    fail(&format!(
+        "SHAHIN_LLVM_PREFIX is not set and no LLVM 18.1 toolchain was found under '{}'. Set SHAHIN_LLVM_PREFIX.",
+        manifest.display()
+    ));
 }
 
 /// Find `<dir>/clang+llvm-*` (or the nested `<dir>/clang+llvm-*/clang+llvm-*`)

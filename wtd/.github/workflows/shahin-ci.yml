@@ -36,17 +36,14 @@ jobs:
           cargo build --bin shahin --locked
           test -x ./target/debug/shahin
 
-      - name: Linux compile smoke test
-        run: bash tests/linux_compile_smoke.sh ./target/debug/shahin
-
-      - name: Linux CI smoke
+      - name: Linux smoke test
         run: |
           if [ ! -x ./target/debug/shahin ]; then
             echo "debug shahin binary missing; building it"
             cargo build --bin shahin --locked
           fi
           test -x ./target/debug/shahin
-          bash tests/linux_ci_smoke.sh
+          bash tests/linux_smoke.sh
 
   compiler-quality:
     runs-on: windows-latest
