@@ -6,11 +6,44 @@
 - Full suite result recorded on 2026-12-21: 306 targets, 4911 passed, 0 failed, 46 ignored.
 - No compiler behavior changed in the documentation pass.
 
+## P2 (2026-12-22 Progress)
+
+- **S1 (`collections`):** `p2_s1_collections_controls` **28/28** in both debug and release (with `stdlib_authority_axis` 6/6, `stdlib_unsupported_boundary` 7/7 in both debug and release); mutations 7/7 killed and restored. Full debug suite (prior to S2–S4 wiring): 306 targets, 4916 passed, 0 failed, 51 ignored. Real collection builtin ops (`push`/`read`/`enqueue`/`dequeue`) remain gated as recorded in `AO-P2-S1-COLLECTIONS-PREREG-01.md`.
+- **S2 (`نصوص.sha`):** Implemented UTF-8 codepoint-aware iterative glob matcher `shahin_str_match` (`نص_يوافق`) in `src/qamar/runtime.c` (no catastrophic backtracking) and wired across `builtin_registry.rs`, `ast_to_mir.rs`, and `mir_to_ir.rs` (lazy declaration + literal borrow). End-to-end tests verified Arabic UTF-8 trim/search/substring/replace/repeat/case/float-to-text/starts_with/ends_with/glob matching.
+- **S3 (`ملفات.sha` + `نظام_تشغيل.sha`):** Wired existing generation-checked file handle APIs (`ملف_افتح`, `_فتح_ملف_c`, `_إغلاق_ملف_c`/`ملف_أغلق`, `_اقرأ_سطر_c`/`ملف_اقرأ_سطر`, `_اكتب_c`, `ملف_اكتب`, `ملف_اقرأ_كامل`, `ملف_اكتب_كامل`, `ملف_احذف`, `مجلد_أنشئ`, `مسار_التشغيل_الحالي`, `ملف_الحجم`; upgraded `_اقرا_كامل_c` to `shahin_file_read_all`) and added Windows UTF-8 `shahin_os_name`, `shahin_argc`/`shahin_argv` (`CommandLineToArgvW`), and `shahin_env_get`/`shahin_env_set`/`shahin_env_remove`.
+- **S4 (`جيسون.sha` + `--pkg` CLI):** Added bounded-depth UTF-8 JSON runtime (`shahin_json_*`) and exposed local package manager commands via `shahin --pkg init|add|list|info` (verified `package_manager::tests` 4/4 and CLI init→add→list→info→build E2E).
+- **P2 Gate (10 Real Programs):** `tests/p2_real_programs_e2e.rs` **10/10 passed** (native Windows `.exe` compile + run against `src/qamar/runtime.c`).
+
+## P3 (Initial F2/F3 Runtime Slices, 2026-12-22)
+
+- **F2 (TCP Networking):** Linked `-lws2_32` in `src/qamar/compile.rs` and added generation-checked Winsock2/POSIX loopback TCP runtime (`شبكة_استمع`, `شبكة_منفذ`, `شبكة_اقبل`, `شبكة_وصل`, `شبكة_أرسل`, `شبكة_استقبل`, `شبكة_أغلق`).
+- **F3 (Sync & Thread Metadata):** Added `SRWLOCK`/`pthread_mutex_t` mutex counter (`قفل_عدد_جديد`, `قفل_عدد_عين`, `قفل_عدد_احصل`, `قفل_عدد_أضف`, `قفل_عدد_حرر`) plus `خيط_عدد` and `خيط_معرف`.
+- **Verification:** `gcc -std=gnu99 -Wall -Wextra` clean (0 warnings, 0 errors); `tests/p3_net_sync_e2e.rs` **3/3 passed** (including stale double-close socket guard returning `-1`).
+- **Remaining P3 gaps:** Full C FFI (`خارجي`) binding to external libraries (e.g. SQLite), multi-threaded spawning (`خيط_شغّل`) + data-race-free borrow proofs, HTTP server under load, Python/Rust C-ABI bridges.
+
+## Build Infrastructure
+
+- `build.rs` `msvc_runtime_lib_dir()` now falls back to scanning Visual Studio 2022/2019 `VC/Tools/MSVC/*/lib/x64` when `vswhere.exe` returns empty (e.g. restricted environments).
+
+## Linux Support Status
+
+Linux support is **unverified**. Windows CI is the only verified gate.
+
+Unverified steps:
+- WSL and Ubuntu were installed, but the system still needs a reboot before Ubuntu can run.
+- No `cargo xtask certify --fast` run has completed on Linux.
+- No Linux CI job has passed end to end.
+- `src/qamar/runtime.c` and the hello program have not been compiled and linked on Linux.
+- The Linux smoke workflow (`.github/workflows/linux-smoke.yml`) is non-blocking and has not passed.
+
+Do not treat a green Windows job as proof that Linux works.
+
 ## P5
 
 - Fast certification passed on 2026-12-21 (Level 3 — Security Certified).
 - Release certification passed on 2026-12-21 (Level 6 — Production Grade).
 - Invariant audit passed.
+- Re-certification has **not** yet been run after the 2026-12-22 P2/P3 changes.
 
 ## CAUTION
 
@@ -19,9 +52,10 @@ Decision: `CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force
 Certification is strong, but blockers remain:
 - Accepted evidence-drift cases are not fixed.
 - Repository cleanup is not complete.
+- Full suite + P5 re-certification after the 2026-12-22 P2/P3 additions have not yet been run.
 - No explicit approval to lift CAUTION has been recorded.
 
-CAUTION is not lifted. Certification results stay intact.
+CAUTION is not lifted.
 
 ## Closure Registries
 
@@ -34,14 +68,12 @@ See `src/arena_to_mir.rs` for the affected registries.
 Accepted evidence-drift cases remain documented, not fixed. Most are labeled `AST,MIR,LLVM IR`.
 
 Narrower labels in the current set:
-- `MIR,LLVM IR`: `tests/phase4/fixtures/01_valid.sha`, `tests/ao_ret_cast_int.sha`, `tests/f_write1_loop_accumulator.sha`, `tests/simple_test.sha`, `tests/test_matrix.sha`
+- `MIR,LLVM IR`: `tests/ao_ret_cast_int.sha`, `tests/f_write1_loop_accumulator.sha`, `tests/simple_test.sha`, `tests/test_matrix.sha`
 - `AST,LLVM IR`: `tests/b23_probe_ambig.sha`
-- `AST,MIR,LLVM IR`: `tests/ao_mir_temp_borrow_move.sha` and the other accepted cases
+- `AST,MIR,LLVM IR`: `tests/phase4/fixtures/01_valid.sha`, `tests/ao_mir_temp_borrow_move.sha` and the other accepted cases
 
-Function-body-only AST normalization leaves nested if/while body drift on six fixtures. That difference is accepted drift, not fixed.
+The six BlockStatement regressions are gone. `tests/ao_ret_cast_int.sha`, `tests/f_write1_loop_accumulator.sha`, `tests/simple_test.sha`, and `tests/test_matrix.sha` now match AST evidence.
 
 ## Both-Failed Cases
 
 Both-failed cases are real shared failures. They are pinned by `all_nine_both_failed_cases_stay_both_failed` in `tests/phase4_compare_truthfulness.rs`.
-
-No compiler behavior changed.

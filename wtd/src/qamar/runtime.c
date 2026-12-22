@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -7,11 +8,18 @@
 #include <math.h>
 
 #ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
+#include <shellapi.h>
 #else
 #include <unistd.h>
 #include <sys/time.h>
 #include <pthread.h>
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <netdb.h>
+#include <arpa/inet.h>
 #endif
 
 #define MAX_FILE_SIZE (10 * 1024 * 1024) // 10MB max file size
@@ -2183,6 +2191,12 @@ int64_t shahin_file_write_handle(int64_t handle, void* data, int64_t len) {
     return written;
 }
 
+/* ملف_اكتب(م: عدد, بيانات: نص) -> عدد — convenience NUL-terminated text write. */
+int64_t shahin_file_write_text(int64_t handle, void* data) {
+    if (data == NULL) return -1;
+    return shahin_file_write_handle(handle, data, (int64_t)strlen((const char*)data));
+}
+
 // _اكتب_كامل_c(مسار: نص, بيانات: نص, طول: عدد) -> عدد
 // Open, write `طول` bytes, close. Returns bytes written or -1.
 int64_t shahin_file_write_all_bytes(void* path, void* data, int64_t len) {
@@ -3713,4 +3727,1145 @@ void* shahin_dict_values(void* dict) {
     for (dict_entry_t* e = d->entries; e && i < d->count; e = e->next, i++)
         *(void**)(a->data + (size_t)i * sizeof(void*)) = e->value; /* borrowed, not owned */
     return arr;
+}
+
+/* ============================================================
+ * P2/S2: نص_يوافق — UTF-8 codepoint-aware glob matching.
+ * Supports `*` (0+ codepoints) and `?` (1 codepoint).
+ * Uses the iterative two-pointer algorithm: O(N*M) worst-case,
+ * zero recursion, immune to catastrophic backtracking.
+ * ============================================================ */
+static size_t shahin_utf8_char_len(unsigned char b) {
+    if (b < 0x80) return 1;
+    if ((b & 0xE0) == 0xC0) return 2;
+    if ((b & 0xF0) == 0xE0) return 3;
+    if ((b & 0xF8) == 0xF0) return 4;
+    return 1;
+}
+
+static size_t shahin_utf8_step(const char* s, size_t pos, size_t len) {
+    if (pos >= len) return len;
+    size_t step = shahin_utf8_char_len((unsigned char)s[pos]);
+    return (pos + step <= len) ? (pos + step) : len;
+}
+
+int64_t shahin_str_match(void* str, void* pattern) {
+    const char* s = str ? (const char*)str : "";
+    const char* p = pattern ? (const char*)pattern : "";
+    size_t slen = strlen(s), plen = strlen(p);
+    size_t si = 0, pi = 0;
+    size_t star_pi = SIZE_MAX, star_si = 0;
+
+    while (si < slen) {
+        if (pi < plen && p[pi] == '*') {
+            star_pi = pi;
+            star_si = si;
+            pi++;
+        } else if (pi < plen && p[pi] == '?') {
+            si = shahin_utf8_step(s, si, slen);
+            pi++;
+        } else if (pi < plen) {
+            size_t s_next = shahin_utf8_step(s, si, slen);
+            size_t p_next = shahin_utf8_step(p, pi, plen);
+            if ((s_next - si) == (p_next - pi) && memcmp(s + si, p + pi, s_next - si) == 0) {
+                si = s_next;
+                pi = p_next;
+            } else if (star_pi != SIZE_MAX) {
+                pi = star_pi + 1;
+                star_si = shahin_utf8_step(s, star_si, slen);
+                si = star_si;
+            } else {
+                return 0;
+            }
+        } else if (star_pi != SIZE_MAX) {
+            pi = star_pi + 1;
+            star_si = shahin_utf8_step(s, star_si, slen);
+            si = star_si;
+        } else {
+            return 0;
+        }
+    }
+    while (pi < plen && p[pi] == '*') pi++;
+    return (pi == plen) ? 1 : 0;
+}
+
+/* ============================================================
+ * P2/S3: OS, Environment Variables, and CLI Arguments (UTF-8).
+ * ============================================================ */
+#ifdef _WIN32
+static char* shahin_wide_to_utf8_alloc(const wchar_t* ws) {
+    if (ws == NULL) return shahin_strdup("");
+    int u8 = WideCharToMultiByte(CP_UTF8, 0, ws, -1, NULL, 0, NULL, NULL);
+    if (u8 <= 0) return shahin_strdup("");
+    char* out = (char*)shahin_malloc((int64_t)u8);
+    if (out == NULL) return shahin_strdup("");
+    if (WideCharToMultiByte(CP_UTF8, 0, ws, -1, out, u8, NULL, NULL) <= 0) {
+        shahin_free(out);
+        return shahin_strdup("");
+    }
+    return out;
+}
+#endif
+
+char* shahin_os_name(void) {
+#if defined(_WIN32)
+    return shahin_strdup("Windows");
+#elif defined(__APPLE__)
+    return shahin_strdup("macOS");
+#elif defined(__linux__)
+    return shahin_strdup("Linux");
+#else
+    return shahin_strdup("Unknown");
+#endif
+}
+
+int64_t shahin_argc(void) {
+#ifdef _WIN32
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argv == NULL) return 0;
+    LocalFree(argv);
+    return (int64_t)argc;
+#else
+    return 0;
+#endif
+}
+
+char* shahin_argv(int64_t index) {
+#ifdef _WIN32
+    if (index < 0) return shahin_strdup("");
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argv == NULL) return shahin_strdup("");
+    char* out = (index < (int64_t)argc) ? shahin_wide_to_utf8_alloc(argv[index]) : shahin_strdup("");
+    LocalFree(argv);
+    return out;
+#else
+    (void)index;
+    return shahin_strdup("");
+#endif
+}
+
+char* shahin_env_get(void* name) {
+    if (name == NULL || ((const char*)name)[0] == '\0') return shahin_strdup("");
+    const char* key = (const char*)name;
+#ifdef _WIN32
+    wchar_t* wkey = shahin_utf8_to_wide(key);
+    if (wkey == NULL) return shahin_strdup("");
+    DWORD needed = GetEnvironmentVariableW(wkey, NULL, 0);
+    if (needed == 0) {
+        free(wkey);
+        return shahin_strdup("");
+    }
+    wchar_t* wval = (wchar_t*)malloc((size_t)needed * sizeof(wchar_t));
+    if (wval == NULL) {
+        free(wkey);
+        return shahin_strdup("");
+    }
+    DWORD got = GetEnvironmentVariableW(wkey, wval, needed);
+    free(wkey);
+    char* out = (got > 0 && got < needed) ? shahin_wide_to_utf8_alloc(wval) : shahin_strdup("");
+    free(wval);
+    return out;
+#else
+    const char* val = getenv(key);
+    return shahin_strdup(val ? val : "");
+#endif
+}
+
+int64_t shahin_env_set(void* name, void* value) {
+    if (name == NULL || ((const char*)name)[0] == '\0') return -1;
+    const char* key = (const char*)name;
+    const char* val = value ? (const char*)value : "";
+#ifdef _WIN32
+    wchar_t* wkey = shahin_utf8_to_wide(key);
+    wchar_t* wval = shahin_utf8_to_wide(val);
+    if (wkey == NULL || wval == NULL) {
+        free(wkey);
+        free(wval);
+        return -1;
+    }
+    BOOL ok = SetEnvironmentVariableW(wkey, wval);
+    free(wkey);
+    free(wval);
+    return ok ? 0 : -1;
+#else
+    return setenv(key, val, 1) == 0 ? 0 : -1;
+#endif
+}
+
+int64_t shahin_env_remove(void* name) {
+    if (name == NULL || ((const char*)name)[0] == '\0') return -1;
+    const char* key = (const char*)name;
+#ifdef _WIN32
+    wchar_t* wkey = shahin_utf8_to_wide(key);
+    if (wkey == NULL) return -1;
+    BOOL ok = SetEnvironmentVariableW(wkey, NULL);
+    free(wkey);
+    return ok ? 0 : -1;
+#else
+    return unsetenv(key) == 0 ? 0 : -1;
+#endif
+}
+
+/* ============================================================
+ * P2/S4: Compact UTF-8 JSON Runtime (جيسون.sha)
+ * Bounded recursion depth (64) and safe dynamic buffers.
+ * Types: 0=null, 1=bool, 2=number(i64/double), 3=string, 4=array, 5=object.
+ * ============================================================ */
+#define SHAHIN_JSON_MAX_DEPTH 64
+
+typedef enum {
+    SHAHIN_JSON_NULL = 0,
+    SHAHIN_JSON_BOOL = 1,
+    SHAHIN_JSON_NUMBER = 2,
+    SHAHIN_JSON_STRING = 3,
+    SHAHIN_JSON_ARRAY = 4,
+    SHAHIN_JSON_OBJECT = 5
+} ShahinJsonKind;
+
+typedef struct ShahinJsonNode ShahinJsonNode;
+
+typedef struct ShahinJsonEntry {
+    char* key;
+    ShahinJsonNode* value;
+    struct ShahinJsonEntry* next;
+} ShahinJsonEntry;
+
+struct ShahinJsonNode {
+    ShahinJsonKind kind;
+    int64_t int_val;
+    double float_val;
+    int is_float;
+    char* str_val;
+    ShahinJsonNode** items;
+    int64_t len;
+    int64_t cap;
+    ShahinJsonEntry* entries;
+};
+
+static ShahinJsonNode* shahin_json_alloc(ShahinJsonKind kind) {
+    ShahinJsonNode* n = (ShahinJsonNode*)calloc(1, sizeof(ShahinJsonNode));
+    if (n) n->kind = kind;
+    return n;
+}
+
+void* shahin_json_null(void) { return shahin_json_alloc(SHAHIN_JSON_NULL); }
+
+void* shahin_json_bool(int64_t val) {
+    ShahinJsonNode* n = shahin_json_alloc(SHAHIN_JSON_BOOL);
+    if (n) n->int_val = val ? 1 : 0;
+    return n;
+}
+
+void* shahin_json_number(int64_t val) {
+    ShahinJsonNode* n = shahin_json_alloc(SHAHIN_JSON_NUMBER);
+    if (n) { n->int_val = val; n->float_val = (double)val; n->is_float = 0; }
+    return n;
+}
+
+void* shahin_json_double(double val) {
+    ShahinJsonNode* n = shahin_json_alloc(SHAHIN_JSON_NUMBER);
+    if (n) { n->float_val = val; n->int_val = (int64_t)val; n->is_float = 1; }
+    return n;
+}
+
+void* shahin_json_string(void* val) {
+    ShahinJsonNode* n = shahin_json_alloc(SHAHIN_JSON_STRING);
+    if (n) n->str_val = shahin_strdup(val ? (const char*)val : "");
+    return n;
+}
+
+void* shahin_json_array_new(void) { return shahin_json_alloc(SHAHIN_JSON_ARRAY); }
+
+void shahin_json_array_push(void* arr, void* val) {
+    ShahinJsonNode* a = (ShahinJsonNode*)arr;
+    ShahinJsonNode* v = (ShahinJsonNode*)val;
+    if (!a || a->kind != SHAHIN_JSON_ARRAY || !v) return;
+    if (a->len == a->cap) {
+        int64_t next = a->cap > 0 ? a->cap * 2 : 8;
+        ShahinJsonNode** grown = (ShahinJsonNode**)realloc(a->items, (size_t)next * sizeof(ShahinJsonNode*));
+        if (!grown) return;
+        a->items = grown;
+        a->cap = next;
+    }
+    a->items[a->len++] = v;
+}
+
+int64_t shahin_json_array_len(void* arr) {
+    ShahinJsonNode* a = (ShahinJsonNode*)arr;
+    return (a && a->kind == SHAHIN_JSON_ARRAY) ? a->len : 0;
+}
+
+void* shahin_json_array_get(void* arr, int64_t index) {
+    ShahinJsonNode* a = (ShahinJsonNode*)arr;
+    if (!a || a->kind != SHAHIN_JSON_ARRAY || index < 0 || index >= a->len) return NULL;
+    return a->items[index];
+}
+
+void* shahin_json_object_new(void) { return shahin_json_alloc(SHAHIN_JSON_OBJECT); }
+
+void shahin_json_free(void* node) {
+    ShahinJsonNode* n = (ShahinJsonNode*)node;
+    if (!n) return;
+    if (n->kind == SHAHIN_JSON_STRING) {
+        free(n->str_val);
+    } else if (n->kind == SHAHIN_JSON_ARRAY) {
+        for (int64_t i = 0; i < n->len; i++) shahin_json_free(n->items[i]);
+        free(n->items);
+    } else if (n->kind == SHAHIN_JSON_OBJECT) {
+        ShahinJsonEntry* e = n->entries;
+        while (e) {
+            ShahinJsonEntry* next = e->next;
+            free(e->key);
+            shahin_json_free(e->value);
+            free(e);
+            e = next;
+        }
+    }
+    free(n);
+}
+
+void shahin_json_object_set(void* obj, void* key, void* val) {
+    ShahinJsonNode* o = (ShahinJsonNode*)obj;
+    ShahinJsonNode* v = (ShahinJsonNode*)val;
+    if (!o || o->kind != SHAHIN_JSON_OBJECT || !key || !v) return;
+    const char* k = (const char*)key;
+    for (ShahinJsonEntry* e = o->entries; e; e = e->next) {
+        if (strcmp(e->key, k) == 0) {
+            shahin_json_free(e->value);
+            e->value = v;
+            return;
+        }
+    }
+    ShahinJsonEntry* e = (ShahinJsonEntry*)malloc(sizeof(ShahinJsonEntry));
+    if (!e) return;
+    e->key = shahin_strdup(k);
+    e->value = v;
+    e->next = NULL;
+    if (!o->entries) {
+        o->entries = e;
+    } else {
+        ShahinJsonEntry* tail = o->entries;
+        while (tail->next) tail = tail->next;
+        tail->next = e;
+    }
+    o->len++;
+}
+
+void* shahin_json_object_get(void* obj, void* key) {
+    ShahinJsonNode* o = (ShahinJsonNode*)obj;
+    if (!o || o->kind != SHAHIN_JSON_OBJECT || !key) return NULL;
+    const char* k = (const char*)key;
+    for (ShahinJsonEntry* e = o->entries; e; e = e->next) {
+        if (strcmp(e->key, k) == 0) return e->value;
+    }
+    return NULL;
+}
+
+int64_t shahin_json_object_has(void* obj, void* key) {
+    return shahin_json_object_get(obj, key) != NULL ? 1 : 0;
+}
+
+int64_t shahin_json_get_type(void* node) {
+    ShahinJsonNode* n = (ShahinJsonNode*)node;
+    return n ? (int64_t)n->kind : 0;
+}
+
+int64_t shahin_json_get_number(void* node) {
+    ShahinJsonNode* n = (ShahinJsonNode*)node;
+    if (!n) return 0;
+    if (n->kind == SHAHIN_JSON_NUMBER || n->kind == SHAHIN_JSON_BOOL) return n->int_val;
+    return 0;
+}
+
+char* shahin_json_get_string(void* node) {
+    ShahinJsonNode* n = (ShahinJsonNode*)node;
+    if (!n || n->kind != SHAHIN_JSON_STRING || !n->str_val) return shahin_strdup("");
+    return shahin_strdup(n->str_val);
+}
+
+typedef struct {
+    char* data;
+    size_t len;
+    size_t cap;
+    int failed;
+} ShahinJsonBuf;
+
+static void jbuf_ensure(ShahinJsonBuf* b, size_t extra) {
+    if (b->failed) return;
+    if (b->len + extra + 1 <= b->cap) return;
+    size_t next = b->cap > 0 ? b->cap * 2 : 128;
+    while (next < b->len + extra + 1) next *= 2;
+    if (next > (size_t)MAX_STRING_LENGTH) { b->failed = 1; return; }
+    char* grown = (char*)realloc(b->data, next);
+    if (!grown) { b->failed = 1; return; }
+    b->data = grown;
+    b->cap = next;
+}
+
+static void jbuf_append_mem(ShahinJsonBuf* b, const char* s, size_t n) {
+    jbuf_ensure(b, n);
+    if (b->failed) return;
+    memcpy(b->data + b->len, s, n);
+    b->len += n;
+    b->data[b->len] = '\0';
+}
+
+static void jbuf_append_char(ShahinJsonBuf* b, char c) { jbuf_append_mem(b, &c, 1); }
+
+static void jbuf_append_json_str(ShahinJsonBuf* b, const char* s) {
+    jbuf_append_char(b, '"');
+    for (const unsigned char* p = (const unsigned char*)(s ? s : ""); *p; p++) {
+        switch (*p) {
+            case '"':  jbuf_append_mem(b, "\\\"", 2); break;
+            case '\\': jbuf_append_mem(b, "\\\\", 2); break;
+            case '\b': jbuf_append_mem(b, "\\b", 2); break;
+            case '\f': jbuf_append_mem(b, "\\f", 2); break;
+            case '\n': jbuf_append_mem(b, "\\n", 2); break;
+            case '\r': jbuf_append_mem(b, "\\r", 2); break;
+            case '\t': jbuf_append_mem(b, "\\t", 2); break;
+            default:
+                if (*p < 0x20) {
+                    char esc[7];
+                    snprintf(esc, sizeof(esc), "\\u%04x", (unsigned)*p);
+                    jbuf_append_mem(b, esc, 6);
+                } else {
+                    jbuf_append_char(b, (char)*p);
+                }
+                break;
+        }
+    }
+    jbuf_append_char(b, '"');
+}
+
+static void json_write_node(ShahinJsonBuf* b, const ShahinJsonNode* n, int depth) {
+    if (b->failed || depth > SHAHIN_JSON_MAX_DEPTH) { b->failed = 1; return; }
+    if (!n || n->kind == SHAHIN_JSON_NULL) {
+        jbuf_append_mem(b, "null", 4);
+    } else if (n->kind == SHAHIN_JSON_BOOL) {
+        if (n->int_val) jbuf_append_mem(b, "true", 4);
+        else jbuf_append_mem(b, "false", 5);
+    } else if (n->kind == SHAHIN_JSON_NUMBER) {
+        char tmp[64];
+        if (n->is_float) snprintf(tmp, sizeof(tmp), "%.15g", n->float_val);
+        else snprintf(tmp, sizeof(tmp), "%lld", (long long)n->int_val);
+        jbuf_append_mem(b, tmp, strlen(tmp));
+    } else if (n->kind == SHAHIN_JSON_STRING) {
+        jbuf_append_json_str(b, n->str_val);
+    } else if (n->kind == SHAHIN_JSON_ARRAY) {
+        jbuf_append_char(b, '[');
+        for (int64_t i = 0; i < n->len; i++) {
+            if (i > 0) jbuf_append_char(b, ',');
+            json_write_node(b, n->items[i], depth + 1);
+        }
+        jbuf_append_char(b, ']');
+    } else if (n->kind == SHAHIN_JSON_OBJECT) {
+        jbuf_append_char(b, '{');
+        int first = 1;
+        for (const ShahinJsonEntry* e = n->entries; e; e = e->next) {
+            if (!first) jbuf_append_char(b, ',');
+            first = 0;
+            jbuf_append_json_str(b, e->key);
+            jbuf_append_char(b, ':');
+            json_write_node(b, e->value, depth + 1);
+        }
+        jbuf_append_char(b, '}');
+    }
+}
+
+char* shahin_json_stringify(void* node) {
+    ShahinJsonBuf b = {NULL, 0, 0, 0};
+    jbuf_ensure(&b, 16);
+    json_write_node(&b, (const ShahinJsonNode*)node, 0);
+    if (b.failed || !b.data) {
+        free(b.data);
+        return shahin_strdup("null");
+    }
+    return b.data;
+}
+
+static void json_skip_ws(const char** p) {
+    while (**p == ' ' || **p == '\t' || **p == '\n' || **p == '\r') (*p)++;
+}
+
+static int json_hex_val(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static int json_parse_hex4(const char** p, uint32_t* out) {
+    uint32_t v = 0;
+    for (int i = 0; i < 4; i++) {
+        int d = json_hex_val((*p)[i]);
+        if (d < 0) return 0;
+        v = (v << 4) | (uint32_t)d;
+    }
+    *p += 4;
+    *out = v;
+    return 1;
+}
+
+static void jbuf_append_utf8(ShahinJsonBuf* b, uint32_t cp) {
+    char tmp[4];
+    if (cp <= 0x7F) {
+        tmp[0] = (char)cp;
+        jbuf_append_mem(b, tmp, 1);
+    } else if (cp <= 0x7FF) {
+        tmp[0] = (char)(0xC0 | (cp >> 6));
+        tmp[1] = (char)(0x80 | (cp & 0x3F));
+        jbuf_append_mem(b, tmp, 2);
+    } else if (cp <= 0xFFFF) {
+        tmp[0] = (char)(0xE0 | (cp >> 12));
+        tmp[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        tmp[2] = (char)(0x80 | (cp & 0x3F));
+        jbuf_append_mem(b, tmp, 3);
+    } else if (cp <= 0x10FFFF) {
+        tmp[0] = (char)(0xF0 | (cp >> 18));
+        tmp[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+        tmp[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        tmp[3] = (char)(0x80 | (cp & 0x3F));
+        jbuf_append_mem(b, tmp, 4);
+    }
+}
+
+static char* json_parse_raw_string(const char** p) {
+    if (**p != '"') return NULL;
+    (*p)++;
+    ShahinJsonBuf b = {NULL, 0, 0, 0};
+    jbuf_ensure(&b, 16);
+    while (**p && **p != '"') {
+        if (**p == '\\') {
+            (*p)++;
+            char esc = **p;
+            if (!esc) { free(b.data); return NULL; }
+            (*p)++;
+            switch (esc) {
+                case '"':  jbuf_append_char(&b, '"'); break;
+                case '\\': jbuf_append_char(&b, '\\'); break;
+                case '/':  jbuf_append_char(&b, '/'); break;
+                case 'b':  jbuf_append_char(&b, '\b'); break;
+                case 'f':  jbuf_append_char(&b, '\f'); break;
+                case 'n':  jbuf_append_char(&b, '\n'); break;
+                case 'r':  jbuf_append_char(&b, '\r'); break;
+                case 't':  jbuf_append_char(&b, '\t'); break;
+                case 'u': {
+                    uint32_t cp = 0;
+                    if (!json_parse_hex4(p, &cp)) { free(b.data); return NULL; }
+                    if (cp >= 0xD800 && cp <= 0xDBFF && (*p)[0] == '\\' && (*p)[1] == 'u') {
+                        const char* saved = *p;
+                        *p += 2;
+                        uint32_t low = 0;
+                        if (json_parse_hex4(p, &low) && low >= 0xDC00 && low <= 0xDFFF) {
+                            cp = 0x10000 + (((cp - 0xD800) << 10) | (low - 0xDC00));
+                        } else {
+                            *p = saved;
+                        }
+                    }
+                    jbuf_append_utf8(&b, cp);
+                    break;
+                }
+                default: free(b.data); return NULL;
+            }
+        } else {
+            jbuf_append_char(&b, **p);
+            (*p)++;
+        }
+        if (b.failed) { free(b.data); return NULL; }
+    }
+    if (**p != '"') { free(b.data); return NULL; }
+    (*p)++;
+    if (!b.data) return shahin_strdup("");
+    return b.data;
+}
+
+static ShahinJsonNode* json_parse_value(const char** p, int depth) {
+    if (depth > SHAHIN_JSON_MAX_DEPTH) return NULL;
+    json_skip_ws(p);
+    char c = **p;
+    if (c == '\0') return NULL;
+    if (c == 'n' && strncmp(*p, "null", 4) == 0) {
+        *p += 4;
+        return (ShahinJsonNode*)shahin_json_null();
+    }
+    if (c == 't' && strncmp(*p, "true", 4) == 0) {
+        *p += 4;
+        return (ShahinJsonNode*)shahin_json_bool(1);
+    }
+    if (c == 'f' && strncmp(*p, "false", 5) == 0) {
+        *p += 5;
+        return (ShahinJsonNode*)shahin_json_bool(0);
+    }
+    if (c == '"') {
+        char* s = json_parse_raw_string(p);
+        if (!s) return NULL;
+        ShahinJsonNode* n = shahin_json_alloc(SHAHIN_JSON_STRING);
+        if (!n) { free(s); return NULL; }
+        n->str_val = s;
+        return n;
+    }
+    if (c == '[') {
+        (*p)++;
+        ShahinJsonNode* arr = (ShahinJsonNode*)shahin_json_array_new();
+        if (!arr) return NULL;
+        json_skip_ws(p);
+        if (**p == ']') { (*p)++; return arr; }
+        for (;;) {
+            ShahinJsonNode* item = json_parse_value(p, depth + 1);
+            if (!item) { shahin_json_free(arr); return NULL; }
+            shahin_json_array_push(arr, item);
+            json_skip_ws(p);
+            if (**p == ',') { (*p)++; continue; }
+            if (**p == ']') { (*p)++; return arr; }
+            shahin_json_free(arr);
+            return NULL;
+        }
+    }
+    if (c == '{') {
+        (*p)++;
+        ShahinJsonNode* obj = (ShahinJsonNode*)shahin_json_object_new();
+        if (!obj) return NULL;
+        json_skip_ws(p);
+        if (**p == '}') { (*p)++; return obj; }
+        for (;;) {
+            json_skip_ws(p);
+            char* key = json_parse_raw_string(p);
+            if (!key) { shahin_json_free(obj); return NULL; }
+            json_skip_ws(p);
+            if (**p != ':') { free(key); shahin_json_free(obj); return NULL; }
+            (*p)++;
+            ShahinJsonNode* val = json_parse_value(p, depth + 1);
+            if (!val) { free(key); shahin_json_free(obj); return NULL; }
+            shahin_json_object_set(obj, key, val);
+            free(key);
+            json_skip_ws(p);
+            if (**p == ',') { (*p)++; continue; }
+            if (**p == '}') { (*p)++; return obj; }
+            shahin_json_free(obj);
+            return NULL;
+        }
+    }
+    if (c == '-' || (c >= '0' && c <= '9')) {
+        const char* start = *p;
+        int is_float = 0;
+        if (**p == '-') (*p)++;
+        if (**p < '0' || **p > '9') return NULL;
+        while (**p >= '0' && **p <= '9') (*p)++;
+        if (**p == '.') {
+            is_float = 1;
+            (*p)++;
+            if (**p < '0' || **p > '9') return NULL;
+            while (**p >= '0' && **p <= '9') (*p)++;
+        }
+        if (**p == 'e' || **p == 'E') {
+            is_float = 1;
+            (*p)++;
+            if (**p == '+' || **p == '-') (*p)++;
+            if (**p < '0' || **p > '9') return NULL;
+            while (**p >= '0' && **p <= '9') (*p)++;
+        }
+        char tmp[128];
+        size_t nlen = (size_t)(*p - start);
+        if (nlen >= sizeof(tmp)) return NULL;
+        memcpy(tmp, start, nlen);
+        tmp[nlen] = '\0';
+        if (is_float) return (ShahinJsonNode*)shahin_json_double(strtod(tmp, NULL));
+        return (ShahinJsonNode*)shahin_json_number((int64_t)strtoll(tmp, NULL, 10));
+    }
+    return NULL;
+}
+
+void* shahin_json_parse(void* text) {
+    if (text == NULL) return NULL;
+    const char* p = (const char*)text;
+    ShahinJsonNode* root = json_parse_value(&p, 0);
+    if (!root) return NULL;
+    json_skip_ws(&p);
+    if (*p != '\0') { shahin_json_free(root); return NULL; }
+    return root;
+}
+
+/* ============================================================
+ * P3/F2: Generation-checked TCP Networking (Winsock2 / POSIX)
+ * Opaque int64_t tokens prevent stale/double-close socket UAF.
+ * ============================================================ */
+#define SHAHIN_MAX_SOCKETS 1024
+
+#ifdef _WIN32
+typedef SOCKET ShahinOsSocket;
+#define SHAHIN_INVALID_OS_SOCKET INVALID_SOCKET
+static int shahin_wsa_started = 0;
+static SRWLOCK shahin_net_lock = SRWLOCK_INIT;
+static void shahin_net_lock_acquire(void) { AcquireSRWLockExclusive(&shahin_net_lock); }
+static void shahin_net_lock_release(void) { ReleaseSRWLockExclusive(&shahin_net_lock); }
+static int shahin_net_init_locked(void) {
+    if (!shahin_wsa_started) {
+        WSADATA wsa;
+        if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 0;
+        shahin_wsa_started = 1;
+    }
+    return 1;
+}
+static void shahin_os_close_socket(ShahinOsSocket s) { closesocket(s); }
+#else
+typedef int ShahinOsSocket;
+#define SHAHIN_INVALID_OS_SOCKET (-1)
+static pthread_mutex_t shahin_net_lock = PTHREAD_MUTEX_INITIALIZER;
+static void shahin_net_lock_acquire(void) { shahin_pthread_lock_or_abort(&shahin_net_lock); }
+static void shahin_net_lock_release(void) { shahin_pthread_unlock_or_abort(&shahin_net_lock); }
+static int shahin_net_init_locked(void) { return 1; }
+static void shahin_os_close_socket(ShahinOsSocket s) { close(s); }
+#endif
+
+typedef struct {
+    ShahinOsSocket sock;
+    uint64_t generation;
+    int active;
+} ShahinSocketSlot;
+
+static ShahinSocketSlot shahin_sockets[SHAHIN_MAX_SOCKETS];
+
+static int64_t shahin_sock_register_locked(ShahinOsSocket s) {
+    if (s == SHAHIN_INVALID_OS_SOCKET) return 0;
+    for (int i = 0; i < SHAHIN_MAX_SOCKETS; i++) {
+        if (!shahin_sockets[i].active) {
+            shahin_sockets[i].generation++;
+            if (shahin_sockets[i].generation == 0) shahin_sockets[i].generation = 1;
+            shahin_sockets[i].sock = s;
+            shahin_sockets[i].active = 1;
+            return (int64_t)((shahin_sockets[i].generation << 16) | (uint64_t)(i + 1));
+        }
+    }
+    shahin_os_close_socket(s);
+    return 0;
+}
+
+static ShahinSocketSlot* shahin_sock_find_locked(int64_t token) {
+    if (token <= 0) return NULL;
+    uint64_t raw = (uint64_t)token;
+    uint64_t idx1 = raw & 0xFFFFULL;
+    uint64_t gen = raw >> 16;
+    if (idx1 == 0 || idx1 > SHAHIN_MAX_SOCKETS) return NULL;
+    ShahinSocketSlot* slot = &shahin_sockets[idx1 - 1];
+    if (!slot->active || slot->generation != gen) return NULL;
+    return slot;
+}
+
+int64_t shahin_tcp_listen(int64_t port) {
+    if (port < 0 || port > 65535) return 0;
+    shahin_net_lock_acquire();
+    if (!shahin_net_init_locked()) { shahin_net_lock_release(); return 0; }
+    ShahinOsSocket s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == SHAHIN_INVALID_OS_SOCKET) { shahin_net_lock_release(); return 0; }
+    int opt = 1;
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char*)&opt, sizeof(opt));
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = htons((unsigned short)port);
+    if (bind(s, (struct sockaddr*)&addr, sizeof(addr)) != 0 || listen(s, 16) != 0) {
+        shahin_os_close_socket(s);
+        shahin_net_lock_release();
+        return 0;
+    }
+    int64_t tok = shahin_sock_register_locked(s);
+    shahin_net_lock_release();
+    return tok;
+}
+
+int64_t shahin_tcp_local_port(int64_t token) {
+    shahin_net_lock_acquire();
+    ShahinSocketSlot* slot = shahin_sock_find_locked(token);
+    if (!slot) { shahin_net_lock_release(); return -1; }
+    struct sockaddr_in addr;
+    socklen_t len = (socklen_t)sizeof(addr);
+    int rc = getsockname(slot->sock, (struct sockaddr*)&addr, &len);
+    shahin_net_lock_release();
+    return (rc == 0) ? (int64_t)ntohs(addr.sin_port) : -1;
+}
+
+int64_t shahin_tcp_accept(int64_t listener_token) {
+    shahin_net_lock_acquire();
+    ShahinSocketSlot* slot = shahin_sock_find_locked(listener_token);
+    if (!slot) { shahin_net_lock_release(); return 0; }
+    ShahinOsSocket listener = slot->sock;
+    shahin_net_lock_release();
+
+    ShahinOsSocket client = accept(listener, NULL, NULL);
+    if (client == SHAHIN_INVALID_OS_SOCKET) return 0;
+
+    shahin_net_lock_acquire();
+    int64_t tok = shahin_sock_register_locked(client);
+    shahin_net_lock_release();
+    return tok;
+}
+
+int64_t shahin_tcp_connect(void* host, int64_t port) {
+    if (!host || port <= 0 || port > 65535) return 0;
+    const char* h = (const char*)host;
+    char port_buf[16];
+    snprintf(port_buf, sizeof(port_buf), "%lld", (long long)port);
+
+    shahin_net_lock_acquire();
+    if (!shahin_net_init_locked()) { shahin_net_lock_release(); return 0; }
+    shahin_net_lock_release();
+
+    struct addrinfo hints, *res = NULL;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    if (getaddrinfo(h, port_buf, &hints, &res) != 0 || !res) return 0;
+
+    ShahinOsSocket s = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+    if (s == SHAHIN_INVALID_OS_SOCKET) { freeaddrinfo(res); return 0; }
+    if (connect(s, res->ai_addr, (int)res->ai_addrlen) != 0) {
+        shahin_os_close_socket(s);
+        freeaddrinfo(res);
+        return 0;
+    }
+    freeaddrinfo(res);
+
+    shahin_net_lock_acquire();
+    int64_t tok = shahin_sock_register_locked(s);
+    shahin_net_lock_release();
+    return tok;
+}
+
+int64_t shahin_tcp_send(int64_t token, void* data) {
+    if (!data) return -1;
+    const char* buf = (const char*)data;
+    size_t total = strlen(buf);
+    shahin_net_lock_acquire();
+    ShahinSocketSlot* slot = shahin_sock_find_locked(token);
+    if (!slot) { shahin_net_lock_release(); return -1; }
+    ShahinOsSocket s = slot->sock;
+    shahin_net_lock_release();
+
+    size_t sent_all = 0;
+    while (sent_all < total) {
+        int n = send(s, buf + sent_all, (int)(total - sent_all), 0);
+        if (n <= 0) return -1;
+        sent_all += (size_t)n;
+    }
+    return (int64_t)sent_all;
+}
+
+char* shahin_tcp_recv(int64_t token, int64_t max_bytes) {
+    if (max_bytes <= 0) return shahin_strdup("");
+    if (max_bytes > MAX_STRING_LENGTH - 1) max_bytes = MAX_STRING_LENGTH - 1;
+    shahin_net_lock_acquire();
+    ShahinSocketSlot* slot = shahin_sock_find_locked(token);
+    if (!slot) { shahin_net_lock_release(); return shahin_strdup(""); }
+    ShahinOsSocket s = slot->sock;
+    shahin_net_lock_release();
+
+    char* buf = (char*)shahin_malloc(max_bytes + 1);
+    if (!buf) return shahin_strdup("");
+    int n = recv(s, buf, (int)max_bytes, 0);
+    if (n <= 0) {
+        buf[0] = '\0';
+        return buf;
+    }
+    buf[n] = '\0';
+    return buf;
+}
+
+int64_t shahin_tcp_close(int64_t token) {
+    shahin_net_lock_acquire();
+    ShahinSocketSlot* slot = shahin_sock_find_locked(token);
+    if (!slot) { shahin_net_lock_release(); return -1; }
+    ShahinOsSocket s = slot->sock;
+    slot->active = 0;
+    slot->sock = SHAHIN_INVALID_OS_SOCKET;
+    shahin_net_lock_release();
+    shahin_os_close_socket(s);
+    return 0;
+}
+
+/* ============================================================
+ * P3/F3: Safe Synchronization Primitives (Mutex & Atomics)
+ * ============================================================ */
+typedef struct {
+#ifdef _WIN32
+    SRWLOCK lock;
+#else
+    pthread_mutex_t lock;
+#endif
+    int64_t value;
+} ShahinMutex;
+
+void* shahin_mutex_new(int64_t initial) {
+    ShahinMutex* m = (ShahinMutex*)malloc(sizeof(ShahinMutex));
+    if (!m) return NULL;
+#ifdef _WIN32
+    InitializeSRWLock(&m->lock);
+#else
+    pthread_mutex_init(&m->lock, NULL);
+#endif
+    m->value = initial;
+    return m;
+}
+
+void shahin_mutex_set(void* ptr, int64_t val) {
+    ShahinMutex* m = (ShahinMutex*)ptr;
+    if (!m) return;
+#ifdef _WIN32
+    AcquireSRWLockExclusive(&m->lock);
+    m->value = val;
+    ReleaseSRWLockExclusive(&m->lock);
+#else
+    shahin_pthread_lock_or_abort(&m->lock);
+    m->value = val;
+    shahin_pthread_unlock_or_abort(&m->lock);
+#endif
+}
+
+int64_t shahin_mutex_get(void* ptr) {
+    ShahinMutex* m = (ShahinMutex*)ptr;
+    if (!m) return 0;
+#ifdef _WIN32
+    AcquireSRWLockExclusive(&m->lock);
+    int64_t v = m->value;
+    ReleaseSRWLockExclusive(&m->lock);
+    return v;
+#else
+    shahin_pthread_lock_or_abort(&m->lock);
+    int64_t v = m->value;
+    shahin_pthread_unlock_or_abort(&m->lock);
+    return v;
+#endif
+}
+
+int64_t shahin_mutex_add(void* ptr, int64_t delta) {
+    ShahinMutex* m = (ShahinMutex*)ptr;
+    if (!m) return 0;
+#ifdef _WIN32
+    AcquireSRWLockExclusive(&m->lock);
+    m->value += delta;
+    int64_t v = m->value;
+    ReleaseSRWLockExclusive(&m->lock);
+    return v;
+#else
+    shahin_pthread_lock_or_abort(&m->lock);
+    m->value += delta;
+    int64_t v = m->value;
+    shahin_pthread_unlock_or_abort(&m->lock);
+    return v;
+#endif
+}
+
+void shahin_mutex_free(void* ptr) {
+    ShahinMutex* m = (ShahinMutex*)ptr;
+    if (!m) return;
+#ifndef _WIN32
+    pthread_mutex_destroy(&m->lock);
+#endif
+    free(m);
+}
+
+int64_t shahin_cpu_count(void) {
+#ifdef _WIN32
+    SYSTEM_INFO info;
+    GetSystemInfo(&info);
+    return info.dwNumberOfProcessors > 0 ? (int64_t)info.dwNumberOfProcessors : 1;
+#else
+    long n = sysconf(_SC_NPROCESSORS_ONLN);
+    return n > 0 ? (int64_t)n : 1;
+#endif
+}
+
+int64_t shahin_thread_id(void) {
+#ifdef _WIN32
+    return (int64_t)GetCurrentThreadId();
+#else
+    return (int64_t)(uintptr_t)pthread_self();
+#endif
+}
+
+/* ============================================================
+ * P3/F2: Socket timeout configuration (prevents indefinite hangs)
+ * ============================================================ */
+int64_t shahin_tcp_set_timeout(int64_t token, int64_t ms) {
+    if (ms < 0) return -1;
+    shahin_net_lock_acquire();
+    ShahinSocketSlot* slot = shahin_sock_find_locked(token);
+    if (!slot) { shahin_net_lock_release(); return -1; }
+    ShahinOsSocket s = slot->sock;
+    shahin_net_lock_release();
+#ifdef _WIN32
+    DWORD tv = (DWORD)ms;
+    int r1 = setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof(tv));
+    int r2 = setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof(tv));
+    return (r1 == 0 && r2 == 0) ? 0 : -1;
+#else
+    struct timeval tv;
+    tv.tv_sec = ms / 1000;
+    tv.tv_usec = (ms % 1000) * 1000;
+    int r1 = setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    int r2 = setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    return (r1 == 0 && r2 == 0) ? 0 : -1;
+#endif
+}
+
+/* ============================================================
+ * P3/F3: Safe Bounded Thread-Safe Channel (int64_t ring buffer)
+ * + Real OS multi-threaded contention harness for SRWLOCK proof.
+ * ============================================================ */
+#define SHAHIN_CHANNEL_MAX_CAP 1048576
+
+typedef struct {
+#ifdef _WIN32
+    SRWLOCK lock;
+#else
+    pthread_mutex_t lock;
+#endif
+    int64_t* buf;
+    int64_t cap;
+    int64_t head;
+    int64_t tail;
+    int64_t len;
+    int closed;
+} ShahinChannel;
+
+static void shahin_ch_lock(ShahinChannel* ch) {
+#ifdef _WIN32
+    AcquireSRWLockExclusive(&ch->lock);
+#else
+    shahin_pthread_lock_or_abort(&ch->lock);
+#endif
+}
+
+static void shahin_ch_unlock(ShahinChannel* ch) {
+#ifdef _WIN32
+    ReleaseSRWLockExclusive(&ch->lock);
+#else
+    shahin_pthread_unlock_or_abort(&ch->lock);
+#endif
+}
+
+void* shahin_channel_new(int64_t capacity) {
+    if (capacity <= 0) capacity = 16;
+    if (capacity > SHAHIN_CHANNEL_MAX_CAP) capacity = SHAHIN_CHANNEL_MAX_CAP;
+    ShahinChannel* ch = (ShahinChannel*)calloc(1, sizeof(ShahinChannel));
+    if (!ch) return NULL;
+    ch->buf = (int64_t*)calloc((size_t)capacity, sizeof(int64_t));
+    if (!ch->buf) { free(ch); return NULL; }
+#ifdef _WIN32
+    InitializeSRWLock(&ch->lock);
+#else
+    pthread_mutex_init(&ch->lock, NULL);
+#endif
+    ch->cap = capacity;
+    return ch;
+}
+
+int64_t shahin_channel_send(void* ptr, int64_t val) {
+    ShahinChannel* ch = (ShahinChannel*)ptr;
+    if (!ch) return -1;
+    shahin_ch_lock(ch);
+    if (ch->closed || ch->len == ch->cap) {
+        shahin_ch_unlock(ch);
+        return -1;
+    }
+    ch->buf[ch->tail] = val;
+    ch->tail = (ch->tail + 1) % ch->cap;
+    ch->len++;
+    shahin_ch_unlock(ch);
+    return 0;
+}
+
+int64_t shahin_channel_recv(void* ptr) {
+    ShahinChannel* ch = (ShahinChannel*)ptr;
+    if (!ch) return 0;
+    shahin_ch_lock(ch);
+    if (ch->len == 0) {
+        shahin_ch_unlock(ch);
+        return 0;
+    }
+    int64_t val = ch->buf[ch->head];
+    ch->head = (ch->head + 1) % ch->cap;
+    ch->len--;
+    shahin_ch_unlock(ch);
+    return val;
+}
+
+int64_t shahin_channel_len(void* ptr) {
+    ShahinChannel* ch = (ShahinChannel*)ptr;
+    if (!ch) return 0;
+    shahin_ch_lock(ch);
+    int64_t n = ch->len;
+    shahin_ch_unlock(ch);
+    return n;
+}
+
+void shahin_channel_close(void* ptr) {
+    ShahinChannel* ch = (ShahinChannel*)ptr;
+    if (!ch) return;
+    shahin_ch_lock(ch);
+    ch->closed = 1;
+    shahin_ch_unlock(ch);
+}
+
+void shahin_channel_free(void* ptr) {
+    ShahinChannel* ch = (ShahinChannel*)ptr;
+    if (!ch) return;
+#ifndef _WIN32
+    pthread_mutex_destroy(&ch->lock);
+#endif
+    free(ch->buf);
+    free(ch);
+}
+
+typedef struct {
+    void* mutex_ptr;
+    int64_t iters;
+} ShahinContentionArg;
+
+#ifdef _WIN32
+static DWORD WINAPI shahin_contention_worker(LPVOID lp) {
+    ShahinContentionArg* a = (ShahinContentionArg*)lp;
+    for (int64_t i = 0; i < a->iters; i++) {
+        shahin_mutex_add(a->mutex_ptr, 1);
+    }
+    return 0;
+}
+#else
+static void* shahin_contention_worker(void* lp) {
+    ShahinContentionArg* a = (ShahinContentionArg*)lp;
+    for (int64_t i = 0; i < a->iters; i++) {
+        shahin_mutex_add(a->mutex_ptr, 1);
+    }
+    return NULL;
+}
+#endif
+
+int64_t shahin_thread_contention_test(int64_t threads, int64_t iters, void* mutex_ptr) {
+    if (!mutex_ptr || threads <= 0 || iters <= 0) return -1;
+    if (threads > 64) threads = 64;
+    if (iters > 1000000) iters = 1000000;
+    ShahinContentionArg arg = { mutex_ptr, iters };
+#ifdef _WIN32
+    HANDLE handles[64];
+    int started = 0;
+    for (int64_t i = 0; i < threads; i++) {
+        handles[i] = CreateThread(NULL, 0, shahin_contention_worker, &arg, 0, NULL);
+        if (handles[i] != NULL) started++;
+    }
+    if (started > 0) {
+        WaitForMultipleObjects((DWORD)started, handles, TRUE, INFINITE);
+    }
+    for (int i = 0; i < started; i++) CloseHandle(handles[i]);
+    return (started == threads) ? 0 : -1;
+#else
+    pthread_t handles[64];
+    int started = 0;
+    for (int64_t i = 0; i < threads; i++) {
+        if (pthread_create(&handles[i], NULL, shahin_contention_worker, &arg) == 0) started++;
+    }
+    for (int i = 0; i < started; i++) pthread_join(handles[i], NULL);
+    return (started == threads) ? 0 : -1;
+#endif
 }

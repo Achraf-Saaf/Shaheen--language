@@ -506,6 +506,16 @@ pub fn format_undefined_report(findings: &[UndefinedRef]) -> String {
 ///
 /// This uses Clang for compiling LLVM IR and MinGW for linking
 pub fn compile_to_exe(ir_code: &str, output_path: &str, optimize: bool) -> Result<(), String> {
+    // On Windows the executable must carry the .exe extension; on Linux it must
+    // not. Callers may pass either "output" or "output.exe"; normalize here so
+    // the produced file name matches the platform.
+    let output_path = if cfg!(target_os = "windows") && !output_path.ends_with(".exe") {
+        format!("{}.exe", output_path)
+    } else if !cfg!(target_os = "windows") && output_path.ends_with(".exe") {
+        output_path.trim_end_matches(".exe").to_string()
+    } else {
+        output_path.to_string()
+    };
     // Write IR to a temp file
     let current_dir =
         std::env::current_dir().map_err(|e| format!("Failed to get current dir: {}", e))?;
@@ -513,7 +523,7 @@ pub fn compile_to_exe(ir_code: &str, output_path: &str, optimize: bool) -> Resul
     let ir_path = full_ir_path.to_string_lossy().to_string();
     std::fs::write(&ir_path, ir_code).map_err(|e| format!("Failed to write IR file: {}", e))?;
 
-    let build_temp = create_build_temp(output_path)?;
+    let build_temp = create_build_temp(&output_path)?;
 
     // Report-stage scan (SH-RUNTIME-SURFACE-GAP-01). Reads the same runtime
     // source the link step below compiles; a missing/unreadable runtime file
@@ -664,7 +674,8 @@ pub fn compile_to_exe(ir_code: &str, output_path: &str, optimize: bool) -> Resul
         .arg("-lmsvcrt")
         .arg("-lkernel32")
         .arg("-luser32")
-        .arg("-lshell32");
+        .arg("-lshell32")
+        .arg("-lws2_32");
 
     if optimize {
         link_cmd.arg("-O2");

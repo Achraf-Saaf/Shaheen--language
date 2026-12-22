@@ -221,9 +221,8 @@ jobs:
 
 ## Local CI Dry Run
 
-Check workflow syntax without pushing:
-
-    bash tools/check_ci_workflow.sh
+Note: this project's CI runs on windows-latest only. The Linux path is unverified.
+A green Windows job is not proof that Linux works.
 
 Run the windows-latest steps locally from the `wtd` directory:
 

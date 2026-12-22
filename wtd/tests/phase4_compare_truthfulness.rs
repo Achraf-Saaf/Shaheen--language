@@ -398,3 +398,35 @@ fn t10_printed_headline_and_machine_line_describe_the_same_verdict() {
         assert_exit_matches_outcome(code, &text);
     }
 }
+
+// Ensure the six nested if/while body-block fixtures keep AST evidence drift.
+// A function-body-only skip must not collapse into skip-all.
+#[test]
+fn nested_block_fixtures_keep_ast_evidence_drift() {
+    let cases = [
+        "tests/basics/test_if.sha",
+        "tests/basics/test_if_func.sha",
+        "tests/basics/test_if_simple.sha",
+        "tests/basics/test_while.sha",
+        "tests/basics/test_while_simple.sha",
+        "tests/phase4/fixtures/01_valid.sha",
+    ];
+    for rel in cases {
+        let (code, text) = compare_path(rel);
+        let o = outcome(&text);
+        assert_eq!(
+            o, "EVIDENCE-DRIFT",
+            "{rel}: outcome drifted: {o}:\n{}",
+            tail(&text)
+        );
+        let outcome_line = text
+            .lines()
+            .find(|l| l.starts_with("[COMPARE] outcome="))
+            .unwrap_or("<missing outcome line>");
+        assert!(
+            outcome_line.contains("evidence-drift=") && outcome_line.contains("AST"),
+            "{rel}: AST evidence drift missing: {outcome_line}"
+        );
+        assert_exit_matches_outcome(code, &text);
+    }
+}
