@@ -142,6 +142,14 @@ use stdlib_loader::load_stdlib;
 
 use shahin::diagnostic_renderer::DiagnosticRenderer;
 
+fn output_executable_name() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "output.exe"
+    } else {
+        "output"
+    }
+}
+
 fn main() {
     // The parser and arena walkers are recursive; run the whole CLI on a
 
@@ -2419,10 +2427,10 @@ fn real_main() {
 
         println!("6ï¸âƒ£  Ø¬Ø§Ø±ÙŠ ØªØ¬Ù…ÙŠØ¹ Ø§Ù„Ø¨Ø±Ù†Ø§Ù…Ø¬...");
 
-        let exe_path = "output.exe";
+        let exe_path = output_executable_name();
 
         if requested_stop_stage(&debug_flags) == Some(StopStage::Ir) {
-            let _ = std::fs::write("output.exe.ll", &ir_code);
+            let _ = std::fs::write(format!("{}.ll", exe_path), &ir_code);
             println!("[STOP-AFTER ir] stopping before the link step");
             return;
         }
@@ -3141,7 +3149,7 @@ fn real_main() {
     println!("{}", ir_code);
 
     if requested_stop_stage(&debug_flags) == Some(StopStage::Ir) {
-        let _ = std::fs::write("output.exe.ll", &ir_code);
+        let _ = std::fs::write(format!("{}.ll", output_executable_name()), &ir_code);
         println!("[STOP-AFTER ir] stopping before the link step");
         return;
     }
@@ -3159,7 +3167,7 @@ fn real_main() {
 
     // ØªØ¬Ù…ÙŠØ¹ Ø§Ù„Ù€ IR Ø¥Ù„Ù‰ Ù…Ù„Ù ØªÙ†ÙÙŠØ°ÙŠ
 
-    let exe_path = "output.exe";
+    let exe_path = output_executable_name();
 
     let compile_sw = Stopwatch::start();
 
@@ -3216,7 +3224,7 @@ fn real_main() {
 
             incremental.mark_compiled(
                 std::path::Path::new(source_path),
-                std::path::Path::new("output.exe"),
+                std::path::Path::new(output_executable_name()),
             );
         }
 

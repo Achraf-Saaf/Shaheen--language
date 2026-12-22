@@ -592,6 +592,9 @@ pub fn compile_to_exe(ir_code: &str, output_path: &str, optimize: bool) -> Resul
         .arg("-fno-stack-protector")
         .arg("-O2")
         .arg("-w");
+    if !cfg!(target_os = "windows") {
+        runtime_compile_cmd.arg("-pthread");
+    }
     if let Some(root) = w64.as_ref() {
         runtime_compile_cmd.arg("-B").arg(root.join("bin"));
     }
@@ -681,7 +684,7 @@ pub fn compile_to_exe(ir_code: &str, output_path: &str, optimize: bool) -> Resul
             .arg("-luser32")
             .arg("-lshell32");
     } else {
-        link_cmd.arg("-lm");
+        link_cmd.arg("-no-pie").arg("-pthread").arg("-lm");
     }
 
     if optimize {
