@@ -253,6 +253,16 @@
 - [~] 2026-12-14: reran full B25B chain after independent review pass on accessibility/evidence: build passes (7 warnings), b25b_numeric_move_append_controls 18/18 pass, p1_t5_type_inference_controls 13/13 pass, cargo test --lib 2068/0/7 pass. No specific review-findings document was located in the repo, so no code changes were applied from it; B25B remains tracked (not claimed closed); P1 stays open.
 - [~] 2026-12-15: reran full chain after generic struct literal inference + legacy TypeId fix: cargo build passes (10 warnings), cargo test --lib 2068/0/7 pass, b25b_numeric_move_append_controls 18/18 pass, p1_t5 19/19 pass, e18 10/10 pass. Name-based layout fallback removed from mir_to_ir (TypeId-keyed layouts now resolve instantiated structs). No review-findings document located in repo; B25B remains tracked (not claimed closed); P1 stays open.
 
+### P2 — S1 (المجموعات `متجه`/`خريطة`/`طابور`) — مغلقة قياسًا في debug، release قيد التشغيل
+- [x] `AO-P2-S1-COLLECTIONS-PREREG-01.md` مجمّد قبل الكود؛ الضوابط تستخدم assignment proxies بحكم §2 note (نداءات stdlib الحقيقية محجوبة ببوابة الملكية)
+- [x] اشتقاق Copy من نوع العنصر `T` في Legacy (`src/semantic/mod.rs`: `is_copy_field_inner`) وArena (`src/semantic_arena.rs`: `type_properties_for_kind`)؛ `Unknown`/`TypeVar` fail-closed إلى Move
+- [x] fail-closed لنوع العنصر المجهول: `ShahinType::has_unknown_collection_param` + فحص في `analyze_var_statement` (Legacy) وفحص `Unknown` في `visit_type_annotation`/بناء نوع المجموعة (Arena)
+- [x] `tests/p2_s1_collections_controls.rs` **28/28** في debug (يشمل 12 ضابط عقد + 13–16 تغطية الطفرات + 12 ضابط Arena-native)؛ الاختبارات المثبِّتة: `e10_collection_contracts` 9/9، `ao_g2_diag_diff_10_rows` 2/2، `m5_diagnostic_surface_baseline` 5/5، `stdlib_authority_axis` 6/6، `stdlib_unsupported_boundary` 7/7، `ownership_signature_axis` 9/9
+- [x] بوّابة الطفرات: `tools/mutations/p2-s1-collections-2026-12-19.json` — **killed 7/7، restored 7/7** بايت-مطابق (Arena Copy/Drop وNumber/Str وLegacy Copy؛ كل طفرة تكسر ≥3 ضوابط)
+- [x] السلسلة الكاملة debug: `306` أهداف، **4916 ناجحًا، 0 فاشل، 51 متجاهَلًا** (`%TEMP%\full_chain_debug_p2_s1.log`)
+- [x] السلسلة الكاملة release: `309` أهداف، **4930 ناجحًا، 2 فاشل، 51 متجاهَلًا** (`%TEMP%\full_chain_release_p2_s1.log`)؛ الفشلان في `cli_drop_loss_injection` المحروس `debug_assertions` (ينجح في debug) ولا علاقة لهما بـS1؛ ضوابط S1 **28/28** والاختبارات المثبِّتة خضراء في release
+- [x] `docs/compiler/RESULTS_P2_S1_COLLECTIONS.md` + `MILESTONE_P2_S1.md` + تجميد `%TEMP%\shahin_snap_live10_20261217` و`%TEMP%\snap_live10_hashes.txt` (**571/571** ملف `.rs`، `diff_count=0`)
+
 ### مستقل (لا يُدمج في Option B)
 - [ ] شكل 1 المتداخل بالعمق 3+ · بقايا شكل 3 (الطفرات المُزاحة، `element_handle`، `free_with_drop`، `drop_elements`)
 - [ ] خطة التنفيذ المرتَّبة إلى لغة مكتملة: [`docs/MASTER_EXECUTION_PLAN.md`](docs/MASTER_EXECUTION_PLAN.md) (P0 ملكية → P1 أنواع/تعميم → P2 نواة قياسية → P3 FFI/تزامن → P4 أدوات → P5 تصديق قبل رفع CAUTION)

@@ -304,39 +304,62 @@ fn newest_version_dir(root: &Path, marker: &str) -> Option<PathBuf> {
 /// Locate the MSVC C runtime library directory (holds vcruntime.lib).
 
 fn msvc_runtime_lib_dir() -> Option<PathBuf> {
-    let program_files_x86 = env::var("ProgramFiles(x86)").ok()?;
+    if let Ok(program_files_x86) = env::var("ProgramFiles(x86)") {
+        let vswhere = PathBuf::from(&program_files_x86)
+            .join("Microsoft Visual Studio")
+            .join("Installer")
+            .join("vswhere.exe");
 
-    let vswhere = PathBuf::from(&program_files_x86)
-        .join("Microsoft Visual Studio")
-        .join("Installer")
-        .join("vswhere.exe");
-
-    if !vswhere.exists() {
-        return None;
+        if vswhere.exists() {
+            if let Ok(output) = Command::new(&vswhere)
+                .args([
+                    "-latest",
+                    "-products",
+                    "*",
+                    "-requires",
+                    "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+                    "-property",
+                    "installationPath",
+                ])
+                .output()
+            {
+                let install = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                if !install.is_empty() {
+                    let tools = PathBuf::from(install).join("VC").join("Tools").join("MSVC");
+                    if let Some(dir) = newest_version_dir(&tools, "lib/x64/vcruntime.lib") {
+                        return Some(dir.join("lib").join("x64"));
+                    }
+                }
+            }
+        }
     }
 
-    let output = Command::new(&vswhere)
-        .args([
-            "-latest",
-            "-products",
-            "*",
-            "-requires",
-            "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
-            "-property",
-            "installationPath",
-        ])
-        .output()
-        .ok()?;
-
-    let install = String::from_utf8_lossy(&output.stdout).trim().to_string();
-
-    if install.is_empty() {
-        return None;
+    // Fallback when vswhere returns empty (e.g. restricted sandbox environments).
+    for base in [
+        env::var("ProgramFiles").ok(),
+        Some(r"C:\Program Files".to_string()),
+        env::var("ProgramFiles(x86)").ok(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        for year in ["2022", "2019"] {
+            for edition in ["Enterprise", "Professional", "Community", "BuildTools"] {
+                let tools = PathBuf::from(&base)
+                    .join("Microsoft Visual Studio")
+                    .join(year)
+                    .join(edition)
+                    .join("VC")
+                    .join("Tools")
+                    .join("MSVC");
+                if let Some(dir) = newest_version_dir(&tools, "lib/x64/vcruntime.lib") {
+                    return Some(dir.join("lib").join("x64"));
+                }
+            }
+        }
     }
 
-    let tools = PathBuf::from(install).join("VC").join("Tools").join("MSVC");
-
-    newest_version_dir(&tools, "lib/x64/vcruntime.lib").map(|d| d.join("lib").join("x64"))
+    None
 }
 
 /// Locate the Windows SDK x64 import library directories (ucrt + um).
