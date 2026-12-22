@@ -19,21 +19,12 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache LLVM 18.1 download
-        id: llvm-cache
-        uses: actions/cache@v4
-        with:
-          path: wtd/llvm-18.1.0.tar.xz
-          key: ${{ runner.os }}-llvm-18.1.0-windows
-
-      - name: Download LLVM 18.1
-        if: steps.llvm-cache.outputs.cache-hit != 'true'
-        run: |
-          curl -L -o llvm-18.1.0.tar.xz https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.0/clang+llvm-18.1.0-x86_64-pc-windows-msvc.tar.xz
-
-      - name: Extract LLVM 18.1
+      - name: Prepare LLVM 18.1
         run: |
           if [ ! -d clang+llvm-18.1.0-x86_64-pc-windows-msvc ]; then
+            if [ ! -f llvm-18.1.0.tar.xz ]; then
+              curl -L -o llvm-18.1.0.tar.xz https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.0/clang+llvm-18.1.0-x86_64-pc-windows-msvc.tar.xz
+            fi
             tar -xf llvm-18.1.0.tar.xz
           fi
 
