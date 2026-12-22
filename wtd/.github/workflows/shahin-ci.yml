@@ -10,6 +10,56 @@ defaults:
     shell: bash
 
 jobs:
+  compiler-quality-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install and normalize Linux LLVM 18
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y llvm-18 clang-18 lld-18 gcc
+          prefix="${RUNNER_TEMP}/llvm-18"
+          mkdir -p "${prefix}/bin"
+          ln -sfn /usr/lib/llvm-18/lib "${prefix}/lib"
+          find_tool() {
+            local name="$1"
+            for p in "/usr/lib/llvm-18/bin/${name}" "/usr/lib/llvm-18/bin/${name}-18" "/usr/bin/${name}-18" "/usr/bin/${name}"; do
+              if [ -x "$p" ]; then printf '%s\n' "$p"; return 0; fi
+            done
+            if command -v "${name}-18" >/dev/null 2>&1; then command -v "${name}-18"; return 0; fi
+            if command -v "${name}" >/dev/null 2>&1; then command -v "${name}"; return 0; fi
+            return 1
+          }
+          for tool in llc clang llvm-as llvm-mc llvm-lib lld-link; do
+            if src="$(find_tool "$tool")"; then
+              ln -sfn "$src" "${prefix}/bin/${tool}"
+              echo "${tool} -> ${src}"
+            else
+              echo "warning: ${tool} not found" >&2
+            fi
+          done
+          for required in llc clang; do
+            [ -x "${prefix}/bin/${required}" ] || { echo "missing required ${required}" >&2; exit 1; }
+          done
+          echo "SHAHIN_LLVM_PREFIX=${prefix}" >> "$GITHUB_ENV"
+          "${prefix}/bin/llc" --version
+          "${prefix}/bin/clang" --version
+
+      - name: Compile all targets
+        run: cargo check --all-targets
+
+      - name: Build debug compiler
+        run: cargo build --bin shahin --locked
+
+      - name: Run fast certification
+        run: cargo xtask certify --fast
+
   compiler-quality:
     runs-on: windows-latest
     steps:
