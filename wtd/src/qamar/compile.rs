@@ -60,7 +60,7 @@ fn is_llvm_toolchain(root: &Path) -> bool {
             && has("llvm-mc")
             && root.join("lib").exists()
     } else {
-        has("llc") && has("clang") && root.join("lib").exists()
+        has("llc") && root.join("lib").exists()
     }
 }
 

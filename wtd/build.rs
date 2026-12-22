@@ -150,7 +150,7 @@ fn has_llvm_tools(root: &Path) -> bool {
             && has_tool(&bin, "llvm-lib")
             && root.join("lib").is_dir()
     } else {
-        has_tool(&bin, "llc") && has_tool(&bin, "clang") && root.join("lib").is_dir()
+        has_tool(&bin, "llc") && root.join("lib").is_dir()
     }
 }
 
