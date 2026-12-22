@@ -34,13 +34,11 @@ See `src/arena_to_mir.rs` for the affected registries.
 Accepted evidence-drift cases remain documented, not fixed. Most are labeled `AST,MIR,LLVM IR`.
 
 Narrower labels in the current set:
-- `MIR,LLVM IR`: `tests/ao_ret_cast_int.sha`, `tests/f_write1_loop_accumulator.sha`, `tests/simple_test.sha`, `tests/test_matrix.sha`
+- `MIR,LLVM IR`: `tests/phase4/fixtures/01_valid.sha`, `tests/ao_ret_cast_int.sha`, `tests/f_write1_loop_accumulator.sha`, `tests/simple_test.sha`, `tests/test_matrix.sha`
 - `AST,LLVM IR`: `tests/b23_probe_ambig.sha`
-- `AST,MIR,LLVM IR`: `tests/phase4/fixtures/01_valid.sha`, `tests/ao_mir_temp_borrow_move.sha`, and the other accepted cases
+- `AST,MIR,LLVM IR`: `tests/ao_mir_temp_borrow_move.sha` and the other accepted cases
 
-For `01_valid.sha`, the raw AST differs at 9 vs 11 nodes. The compare harness normalizes structural body blocks, so its AST line reads 9 vs 9. The drift record keeps `AST`, `MIR`, and `LLVM IR`.
-
-Six fixtures still show `BlockStatement` AST drift. The arena counts control-flow body blocks and the legacy parser does not. That difference is accepted drift, not fixed.
+Function-body-only AST normalization leaves nested if/while body drift on six fixtures. That difference is accepted drift, not fixed.
 
 ## Both-Failed Cases
 
