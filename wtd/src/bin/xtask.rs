@@ -436,6 +436,88 @@ fn scan_directory(dir: &str, findings: &mut Vec<Finding>) {
     }
 }
 
+/// Return the line index after the closing brace of the braced block that
+/// starts at `start_line`. Skips strings, chars, and comments while matching
+/// braces so braces inside literals do not confuse the parser.
+fn skip_braced_block(lines: &[&str], start_line: usize) -> usize {
+    let mut depth = 0i32;
+    let mut opened = false;
+    let mut in_block_comment = false;
+    for (idx, line) in lines.iter().enumerate().skip(start_line) {
+        let bytes = line.as_bytes();
+        let mut i = 0;
+        let mut in_string = false;
+        let mut in_char = false;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if in_block_comment {
+                if b == b'*' && bytes.get(i + 1) == Some(&b'/') {
+                    in_block_comment = false;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+                continue;
+            }
+            if in_string {
+                if b == b'\\' {
+                    i += 2;
+                } else {
+                    if b == b'"' {
+                        in_string = false;
+                    }
+                    i += 1;
+                }
+                continue;
+            }
+            if in_char {
+                if b == b'\\' {
+                    i += 2;
+                } else {
+                    if b == b'\'' {
+                        in_char = false;
+                    }
+                    i += 1;
+                }
+                continue;
+            }
+            if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
+                break;
+            }
+            if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+                in_block_comment = true;
+                i += 2;
+                continue;
+            }
+            if b == b'"' {
+                in_string = true;
+                i += 1;
+                continue;
+            }
+            if b == b'\'' {
+                let is_char = bytes.get(i + 2) == Some(&b'\'')
+                    || bytes.get(i + 1) == Some(&b'\\');
+                if is_char {
+                    in_char = true;
+                }
+                i += 1;
+                continue;
+            }
+            if b == b'{' {
+                depth += 1;
+                opened = true;
+            } else if b == b'}' {
+                depth -= 1;
+                if opened && depth == 0 {
+                    return idx + 1;
+                }
+            }
+            i += 1;
+        }
+    }
+    lines.len()
+}
+
 fn scan_file(file_path: &str, findings: &mut Vec<Finding>) {
     if let Ok(content) = fs::read_to_string(file_path) {
         let lines: Vec<&str> = content.lines().collect();
@@ -504,31 +586,21 @@ fn scan_file(file_path: &str, findings: &mut Vec<Finding>) {
             ),
         ];
 
-        let mut in_test_module = false;
-        let mut test_module_depth: i32 = 0;
-        let mut seen_open_brace = false;
+        let mut skip_until = 0usize;
         for (line_num, line) in lines.iter().enumerate() {
-            if in_test_module {
-                for ch in line.chars() {
-                    if ch == '{' { test_module_depth += 1; seen_open_brace = true; }
-                    if ch == '}' { test_module_depth -= 1; }
-                }
-                if seen_open_brace && test_module_depth <= 0 {
-                    in_test_module = false;
-                    test_module_depth = 0;
-                    seen_open_brace = false;
-                }
+            if line_num < skip_until {
                 continue;
             }
             if line.trim() == "#[cfg(test)]" {
-                let next = lines[line_num + 1..]
+                let next_item = lines
                     .iter()
-                    .find(|l| !l.trim().is_empty())
-                    .map(|s| s.trim())
-                    .unwrap_or("");
-                if next.starts_with("mod ") {
-                    in_test_module = true;
-                    test_module_depth = 0;
+                    .enumerate()
+                    .skip(line_num + 1)
+                    .find(|(_, l)| !l.trim().is_empty());
+                if let Some((mod_line, l)) = next_item {
+                    if l.trim().starts_with("mod ") {
+                        skip_until = skip_braced_block(&lines, mod_line);
+                    }
                 }
                 continue;
             }
