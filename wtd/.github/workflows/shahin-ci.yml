@@ -11,7 +11,9 @@ defaults:
 
 jobs:
   compiler-quality:
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
+    env:
+      SHAHIN_LLVM_PREFIX: /usr/lib/llvm-18
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -19,30 +21,30 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Install LLVM 18.1 for Windows
+      - name: Install Linux LLVM 18 toolchain
         run: |
-          curl -L -o llvm.tar.xz https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.0/clang+llvm-18.1.0-x86_64-pc-windows-msvc.tar.xz
-          tar -xf llvm.tar.xz
+          sudo apt-get update
+          sudo apt-get install -y llvm-18 clang-18 lld-18 gcc
+          if [ ! -x /usr/lib/llvm-18/bin/llc ]; then
+            sudo ln -sf "$(command -v llc-18)" /usr/lib/llvm-18/bin/llc
+          fi
+          if [ ! -x /usr/lib/llvm-18/bin/clang ]; then
+            sudo ln -sf "$(command -v clang-18)" /usr/lib/llvm-18/bin/clang
+          fi
+          /usr/lib/llvm-18/bin/llc --version
+          /usr/lib/llvm-18/bin/clang --version
 
       - name: Compile all targets
-        run: |
-          source ./setup_env.sh
-          cargo check --all-targets
+        run: cargo check --all-targets
 
       - name: Run fast certification
-        run: |
-          source ./setup_env.sh
-          cargo xtask certify --fast
+        run: cargo xtask certify --fast
 
       - name: Run the complete test suite
-        run: |
-          source ./setup_env.sh
-          cargo test --all --no-fail-fast
+        run: cargo test --all --no-fail-fast
 
       - name: Run ownership/security master gate
-        run: |
-          source ./setup_env.sh
-          cargo test --test ownership_security_master --no-fail-fast
+        run: cargo test --test ownership_security_master --no-fail-fast
 
       - name: Reject accidental source corruption
         run: |

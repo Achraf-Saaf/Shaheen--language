@@ -2507,8 +2507,12 @@ pub fn certify(mode: Mode, project_root: &Path, fuzz_iterations: usize) -> i32 {
     let ctx = CertificationContext {
         project_root: project_root.to_path_buf(),
         mode,
-        debug_binary: bin_dir.join("debug/shahin.exe"),
-        release_binary: bin_dir.join("release/shahin.exe"),
+        debug_binary: bin_dir
+            .join("debug")
+            .join(if cfg!(target_os = "windows") { "shahin.exe" } else { "shahin" }),
+        release_binary: bin_dir
+            .join("release")
+            .join(if cfg!(target_os = "windows") { "shahin.exe" } else { "shahin" }),
         temp_dir: project_root.join("certs/tmp"),
         fuzz_iterations,
     };
@@ -2819,7 +2823,9 @@ pub fn doctor(project_root: &Path) -> i32 {
     ));
 
     // 3. Compiler binary (debug) actually compiles a hello program.
-    let bin = project_root.join("target/debug/shahin.exe");
+    let bin = project_root
+        .join("target/debug")
+        .join(if cfg!(target_os = "windows") { "shahin.exe" } else { "shahin" });
     let tmp = project_root.join("certs/tmp");
     let _ = fs::create_dir_all(&tmp);
     let hello = tmp.join("doctor_hello.sha");
