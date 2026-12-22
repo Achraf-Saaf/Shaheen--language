@@ -1295,7 +1295,12 @@ fn check_memory(_ctx: &CertificationContext) -> CheckResult {
 // ════════════════════════════════════════════════════════════════════
 
 fn check_full_test_suite(ctx: &CertificationContext) -> CheckResult {
+    use std::io::Write;
+    println!("  🧪 Running full cargo test suite (this can take several minutes)...");
+    let _ = std::io::stdout().flush();
     let (_, out, err) = run_command(&["cargo", "test", "--quiet"], &ctx.project_root);
+    println!("  ✔ Full cargo test suite finished.");
+    let _ = std::io::stdout().flush();
     let (ok, passed) = parse_test_summary(&format!("{}\n{}", out, err));
     if ok {
         CheckResult::pass(
@@ -1315,6 +1320,9 @@ fn check_full_test_suite(ctx: &CertificationContext) -> CheckResult {
 }
 
 fn check_stress(ctx: &CertificationContext) -> CheckResult {
+    use std::io::Write;
+    println!("  🧪 Running stress tests...");
+    let _ = std::io::stdout().flush();
     let (_, out, err) = run_command(
         &[
             "cargo",
@@ -1327,6 +1335,8 @@ fn check_stress(ctx: &CertificationContext) -> CheckResult {
         ],
         &ctx.project_root,
     );
+    println!("  ✔ Stress tests finished.");
+    let _ = std::io::stdout().flush();
     let (ok, passed) = parse_test_summary(&format!("{}\n{}", out, err));
     if ok {
         CheckResult::pass(
@@ -2522,6 +2532,7 @@ pub fn certify(mode: Mode, project_root: &Path, fuzz_iterations: usize) -> i32 {
             eprintln!("❌ Release build failed: {}", tail(&err));
             return 1;
         }
+        println!("  ✔ Release build finished. Running release checks...");
     }
 
     let engine = CertificationEngine::new().with_builtin();
