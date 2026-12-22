@@ -17,7 +17,7 @@
 # be prepared by the caller (setup_env.ps1) so the named linker below resolves.
 
 [alias]
-xtask = "run --locked --bin xtask --"
+xtask = "run --locked -p xtask --"
 
 # Use lld-link for MSVC target (requires SHAHIN_LLVM_PREFIX)
 [target.x86_64-pc-windows-msvc]

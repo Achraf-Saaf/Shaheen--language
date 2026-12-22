@@ -1,3 +1,7 @@
+[workspace]
+members = ["xtask"]
+resolver = "2"
+
 [package]
 
 name = "shahin"
@@ -42,9 +46,6 @@ crossbeam-channel = "0.5"
 
 num_cpus = "1.16"
 
-syn = { version = "2", features = ["full"] }
-
-proc-macro2 = { version = "1", features = ["span-locations"] }
 
 
 
@@ -67,12 +68,6 @@ name = "check_chars"
 path = "src/bin/check_ast_to_mir_chars.rs"
 
 
-
-[[bin]]
-
-name = "xtask"
-
-path = "src/bin/xtask.rs"
 
 
 
