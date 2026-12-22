@@ -37,6 +37,9 @@ jobs:
       - name: Compile all targets
         run: cargo check --all-targets
 
+      - name: Build debug compiler
+        run: cargo build --bin shahin --locked
+
       - name: Run fast certification
         run: cargo xtask certify --fast
 
