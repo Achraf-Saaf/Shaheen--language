@@ -74,7 +74,7 @@ fn resolve_llvm_root() -> PathBuf {
                 LLVM_VERSION_HINT
             ));
         }
-        if root.join("bin").join("lld-link.exe").exists() {
+        if has_llvm_tools(&root) {
             return root;
         }
         // The persisted value may be stale (e.g. a removed nested extraction).
@@ -87,9 +87,8 @@ fn resolve_llvm_root() -> PathBuf {
             return detected;
         }
         fail(&format!(
-            "LLVM toolchain not found at '{}': {} does not exist, and auto-detection failed. Expected {} installed here.",
+            "LLVM toolchain not found at '{}': it does not contain the expected tools, and auto-detection failed. Expected {}",
             root.display(),
-            root.join("bin").join("lld-link.exe").display(),
             LLVM_VERSION_HINT
         ));
     }
@@ -103,12 +102,16 @@ fn resolve_llvm_root() -> PathBuf {
         return root;
     }
 
-    fail(&format!(
-        "SHAHIN_LLVM_PREFIX is not set and no LLVM 18.1 toolchain \r
-         (bin/lld-link.exe, bin/llvm-mc.exe, bin/llvm-lib.exe) was found under '{}'. \r
-         Set SHAHIN_LLVM_PREFIX or run setup_env.ps1.",
-        manifest.display()
-    ));
+    if cfg!(target_os = "windows") {
+        fail(&format!(
+            "SHAHIN_LLVM_PREFIX is not set and no LLVM 18.1 toolchain \r
+             (bin/lld-link.exe, bin/llvm-mc.exe, bin/llvm-lib.exe) was found under '{}'. \r
+             Set SHAHIN_LLVM_PREFIX or run setup_env.ps1.",
+            manifest.display()
+        ));
+    }
+    println!("cargo:warning=SHAHIN_LLVM_PREFIX is not set; using LLVM tools from PATH");
+    PathBuf::from("")
 }
 
 /// Find `<dir>/clang+llvm-*` (or the nested `<dir>/clang+llvm-*/clang+llvm-*`)
@@ -135,12 +138,20 @@ fn discover_llvm_root(dir: &Path) -> Option<PathBuf> {
     None
 }
 
+fn has_tool(bin: &Path, name: &str) -> bool {
+    bin.join(format!("{}.exe", name)).exists() || bin.join(name).exists()
+}
+
 fn has_llvm_tools(root: &Path) -> bool {
     let bin = root.join("bin");
-    bin.join("lld-link.exe").exists()
-        && bin.join("llvm-mc.exe").exists()
-        && bin.join("llvm-lib.exe").exists()
-        && root.join("lib").is_dir()
+    if cfg!(target_os = "windows") {
+        has_tool(&bin, "lld-link")
+            && has_tool(&bin, "llvm-mc")
+            && has_tool(&bin, "llvm-lib")
+            && root.join("lib").is_dir()
+    } else {
+        has_tool(&bin, "llc") && root.join("lib").is_dir()
+    }
 }
 
 /// Run a tool with args; error message includes the program name on failure.
@@ -423,11 +434,12 @@ fn main() {
         println!("cargo:rustc-link-search=native={}", lib_dir.display());
     }
 
-    // Regenerate the stub artifacts the linker needs.
+    // Regenerate the stub artifacts the linker needs (Windows only).
 
-    generate_crt_stub_objs(&bin_dir, &manifest);
-
-    generate_dummy_libs(&bin_dir, &manifest);
+    if cfg!(target_os = "windows") {
+        generate_crt_stub_objs(&bin_dir, &manifest);
+        generate_dummy_libs(&bin_dir, &manifest);
+    }
 
     // The real C runtime (vcruntime/ucrt) and the Windows SDK import libs must
 
