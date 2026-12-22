@@ -12,6 +12,12 @@
 - Release certification passed on 2026-12-21 (Level 6 — Production Grade).
 - Invariant audit passed.
 
+## CI
+
+- The Windows CI job downloads and caches LLVM 18.1 and was verified locally.
+- A Linux CI job for `ubuntu-latest` was added with `llvm-18` and `gcc`.
+- The Linux job is unverified until it runs on `ubuntu-latest`.
+
 ## CAUTION
 
 Decision: `CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force.
