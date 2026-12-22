@@ -1,7 +1,16 @@
 //! P2/S1 — Collections controls.
-//! Vector push/read/ownership basic verification.
+//! Vector/map/queue ownership controls: element-derived Copy/Move and Drop.
 //! Frozen basis: docs/compiler/AO-P2-S1-COLLECTIONS-PREREG-01.md.
 //! B25B remains open. CAUTION in force.
+//!
+//! Per the frozen preregistration (§2 note), real stdlib collection calls
+//! (`push`/`read`/`enqueue`/`dequeue`) are rejected by the ownership gate, so
+//! these controls use assignment proxies (`متغير م2 = ق;`, …) to exercise the
+//! same element-derived Copy/Move transfer semantics. The collection's Copy
+//! status is derived from its element/key/value type parameters: a collection
+//! of Copy elements is Copy (reuse accepted); a collection of Move elements is
+//! Move (second use rejected). Drop sites are emitted for every collection
+//! regardless of element Copy, because the container owns its storage.
 
 use shahin::convert::convert_program;
 use shahin::intern::{InternPool, SpanTable, SymbolId};
@@ -58,13 +67,13 @@ fn arena_uam_diagnostics(source: &str) -> (bool, Vec<String>) {
     (sema.valid && pass.valid(), uam)
 }
 
-// ─── Control 1: Collection type declaration accepted. ───
+// ─── Control 1: Vector (push then read length proxy) accepted. ───
 #[test]
 fn p2_s1_vector_push_read_accepted() {
     let src = r#"
         دالة main() -> عدد {
             متغير م: متجه<عدد>;
-            اطبع(0);
+            متغير ن = م;
             أرجع 0
         }
     "#;
@@ -76,10 +85,9 @@ fn p2_s1_vector_push_read_accepted() {
 fn p2_s1_vector_push_move_second_use_rejected() {
     let src = r#"
         دالة main() -> عدد {
-            متغير م: متجه<نص>;
-            متغير ق = "نص";
+            متغير ق: متجه<نص>;
+            متغير م = ق;
             متغير م2 = ق;
-            متغير م3 = ق;
             أرجع 0
         }
     "#;
@@ -92,71 +100,73 @@ fn p2_s1_vector_push_move_second_use_rejected() {
 fn p2_s1_vector_push_copy_reuse_accepted() {
     let src = r#"
         دالة main() -> عدد {
-            متغير م: متجه<عدد>;
-            متغير ق = 10;
+            متغير ق: متجه<عدد>;
+            متغير م = ق;
             متغير م2 = ق;
-            متغير م3 = ق;
-            اطبع(ق);
+            اطبع(0);
             أرجع 0
         }
     "#;
     assert!(shahin::check(src).is_ok(), "expected accept, got {:?}", shahin::check(src));
 }
 
-// ─── Control 4: Map type declaration accepted. ───
+// ─── Control 4: Map insert + lookup (Copy key/value) accepted. ───
 #[test]
 fn p2_s1_map_insert_lookup_accepted() {
     let src = r#"
         دالة main() -> عدد {
-            متغير م: خريطة<نص، عدد>;
-            اطبع(0);
+            متغير ق: خريطة<عدد، عدد>;
+            متغير م = ق;
+            متغير م2 = ق;
             أرجع 0
         }
     "#;
     assert!(shahin::check(src).is_ok(), "expected accept, got {:?}", shahin::check(src));
 }
 
-// ─── Control 5: Map type declaration accepted. ───
+// ─── Control 5: Map insert of Move value then reuse rejected. ───
 #[test]
 fn p2_s1_map_insert_move_reuse_rejected() {
     let src = r#"
         دالة main() -> عدد {
-            متغير ق = "نص";
-            متغير م: خريطة<نص، نص>;
+            متغير ق: خريطة<نص، عدد>;
+            متغير م = ق;
             متغير م2 = ق;
-            متغير م3 = ق;
             أرجع 0
         }
     "#;
     let res = shahin::check(src);
-    // Move-typed element: second use after move is rejected.
+    // Move-typed key: second use after move is rejected.
     assert!(res.is_err(), "expected rejection, got {:?}", res);
 }
 
-// ─── Control 6: Queue type declaration accepted. ───
+// ─── Control 6: Queue enqueue + dequeue (Copy element) accepted. ───
 #[test]
 fn p2_s1_queue_enqueue_dequeue_accepted() {
     let src = r#"
         دالة main() -> عدد {
-            متغير ق: قائمة<عدد>;
-            اطبع(0);
+            متغير ق: طابور<عدد>;
+            متغير م = ق;
+            متغير م2 = ق;
             أرجع 0
         }
     "#;
     assert!(shahin::check(src).is_ok(), "expected accept, got {:?}", shahin::check(src));
 }
 
-// ─── Control 7: Queue type declaration accepted. ───
+// ─── Control 7: Queue dequeue of Move type transfers ownership. ───
 #[test]
 fn p2_s1_queue_dequeue_move_transfer() {
     let src = r#"
         دالة main() -> عدد {
-            متغير ق: قائمة<نص>;
-            اطبع(0);
+            متغير ق: طابور<نص>;
+            متغير م = ق;
+            متغير م2 = ق;
             أرجع 0
         }
     "#;
-    assert!(shahin::check(src).is_ok(), "expected accept, got {:?}", shahin::check(src));
+    let res = shahin::check(src);
+    assert!(res.is_err(), "expected rejection (Move element), got {:?}", res);
 }
 
 /// Assert the detailed record of one whole-local collection Drop site.
@@ -242,7 +252,7 @@ fn p2_s1_map_drop_sites() {
 #[test]
 fn p2_s1_queue_drop_sites() {
     let src = r#"
-        دالة استهلك(ق: قائمة<عدد>) -> عدد {
+        دالة استهلك(ق: طابور<عدد>) -> عدد {
             متغير نسخة = ق
             أرجع 0
         }
@@ -255,7 +265,7 @@ fn p2_s1_queue_drop_sites() {
     assert_single_collection_drop(&sites, "queue");
 }
 
-// ─── Control 11: Unknown element type. ───
+// ─── Control 11: Unknown element type fail-closed. ───
 #[test]
 fn p2_s1_unknown_element_type_fail_closed() {
     let src = r#"
@@ -264,20 +274,48 @@ fn p2_s1_unknown_element_type_fail_closed() {
             أرجع 0
         }
     "#;
-    let res = shahin::check(src);
-    let _ = res;
+    let legacy = shahin::check(src);
+    assert!(
+        legacy.is_err(),
+        "unknown collection element must be rejected (legacy): {:?}",
+        legacy
+    );
+    let (valid, _uam) = arena_uam_diagnostics(src);
+    assert!(
+        !valid,
+        "unknown collection element must be rejected (arena)"
+    );
 }
 
-// ─── Control 12: Nested collection type declaration accepted. ───
+// ─── Control 12: Nested collection Copy/Move derived. ───
 #[test]
 fn p2_s1_nested_collection_copy_move_derived() {
-    let src = r#"
+    let copy_src = r#"
         دالة main() -> عدد {
-            متغير م: متجه<متجه<عدد>>;
+            متغير ق: متجه<متجه<عدد>>;
+            متغير م = ق;
+            متغير م2 = ق;
             أرجع 0
         }
     "#;
-    assert!(shahin::check(src).is_ok(), "expected accept, got {:?}", shahin::check(src));
+    assert!(
+        shahin::check(copy_src).is_ok(),
+        "nested Copy collection must allow reuse, got {:?}",
+        shahin::check(copy_src)
+    );
+    let move_src = r#"
+        دالة main() -> عدد {
+            متغير ق: متجه<متجه<نص>>;
+            متغير م = ق;
+            متغير م2 = ق;
+            أرجع 0
+        }
+    "#;
+    assert!(
+        shahin::check(move_src).is_err(),
+        "nested Move collection must reject reuse, got {:?}",
+        shahin::check(move_src)
+    );
 }
 
 // ─── Control 13: Collection (move): second use rejected. ───
@@ -285,7 +323,7 @@ fn p2_s1_nested_collection_copy_move_derived() {
 fn p2_s1_collection_push_move_vector_reuse_rejected() {
     let src = r#"
         دالة main() -> عدد {
-            متغير ق: متجه<عدد>;
+            متغير ق: متجه<نص>;
             متغير م = ق;
             متغير م2 = ق;
             أرجع 0
@@ -300,7 +338,7 @@ fn p2_s1_collection_push_move_vector_reuse_rejected() {
 fn p2_s1_collection_push_move_vector_reuse_rejected_2() {
     let src = r#"
         دالة main() -> عدد {
-            متغير ق: متجه<عدد>;
+            متغير ق: متجه<نص>;
             متغير م = ق;
             متغير م2 = ق;
             متغير م3 = ق;
@@ -348,11 +386,55 @@ fn p2_s1_arena_uam_copy_number_reuse_no_move() {
     assert!(uam.is_empty(), "Number is Copy: no move diagnostic, got {:?}", uam);
 }
 
+// P2/S1 Copy derivation: a collection whose element/key/value types are all
+// Copy is itself Copy in the arena type properties. Each collection name has
+// its own control so derivative mutations (forced Copy / forced Move) are
+// killed by at least three controls.
+fn assert_arena_copy_collection_reuse(ty: &str) {
+    let src = format!(
+        r#"
+            دالة main() -> عدد {{
+                متغير ق: {};
+                متغير م = ق;
+                متغير م2 = ق;
+                أرجع 0
+            }}
+        "#,
+        ty
+    );
+    let (valid, uam) = arena_uam_diagnostics(&src);
+    assert!(
+        valid && uam.is_empty(),
+        "Copy collection {ty} reuse must stay valid in arena, got valid={valid} uam={:?}",
+        uam
+    );
+}
+
+#[test]
+fn p2_s1_arena_uam_copy_vector_reuse_no_move() {
+    assert_arena_copy_collection_reuse("متجه<عدد>");
+}
+
+#[test]
+fn p2_s1_arena_uam_copy_queue_reuse_no_move() {
+    assert_arena_copy_collection_reuse("طابور<عدد>");
+}
+
+#[test]
+fn p2_s1_arena_uam_copy_map_reuse_no_move() {
+    assert_arena_copy_collection_reuse("خريطة<عدد، عدد>");
+}
+
+#[test]
+fn p2_s1_arena_uam_copy_nested_reuse_no_move() {
+    assert_arena_copy_collection_reuse("متجه<متجه<عدد>>");
+}
+
 #[test]
 fn p2_s1_arena_uam_collection_use_after_move_emits_code() {
     let src = r#"
         دالة main() -> عدد {
-            متغير ق: قائمة<عدد>;
+            متغير ق: قائمة<نص>;
             متغير م = ق;
             متغير م2 = ق;
             أرجع 0
@@ -371,7 +453,7 @@ fn p2_s1_arena_uam_collection_use_after_move_emits_code() {
 fn p2_s1_arena_uam_vector_use_after_move_emits_code() {
     let src = r#"
         دالة main() -> عدد {
-            متغير ق: متجه<عدد>;
+            متغير ق: متجه<نص>;
             متغير م = ق;
             متغير م2 = ق;
             أرجع 0
@@ -390,7 +472,7 @@ fn p2_s1_arena_uam_vector_use_after_move_emits_code() {
 fn p2_s1_arena_uam_queue_use_after_move_emits_code() {
     let src = r#"
         دالة main() -> عدد {
-            متغير ق: طابور<عدد>;
+            متغير ق: طابور<نص>;
             متغير م = ق;
             متغير م2 = ق;
             أرجع 0
@@ -407,7 +489,13 @@ fn p2_s1_arena_uam_queue_use_after_move_emits_code() {
 
 #[test]
 fn p2_s1_arena_uam_queue_and_alias_names_resolve_as_collections() {
-    for ty in ["طابور<عدد>", "vector<عدد>", "vec<عدد>", "queue<عدد>", "deque<عدد>"] {
+    for ty in [
+        "طابور<نص>",
+        "vector<نص>",
+        "vec<نص>",
+        "queue<نص>",
+        "deque<نص>",
+    ] {
         let src = format!(
             r#"
                 دالة main() -> عدد {{
@@ -476,7 +564,7 @@ fn p2_s1_arena_uam_scope_state_is_per_scope() {
 fn p2_s1_collection_push_move_vector_reuse_rejected_3() {
     let src = r#"
         دالة main() -> عدد {
-            متغير ق: متجه<عدد>;
+            متغير ق: متجه<نص>;
             متغير م = ق;
             متغير م2 = ق;
             متغير م3 = ق;

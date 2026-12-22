@@ -692,11 +692,200 @@ pub fn builtin_ownership_signatures() -> Vec<(&'static str, Vec<ParamOwnership>)
         ),
         ("رياضيات_عشري", vec![ParamOwnership::Copy]),
         ("رياضيات_عشري_دقيق", vec![ParamOwnership::Copy]),
+        ("رياضيات_لوغاريتم_اسس", vec![ParamOwnership::Copy, ParamOwnership::Copy]),
+        // B31 folded variants
+        // P2/S2: UTF-8 glob pattern matching
+        ("نص_يوافق", vec![ParamOwnership::Copy, ParamOwnership::Copy]),
+        // P2/S3: Full file I/O (generation-checked opaque handles & UTF-8 paths)
+        ("ملف_افتح", vec![ParamOwnership::Copy, ParamOwnership::Copy]),
+        ("_فتح_ملف_c", vec![ParamOwnership::Copy, ParamOwnership::Copy]),
+        ("_إغلاق_ملف_c", vec![ParamOwnership::Copy]),
+        ("_اغلاق_ملف_c", vec![ParamOwnership::Copy]),
+        ("_اقرأ_سطر_c", vec![ParamOwnership::Copy]),
+        ("_اقرا_سطر_c", vec![ParamOwnership::Copy]),
         (
-            "رياضيات_لوغاريتم_اسس",
+            "_اكتب_c",
+            vec![
+                ParamOwnership::Copy,
+                ParamOwnership::Copy,
+                ParamOwnership::Copy,
+            ],
+        ),
+        ("_اقرأ_كامل_c", vec![ParamOwnership::Copy]),
+        ("ملف_اقرأ_كامل", vec![ParamOwnership::Copy]),
+        ("ملف_اقرا_كامل", vec![ParamOwnership::Copy]),
+        (
+            "ملف_اكتب_كامل",
             vec![ParamOwnership::Copy, ParamOwnership::Copy],
         ),
-        // B31 folded variants
+        ("ملف_احذف", vec![ParamOwnership::Copy]),
+        ("مجلد_أنشئ", vec![ParamOwnership::Copy]),
+        ("مجلد_انشئ", vec![ParamOwnership::Copy]),
+        ("مسار_التشغيل_الحالي", vec![]),
+        ("ملف_أغلق", vec![ParamOwnership::Copy]),
+        ("ملف_اغلق", vec![ParamOwnership::Copy]),
+        ("ملف_اقرأ_سطر", vec![ParamOwnership::Copy]),
+        ("ملف_اقرا_سطر", vec![ParamOwnership::Copy]),
+        ("ملف_اكتب", vec![ParamOwnership::Copy, ParamOwnership::Copy]),
+        ("ملف_الحجم", vec![ParamOwnership::Copy]),
+        // P2/S3: OS info and UTF-8 environment variables
+        ("نظام_اسم", vec![]),
+        ("نظام_مسار_العمل", vec![]),
+        ("نظام_متغير_البيئة", vec![ParamOwnership::Copy]),
+        ("نظام_متغير_البيئه", vec![ParamOwnership::Copy]),
+        (
+            "نظام_عيّن_متغير",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        (
+            "نظام_عين_متغير",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        ("نظام_احذف_متغير", vec![ParamOwnership::Copy]),
+        // P2/S4: Compact UTF-8 JSON runtime
+        ("جيسون_حلل", vec![ParamOwnership::Copy]),
+        ("جيسون_نص", vec![ParamOwnership::Copy]),
+        ("جيسون_عدد", vec![ParamOwnership::Copy]),
+        ("جيسون_عشري", vec![ParamOwnership::Copy]),
+        ("جيسون_منطقي", vec![ParamOwnership::Copy]),
+        ("جيسون_فارغ", vec![]),
+        ("جيسون_نص_قيمة", vec![ParamOwnership::Copy]),
+        ("جيسون_نص_قيمه", vec![ParamOwnership::Copy]),
+        ("جيسون_مصفوفة_جديدة", vec![]),
+        ("جيسون_مصفوفه_جديده", vec![]),
+        (
+            "جيسون_مصفوفة_أضف",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        (
+            "جيسون_مصفوفه_اضف",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        ("جيسون_مصفوفة_طول", vec![ParamOwnership::Copy]),
+        ("جيسون_مصفوفه_طول", vec![ParamOwnership::Copy]),
+        (
+            "جيسون_مصفوفة_احصل",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        (
+            "جيسون_مصفوفه_احصل",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        ("جيسون_كائن_جديد", vec![]),
+        (
+            "جيسون_كائن_أضف",
+            vec![
+                ParamOwnership::Copy,
+                ParamOwnership::Copy,
+                ParamOwnership::Copy,
+            ],
+        ),
+        (
+            "جيسون_كائن_اضف",
+            vec![
+                ParamOwnership::Copy,
+                ParamOwnership::Copy,
+                ParamOwnership::Copy,
+            ],
+        ),
+        ("جيسون_احصل_نوع", vec![ParamOwnership::Copy]),
+        ("جيسون_احصل_عدد", vec![ParamOwnership::Copy]),
+        ("جيسون_احصل_نص", vec![ParamOwnership::Copy]),
+        (
+            "جيسون_احصل_كائن",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        (
+            "جيسون_كائن_موجود",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        ("جيسون_حذف", vec![ParamOwnership::Copy]),
+        // P3/F2: Generation-checked TCP networking
+        ("شبكة_استمع", vec![ParamOwnership::Copy]),
+        ("شبكه_استمع", vec![ParamOwnership::Copy]),
+        ("شبكة_منفذ", vec![ParamOwnership::Copy]),
+        ("شبكه_منفذ", vec![ParamOwnership::Copy]),
+        ("شبكة_اقبل", vec![ParamOwnership::Copy]),
+        ("شبكه_اقبل", vec![ParamOwnership::Copy]),
+        (
+            "شبكة_وصل",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        (
+            "شبكه_وصل",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        (
+            "شبكة_أرسل",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        (
+            "شبكه_ارسل",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        (
+            "شبكة_استقبل",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        (
+            "شبكه_استقبل",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        ("شبكة_أغلق", vec![ParamOwnership::Copy]),
+        ("شبكه_اغلق", vec![ParamOwnership::Copy]),
+        // P3/F3: Safe synchronization primitives & thread metadata
+        ("قفل_عدد_جديد", vec![ParamOwnership::Copy]),
+        (
+            "قفل_عدد_عين",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        ("قفل_عدد_احصل", vec![ParamOwnership::Copy]),
+        (
+            "قفل_عدد_أضف",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        (
+            "قفل_عدد_اضف",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        ("قفل_عدد_حرر", vec![ParamOwnership::Copy]),
+        ("خيط_عدد", vec![]),
+        ("خيط_معرف", vec![]),
+        // P3/F2–F3: socket timeout, bounded channel, and OS thread contention test
+        (
+            "شبكة_مهلة",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        (
+            "شبكه_مهله",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        ("قناة_عدد_جديدة", vec![ParamOwnership::Copy]),
+        ("قناه_عدد_جديده", vec![ParamOwnership::Copy]),
+        (
+            "قناة_عدد_أرسل",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        (
+            "قناه_عدد_ارسل",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        ("قناة_عدد_استقبل", vec![ParamOwnership::Copy]),
+        ("قناه_عدد_استقبل", vec![ParamOwnership::Copy]),
+        ("قناة_عدد_طول", vec![ParamOwnership::Copy]),
+        ("قناه_عدد_طول", vec![ParamOwnership::Copy]),
+        ("قناة_عدد_أغلق", vec![ParamOwnership::Copy]),
+        ("قناه_عدد_اغلق", vec![ParamOwnership::Copy]),
+        ("قناة_عدد_حرر", vec![ParamOwnership::Copy]),
+        ("قناه_عدد_حرر", vec![ParamOwnership::Copy]),
+        (
+            "خيط_اختبار_تزامن",
+            vec![
+                ParamOwnership::Copy,
+                ParamOwnership::Copy,
+                ParamOwnership::Copy,
+            ],
+        ),
     ]
 }
 
@@ -909,6 +1098,92 @@ pub fn builtin_return_type_name(func_name: &str) -> &'static str {
         | "رياضيات_عشري"
         | "رياضيات_عشري_دقيق"
         | "رياضيات_لوغاريتم_اسس" => "float",
+        // P2/S2: UTF-8 glob pattern matching
+        "نص_يوافق" => "boolean",
+        // P2/S3: Full file I/O & OS/env
+        "ملف_افتح"
+        | "_فتح_ملف_c"
+        | "_إغلاق_ملف_c"
+        | "_اغلاق_ملف_c"
+        | "_اكتب_c"
+        | "ملف_أغلق"
+        | "ملف_اغلق"
+        | "ملف_اكتب"
+        | "ملف_الحجم"
+        | "نظام_عيّن_متغير"
+        | "نظام_عين_متغير"
+        | "نظام_احذف_متغير" => "number",
+        "_اقرأ_سطر_c"
+        | "_اقرا_سطر_c"
+        | "_اقرأ_كامل_c"
+        | "ملف_اقرأ_كامل"
+        | "ملف_اقرا_كامل"
+        | "ملف_اقرأ_سطر"
+        | "ملف_اقرا_سطر"
+        | "مسار_التشغيل_الحالي"
+        | "نظام_اسم"
+        | "نظام_مسار_العمل"
+        | "نظام_متغير_البيئة"
+        | "نظام_متغير_البيئه" => "string",
+        "ملف_اكتب_كامل" | "ملف_احذف" | "مجلد_أنشئ" | "مجلد_انشئ" => "pointer",
+        // P2/S4: Compact UTF-8 JSON runtime
+        "جيسون_حلل"
+        | "جيسون_عدد"
+        | "جيسون_عشري"
+        | "جيسون_منطقي"
+        | "جيسون_فارغ"
+        | "جيسون_نص_قيمة"
+        | "جيسون_نص_قيمه"
+        | "جيسون_مصفوفة_جديدة"
+        | "جيسون_مصفوفه_جديده"
+        | "جيسون_مصفوفة_احصل"
+        | "جيسون_مصفوفه_احصل"
+        | "جيسون_كائن_جديد"
+        | "جيسون_احصل_كائن" => "pointer",
+        "جيسون_نص" | "جيسون_احصل_نص" => "string",
+        "جيسون_مصفوفة_طول"
+        | "جيسون_مصفوفه_طول"
+        | "جيسون_احصل_نوع"
+        | "جيسون_احصل_عدد"
+        | "جيسون_كائن_موجود" => "number",
+        "جيسون_مصفوفة_أضف"
+        | "جيسون_مصفوفه_اضف"
+        | "جيسون_كائن_أضف"
+        | "جيسون_كائن_اضف"
+        | "جيسون_حذف" => "void",
+        // P3/F2: Generation-checked TCP networking
+        "شبكة_استمع"
+        | "شبكه_استمع"
+        | "شبكة_منفذ"
+        | "شبكه_منفذ"
+        | "شبكة_اقبل"
+        | "شبكه_اقبل"
+        | "شبكة_وصل"
+        | "شبكه_وصل"
+        | "شبكة_أرسل"
+        | "شبكه_ارسل"
+        | "شبكة_أغلق"
+        | "شبكه_اغلق" => "number",
+        "شبكة_استقبل" | "شبكه_استقبل" => "string",
+        // P3/F3: Safe synchronization primitives & thread metadata
+        "قفل_عدد_جديد" => "pointer",
+        "قفل_عدد_عين" | "قفل_عدد_حرر" => "void",
+        "قفل_عدد_احصل"
+        | "قفل_عدد_أضف"
+        | "قفل_عدد_اضف"
+        | "خيط_عدد"
+        | "خيط_معرف"
+        | "شبكة_مهلة"
+        | "شبكه_مهله"
+        | "قناة_عدد_أرسل"
+        | "قناه_عدد_ارسل"
+        | "قناة_عدد_استقبل"
+        | "قناه_عدد_استقبل"
+        | "قناة_عدد_طول"
+        | "قناه_عدد_طول"
+        | "خيط_اختبار_تزامن" => "number",
+        "قناة_عدد_جديدة" | "قناه_عدد_جديده" => "pointer",
+        "قناة_عدد_أغلق" | "قناه_عدد_اغلق" | "قناة_عدد_حرر" | "قناه_عدد_حرر" => "void",
         _ => "unknown",
     }
 }

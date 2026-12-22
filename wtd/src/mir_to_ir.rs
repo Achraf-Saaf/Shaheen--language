@@ -805,7 +805,7 @@ impl<'a> MirToIr<'a> {
     /// fail before llc. Predicate entries use the registered C i64 ABI; the
     /// call emitter normalizes their 0/1 result to Shahin's i1 boolean.
     fn add_b31_runtime_declarations(&mut self, functions: &[MirFunction]) {
-        const DECLARATIONS: [(&str, &str); 38] = [
+        const DECLARATIONS: &[(&str, &str)] = &[
             (
                 "shahin_time_to_text",
                 "declare i8* @shahin_time_to_text(i64)",
@@ -915,6 +915,188 @@ impl<'a> MirToIr<'a> {
             (
                 "shahin_ptr_write",
                 "declare void @shahin_ptr_write(i8*, i64)",
+            ),
+            // P2/S2: UTF-8 glob pattern matching
+            (
+                "shahin_str_match",
+                "declare i64 @shahin_str_match(i8*, i8*)",
+            ),
+            // P2/S3: Full file I/O (generation-checked opaque handles)
+            (
+                "shahin_file_open",
+                "declare i64 @shahin_file_open(i8*, i64)",
+            ),
+            (
+                "shahin_file_open_mode",
+                "declare i64 @shahin_file_open_mode(i8*, i8*)",
+            ),
+            (
+                "shahin_file_close",
+                "declare i64 @shahin_file_close(i64)",
+            ),
+            (
+                "shahin_file_read_line",
+                "declare i8* @shahin_file_read_line(i64)",
+            ),
+            (
+                "shahin_file_write_handle",
+                "declare i64 @shahin_file_write_handle(i64, i8*, i64)",
+            ),
+            (
+                "shahin_file_write_text",
+                "declare i64 @shahin_file_write_text(i64, i8*)",
+            ),
+            (
+                "shahin_file_read_all",
+                "declare i8* @shahin_file_read_all(i8*)",
+            ),
+            (
+                "shahin_file_write_all",
+                "declare i8* @shahin_file_write_all(i8*, i8*)",
+            ),
+            (
+                "shahin_file_delete",
+                "declare i8* @shahin_file_delete(i8*)",
+            ),
+            (
+                "shahin_dir_create",
+                "declare i8* @shahin_dir_create(i8*)",
+            ),
+            (
+                "shahin_file_size",
+                "declare i64 @shahin_file_size(i8*)",
+            ),
+            // P2/S3: OS info, CLI args, and UTF-8 environment variables
+            ("shahin_os_name", "declare i8* @shahin_os_name()"),
+            ("shahin_argc", "declare i64 @shahin_argc()"),
+            ("shahin_argv", "declare i8* @shahin_argv(i64)"),
+            ("shahin_env_get", "declare i8* @shahin_env_get(i8*)"),
+            ("shahin_env_set", "declare i64 @shahin_env_set(i8*, i8*)"),
+            ("shahin_env_remove", "declare i64 @shahin_env_remove(i8*)"),
+            // P2/S4: Compact UTF-8 JSON runtime
+            ("shahin_json_parse", "declare i8* @shahin_json_parse(i8*)"),
+            (
+                "shahin_json_stringify",
+                "declare i8* @shahin_json_stringify(i8*)",
+            ),
+            ("shahin_json_number", "declare i8* @shahin_json_number(i64)"),
+            (
+                "shahin_json_double",
+                "declare i8* @shahin_json_double(double)",
+            ),
+            ("shahin_json_bool", "declare i8* @shahin_json_bool(i64)"),
+            ("shahin_json_null", "declare i8* @shahin_json_null()"),
+            ("shahin_json_string", "declare i8* @shahin_json_string(i8*)"),
+            (
+                "shahin_json_array_new",
+                "declare i8* @shahin_json_array_new()",
+            ),
+            (
+                "shahin_json_array_push",
+                "declare void @shahin_json_array_push(i8*, i8*)",
+            ),
+            (
+                "shahin_json_array_len",
+                "declare i64 @shahin_json_array_len(i8*)",
+            ),
+            (
+                "shahin_json_array_get",
+                "declare i8* @shahin_json_array_get(i8*, i64)",
+            ),
+            (
+                "shahin_json_object_new",
+                "declare i8* @shahin_json_object_new()",
+            ),
+            (
+                "shahin_json_object_set",
+                "declare void @shahin_json_object_set(i8*, i8*, i8*)",
+            ),
+            (
+                "shahin_json_object_get",
+                "declare i8* @shahin_json_object_get(i8*, i8*)",
+            ),
+            (
+                "shahin_json_object_has",
+                "declare i64 @shahin_json_object_has(i8*, i8*)",
+            ),
+            (
+                "shahin_json_get_type",
+                "declare i64 @shahin_json_get_type(i8*)",
+            ),
+            (
+                "shahin_json_get_number",
+                "declare i64 @shahin_json_get_number(i8*)",
+            ),
+            (
+                "shahin_json_get_string",
+                "declare i8* @shahin_json_get_string(i8*)",
+            ),
+            ("shahin_json_free", "declare void @shahin_json_free(i8*)"),
+            // P3/F2: Generation-checked TCP networking
+            ("shahin_tcp_listen", "declare i64 @shahin_tcp_listen(i64)"),
+            (
+                "shahin_tcp_local_port",
+                "declare i64 @shahin_tcp_local_port(i64)",
+            ),
+            ("shahin_tcp_accept", "declare i64 @shahin_tcp_accept(i64)"),
+            (
+                "shahin_tcp_connect",
+                "declare i64 @shahin_tcp_connect(i8*, i64)",
+            ),
+            (
+                "shahin_tcp_send",
+                "declare i64 @shahin_tcp_send(i64, i8*)",
+            ),
+            (
+                "shahin_tcp_recv",
+                "declare i8* @shahin_tcp_recv(i64, i64)",
+            ),
+            ("shahin_tcp_close", "declare i64 @shahin_tcp_close(i64)"),
+            // P3/F3: Safe synchronization primitives & thread metadata
+            ("shahin_mutex_new", "declare i8* @shahin_mutex_new(i64)"),
+            (
+                "shahin_mutex_set",
+                "declare void @shahin_mutex_set(i8*, i64)",
+            ),
+            ("shahin_mutex_get", "declare i64 @shahin_mutex_get(i8*)"),
+            (
+                "shahin_mutex_add",
+                "declare i64 @shahin_mutex_add(i8*, i64)",
+            ),
+            ("shahin_mutex_free", "declare void @shahin_mutex_free(i8*)"),
+            ("shahin_cpu_count", "declare i64 @shahin_cpu_count()"),
+            ("shahin_thread_id", "declare i64 @shahin_thread_id()"),
+            (
+                "shahin_tcp_set_timeout",
+                "declare i64 @shahin_tcp_set_timeout(i64, i64)",
+            ),
+            (
+                "shahin_channel_new",
+                "declare i8* @shahin_channel_new(i64)",
+            ),
+            (
+                "shahin_channel_send",
+                "declare i64 @shahin_channel_send(i8*, i64)",
+            ),
+            (
+                "shahin_channel_recv",
+                "declare i64 @shahin_channel_recv(i8*)",
+            ),
+            (
+                "shahin_channel_len",
+                "declare i64 @shahin_channel_len(i8*)",
+            ),
+            (
+                "shahin_channel_close",
+                "declare void @shahin_channel_close(i8*)",
+            ),
+            (
+                "shahin_channel_free",
+                "declare void @shahin_channel_free(i8*)",
+            ),
+            (
+                "shahin_thread_contention_test",
+                "declare i64 @shahin_thread_contention_test(i64, i64, i8*)",
             ),
         ];
 
@@ -7364,14 +7546,34 @@ impl<'a> MirToIr<'a> {
                         if matches!(
                             func_str.as_str(),
                             "@shahin_file_read"
+                                | "@shahin_file_read_all"
                                 | "@shahin_file_write"
+                                | "@shahin_file_write_all"
+                                | "@shahin_file_write_handle"
+                                | "@shahin_file_write_text"
+                                | "@shahin_file_open"
+                                | "@shahin_file_open_mode"
+                                | "@shahin_file_delete"
+                                | "@shahin_file_size"
                                 | "@shahin_file_exists"
                                 | "@shahin_file_exists_path"
+                                | "@shahin_dir_create"
                                 | "@shahin_dir_exists"
                                 | "@shahin_dir_exists_c"
                                 | "@shahin_file_delete_c"
                                 | "@shahin_dir_create_c"
                                 | "@shahin_file_write_all_bytes"
+                                | "@shahin_env_get"
+                                | "@shahin_env_set"
+                                | "@shahin_env_remove"
+                                | "@shahin_str_match"
+                                | "@shahin_json_parse"
+                                | "@shahin_json_string"
+                                | "@shahin_json_object_set"
+                                | "@shahin_json_object_get"
+                                | "@shahin_json_object_has"
+                                | "@shahin_tcp_connect"
+                                | "@shahin_tcp_send"
                         ) {
                             args_str.push(format!("i8* {}", ptr_var));
                         } else {

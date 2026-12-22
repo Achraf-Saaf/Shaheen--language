@@ -376,6 +376,22 @@ impl ShahinType {
         }
     }
 
+    /// P2/S1 fail-closed: a builtin collection annotated with an unresolved
+    /// (`Unknown`) element/key/value type is rejected explicitly instead of
+    /// being silently accepted as a Move collection.
+    pub fn has_unknown_collection_param(&self) -> bool {
+        match self {
+            ShahinType::Generic(name, params)
+                if Self::is_builtin_collection_type(name, params.len()) =>
+            {
+                params.iter().any(|param| {
+                    matches!(param, ShahinType::Unknown) || param.has_unknown_collection_param()
+                })
+            }
+            _ => false,
+        }
+    }
+
     /// Whether an array slot of this type holds the VALUE itself, so the slot
     /// address is a valid referent for `&م[i]`.
     ///
@@ -2046,7 +2062,18 @@ impl SemanticAnalyzer {
                     .all(|ty| self.is_copy_field_inner(ty, depth + 1))
             }
             ShahinType::Str => false,
-            ShahinType::Generic(..) => false,
+            // P2/S1: a built-in collection derives Copy from its element/key/
+            // value types. Copy iff every parameter is concrete and Copy;
+            // Unknown/TypeVar stay fail-closed (Move), and non-collection
+            // generics keep the conservative non-Copy answer.
+            ShahinType::Generic(name, params) => {
+                ShahinType::is_builtin_collection_type(name, params.len())
+                    && params.iter().all(|param| {
+                        let param = self.resolve_type(param.clone());
+                        !matches!(param, ShahinType::Unknown | ShahinType::TypeVar(_))
+                            && self.is_copy_field_inner(&param, depth + 1)
+                    })
+            }
             _ => false,
         }
     }
@@ -5370,6 +5397,21 @@ impl SemanticAnalyzer {
             .var_type
             .as_ref()
             .map(|t| self.string_to_type(&t.value));
+        if explicit_type
+            .as_ref()
+            .map_or(false, ShahinType::has_unknown_collection_param)
+        {
+            // P2/S1 fail-closed: an unresolved element/key/value type in a
+            // collection annotation is a hard error, never a silent Move.
+            self.add_error(
+                format!(
+                    "نوع عنصر المجموعة في المتغير '{}' غير معروف أو غير مدعوم",
+                    var_name
+                ),
+                self.span_of(&stmt.span),
+                SemanticErrorType::TypeMismatch,
+            );
+        }
 
         // Infer type from value
         let mut inferred_type = if let Some(value) = &stmt.value {

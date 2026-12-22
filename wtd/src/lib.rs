@@ -239,7 +239,8 @@ pub mod ir_diff; // IR Diff Tool (stage comparison)
 
 pub mod verifier; // MIR Verifier Levels (1–5)
 
-pub mod fuzzer; // Compiler fuzzing module
+pub mod fuzzer;
+pub mod formatter; // Compiler fuzzing module
 
 pub mod diagnostic; // Diagnostics Engine (Core Infrastructure)
 

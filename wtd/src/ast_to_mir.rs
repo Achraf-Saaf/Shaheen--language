@@ -13753,7 +13753,7 @@ pub fn builtin_runtime_name_exact(name: &str) -> Option<&'static str> {
         "مؤشر_من" => Some("shahin_ptr_from_number"),
         "نظام_عدد_وسائط" => Some("shahin_argc"),
         "نظام_وسيط" => Some("shahin_argv"),
-        "_اقرا_كامل_c" => Some("shahin_file_read"),
+        "_اقرا_كامل_c" | "_اقرأ_كامل_c" => Some("shahin_file_read_all"),
         "مؤشر_إلى_عدد" => Some("shahin_ptr_to_number"),
         "عشوائي_حرف" => Some("shahin_random_char"),
         "مؤشر_احصل" => Some("shahin_ptr_read"),
@@ -13794,6 +13794,86 @@ pub fn builtin_runtime_name_exact(name: &str) -> Option<&'static str> {
         "رياضيات_عشري" => Some("shahin_i64_to_double"),
         "رياضيات_عشري_دقيق" => Some("shahin_i64_to_double_precise"),
         "رياضيات_لوغاريتم_اسس" => Some("shahin_math_log_base"),
+        // P2/S2: UTF-8 glob pattern matching
+        "نص_يوافق" => Some("shahin_str_match"),
+        // P2/S3: Full file I/O (generation-checked opaque handles & UTF-8 paths)
+        "ملف_افتح" => Some("shahin_file_open"),
+        "_فتح_ملف_c" => Some("shahin_file_open_mode"),
+        "_إغلاق_ملف_c" | "_اغلاق_ملف_c" | "ملف_أغلق" | "ملف_اغلق" => {
+            Some("shahin_file_close")
+        }
+        "_اقرأ_سطر_c" | "_اقرا_سطر_c" | "ملف_اقرأ_سطر" | "ملف_اقرا_سطر" => {
+            Some("shahin_file_read_line")
+        }
+        "_اكتب_c" => Some("shahin_file_write_handle"),
+        "ملف_اكتب" => Some("shahin_file_write_text"),
+        "ملف_اقرأ_كامل" | "ملف_اقرا_كامل" => Some("shahin_file_read_all"),
+        "ملف_اكتب_كامل" => Some("shahin_file_write_all"),
+        "ملف_احذف" => Some("shahin_file_delete"),
+        "مجلد_أنشئ" | "مجلد_انشئ" => Some("shahin_dir_create"),
+        "مسار_التشغيل_الحالي" | "نظام_مسار_العمل" => Some("shahin_current_dir"),
+        "ملف_الحجم" => Some("shahin_file_size"),
+        // P2/S3: OS info and UTF-8 environment variables
+        "نظام_اسم" => Some("shahin_os_name"),
+        "نظام_متغير_البيئة" | "نظام_متغير_البيئه" => Some("shahin_env_get"),
+        "نظام_عيّن_متغير" | "نظام_عين_متغير" => Some("shahin_env_set"),
+        "نظام_احذف_متغير" => Some("shahin_env_remove"),
+        // P2/S4: Compact UTF-8 JSON runtime
+        "جيسون_حلل" => Some("shahin_json_parse"),
+        "جيسون_نص" => Some("shahin_json_stringify"),
+        "جيسون_عدد" => Some("shahin_json_number"),
+        "جيسون_عشري" => Some("shahin_json_double"),
+        "جيسون_منطقي" => Some("shahin_json_bool"),
+        "جيسون_فارغ" => Some("shahin_json_null"),
+        "جيسون_نص_قيمة" | "جيسون_نص_قيمه" => Some("shahin_json_string"),
+        "جيسون_مصفوفة_جديدة" | "جيسون_مصفوفه_جديده" => {
+            Some("shahin_json_array_new")
+        }
+        "جيسون_مصفوفة_أضف" | "جيسون_مصفوفه_اضف" => {
+            Some("shahin_json_array_push")
+        }
+        "جيسون_مصفوفة_طول" | "جيسون_مصفوفه_طول" => {
+            Some("shahin_json_array_len")
+        }
+        "جيسون_مصفوفة_احصل" | "جيسون_مصفوفه_احصل" => {
+            Some("shahin_json_array_get")
+        }
+        "جيسون_كائن_جديد" => Some("shahin_json_object_new"),
+        "جيسون_كائن_أضف" | "جيسون_كائن_اضف" => {
+            Some("shahin_json_object_set")
+        }
+        "جيسون_احصل_نوع" => Some("shahin_json_get_type"),
+        "جيسون_احصل_عدد" => Some("shahin_json_get_number"),
+        "جيسون_احصل_نص" => Some("shahin_json_get_string"),
+        "جيسون_احصل_كائن" => Some("shahin_json_object_get"),
+        "جيسون_كائن_موجود" => Some("shahin_json_object_has"),
+        "جيسون_حذف" => Some("shahin_json_free"),
+        // P3/F2: Generation-checked TCP networking
+        "شبكة_استمع" | "شبكه_استمع" => Some("shahin_tcp_listen"),
+        "شبكة_منفذ" | "شبكه_منفذ" => Some("shahin_tcp_local_port"),
+        "شبكة_اقبل" | "شبكه_اقبل" => Some("shahin_tcp_accept"),
+        "شبكة_وصل" | "شبكه_وصل" => Some("shahin_tcp_connect"),
+        "شبكة_أرسل" | "شبكه_ارسل" => Some("shahin_tcp_send"),
+        "شبكة_استقبل" | "شبكه_استقبل" => Some("shahin_tcp_recv"),
+        "شبكة_أغلق" | "شبكه_اغلق" => Some("shahin_tcp_close"),
+        // P3/F3: Safe synchronization primitives & thread metadata
+        "قفل_عدد_جديد" => Some("shahin_mutex_new"),
+        "قفل_عدد_عين" => Some("shahin_mutex_set"),
+        "قفل_عدد_احصل" => Some("shahin_mutex_get"),
+        "قفل_عدد_أضف" | "قفل_عدد_اضف" => Some("shahin_mutex_add"),
+        "قفل_عدد_حرر" => Some("shahin_mutex_free"),
+        "خيط_عدد" => Some("shahin_cpu_count"),
+        "خيط_معرف" => Some("shahin_thread_id"),
+        "شبكة_مهلة" | "شبكه_مهله" => Some("shahin_tcp_set_timeout"),
+        "قناة_عدد_جديدة" | "قناه_عدد_جديده" => Some("shahin_channel_new"),
+        "قناة_عدد_أرسل" | "قناه_عدد_ارسل" => Some("shahin_channel_send"),
+        "قناة_عدد_استقبل" | "قناه_عدد_استقبل" => {
+            Some("shahin_channel_recv")
+        }
+        "قناة_عدد_طول" | "قناه_عدد_طول" => Some("shahin_channel_len"),
+        "قناة_عدد_أغلق" | "قناه_عدد_اغلق" => Some("shahin_channel_close"),
+        "قناة_عدد_حرر" | "قناه_عدد_حرر" => Some("shahin_channel_free"),
+        "خيط_اختبار_تزامن" => Some("shahin_thread_contention_test"),
         _ => None,
     }
 }

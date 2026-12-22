@@ -2149,15 +2149,34 @@ impl SemanticArena {
                 is_zero_sized: false,
                 is_trivial: true,
             },
-            // Collections (Generic) are move-only by default; an explicit arm
-            // gives a collection-specific mutation anchor.
-            ArenaTypeKind::Generic(_, _) => TypeProperties {
-                is_copy: false,
-                is_move: true,
-                is_drop: true,
-                is_zero_sized: false,
-                is_trivial: false,
-            },
+            // P2/S1: built-in collections derive Copy from their element/key/
+            // value types. Copy iff the collection name/arity is recognized and
+            // every argument is a concrete, Copy type; Unknown/TypeVar stay
+            // fail-closed (Move), and non-collection generics keep the
+            // conservative non-Copy answer. The container itself always owns
+            // its backing storage, so `is_drop` is derived through
+            // `kind_needs_drop` (true for Generic).
+            ArenaTypeKind::Generic(sym, args) => {
+                let name = self.pool.get(*sym);
+                let is_collection =
+                    crate::semantic::ShahinType::is_builtin_collection_type(name, args.len());
+                let is_copy = is_collection && !args.is_empty() && args.iter().all(|&arg| {
+                    match self.types.get(arg.0) {
+                        Some(ArenaTypeKind::Unknown) | Some(ArenaTypeKind::TypeVar(_)) | None => {
+                            false
+                        }
+                        Some(_) => self.type_prop_map.is_copy(arg.0),
+                    }
+                });
+                let is_drop = self.kind_needs_drop(kind, 0);
+                TypeProperties {
+                    is_copy,
+                    is_move: true,
+                    is_drop,
+                    is_zero_sized: false,
+                    is_trivial: !is_drop,
+                }
+            }
             // All other types (Array, Function, etc.) are move-only
             _ => TypeProperties {
                 is_copy: false,
@@ -4695,13 +4714,29 @@ impl SemanticArena {
         if parts.len() != arity {
             return ArenaTypeKind::Unknown;
         }
+        let mut has_unknown = false;
         let args: Vec<TypeId> = parts
             .iter()
             .map(|part| {
                 let kind = self.resolve_element_kind(part, node);
+                // P2/S1 fail-closed: an unresolved element/key/value type in a
+                // builtin collection annotation is a hard error, never a
+                // silently accepted Move collection.
+                if matches!(kind, ArenaTypeKind::Unknown) {
+                    has_unknown = true;
+                }
                 self.intern_type(kind)
             })
             .collect();
+        if has_unknown {
+            self.error(
+                format!(
+                    "نوع عنصر المجموعة في '{}' غير معروف أو غير مدعوم",
+                    base
+                ),
+                node,
+            );
+        }
         let canonical = Self::canonical_collection(base)
             .map(|(name, _)| name)
             .unwrap_or(base);
@@ -13246,10 +13281,34 @@ impl ArenaVisitor for SemanticArena {
             self.resolve_annotation_kind(name, Some(id))
         } else if let Some(arity) = self.collection_arity_for(&base_norm) {
             if params.len() == arity {
-                let args: Vec<TypeId> = params
+                let arg_kinds: Vec<ArenaTypeKind> = params
                     .iter()
                     .map(|p| {
-                        let k = self.node_types.get(p).cloned().unwrap_or(ArenaTypeKind::Unknown);
+                        self.node_types
+                            .get(p)
+                            .cloned()
+                            .unwrap_or(ArenaTypeKind::Unknown)
+                    })
+                    .collect();
+                // P2/S1 fail-closed: an unresolved element/key/value type in a
+                // builtin collection annotation is a hard error, never a
+                // silently accepted Move collection.
+                if arg_kinds
+                    .iter()
+                    .any(|k| matches!(k, ArenaTypeKind::Unknown))
+                {
+                    self.error(
+                        format!(
+                            "نوع عنصر المجموعة في '{}' غير معروف أو غير مدعوم",
+                            name_str
+                        ),
+                        Some(id),
+                    );
+                }
+                let args: Vec<TypeId> = arg_kinds
+                    .iter()
+                    .map(|k| {
+                        let k = k.clone();
                         self.intern_type(k)
                     })
                     .collect();

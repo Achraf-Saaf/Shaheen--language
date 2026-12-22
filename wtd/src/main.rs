@@ -211,6 +211,8 @@ fn print_cli_help() {
   --verbose              تفاصيل إضافية
   --profile              قياس الأداء
   --phase2               تشغيل Phase 2
+  --pkg <CMD> [ARGS...]  إدارة الحزم المحلية: init|add|list|info|build|test
+  --fmt <FILE> [--check] تنسيق ملف .sha (بإزاحة 4 مسافات، يحفظ النصوص العربية)
   --help                 عرض هذه المساعدة
 
 أي خيار أو قيمة مرحلة/تحقق غير معروفة تُرفض برمز خروج غير صفري."#
@@ -239,6 +241,7 @@ fn validate_cli_args(args: &[String]) -> Result<(), String> {
         "--profile",
         "--metrics-json",
         "--phase2",
+        "--check",
         "--fuzz",
         "--dump-gate-report",
         "--dump-gate-records",
@@ -277,6 +280,20 @@ fn validate_cli_args(args: &[String]) -> Result<(), String> {
             continue;
         }
 
+        if flag == "--pkg" {
+            let sub = required_cli_value(args, index, flag)?;
+            if !["init", "add", "list", "info", "build", "test"].contains(&sub) {
+                return Err(format!(
+                    "unknown --pkg subcommand '{sub}' (expected init|add|list|info|build|test)"
+                ));
+            }
+            return Ok(());
+        }
+        if flag == "--fmt" {
+            let _ = required_cli_value(args, index, flag)?;
+            index += 2;
+            continue;
+        }
         match flag {
             "--explain" => {
                 let _ = required_cli_value(args, index, flag)?;
@@ -352,6 +369,189 @@ fn real_main() {
         eprintln!("error: {error}");
         eprintln!("Try 'shahin --help' for usage.");
         std::process::exit(2);
+    }
+
+    // Handle --pkg subcommand (P2/S4 local package manager)
+    if let Some(idx) = raw_args.iter().position(|a| a == "--pkg") {
+        let sub = raw_args.get(idx + 1).map(String::as_str).unwrap_or("");
+        let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+        match sub {
+            "init" => {
+                let pkg_name = raw_args.get(idx + 2).map(String::as_str).unwrap_or("shahin_app");
+                let manifest = shahin::package_manager::PackageManifest::new(
+                    pkg_name.to_string(),
+                    "0.1.0".to_string(),
+                );
+                let manifest_path = cwd.join("shahin.toml");
+                if let Err(e) = manifest.to_file(&manifest_path) {
+                    eprintln!("فشل إنشاء shahin.toml: {e}");
+                    std::process::exit(1);
+                }
+                let src_dir = cwd.join("src");
+                let _ = std::fs::create_dir_all(&src_dir);
+                let main_path = src_dir.join("main.sha");
+                if !main_path.exists() {
+                    let _ = std::fs::write(
+                        &main_path,
+                        "دالة رئيسية() -> عدد {\n    اطبع_نص(\"مرحبا من شاهين\")\n    رجع 0\n}\n",
+                    );
+                }
+                println!("✅ تم إنشاء حزمة '{pkg_name}' في {}", cwd.display());
+                std::process::exit(0);
+            }
+            "info" => {
+                let mut pm = shahin::package_manager::PackageManager::new(cwd);
+                match pm.load_manifest() {
+                    Ok(()) => {
+                        if let Ok(m) = shahin::package_manager::PackageManifest::from_file(
+                            &std::env::current_dir()
+                                .unwrap_or_else(|_| std::path::PathBuf::from("."))
+                                .join("shahin.toml"),
+                        ) {
+                            println!("الاسم: {}", m.package.name);
+                            println!("الإصدار: {}", m.package.version);
+                        }
+                        std::process::exit(0);
+                    }
+                    Err(e) => {
+                        eprintln!("فشل قراءة shahin.toml: {e}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+            "add" => {
+                let Some(dep) = raw_args.get(idx + 2) else {
+                    eprintln!("الاستخدام: shahin --pkg add <name> <version>");
+                    std::process::exit(2);
+                };
+                let ver = raw_args.get(idx + 3).map(String::as_str).unwrap_or("0.1.0");
+                let manifest_path = cwd.join("shahin.toml");
+                let mut manifest = match shahin::package_manager::PackageManifest::from_file(&manifest_path) {
+                    Ok(m) => m,
+                    Err(e) => {
+                        eprintln!("فشل قراءة shahin.toml: {e}");
+                        std::process::exit(1);
+                    }
+                };
+                manifest
+                    .dependencies
+                    .get_or_insert_with(Default::default)
+                    .insert(dep.clone(), ver.to_string());
+                if let Err(e) = manifest.to_file(&manifest_path) {
+                    eprintln!("فشل حفظ shahin.toml: {e}");
+                    std::process::exit(1);
+                }
+                println!("✅ أُضيفت التبعية {dep} = \"{ver}\"");
+                std::process::exit(0);
+            }
+            "list" => {
+                let mut pm = shahin::package_manager::PackageManager::new(cwd);
+                if let Err(e) = pm.load_manifest() {
+                    eprintln!("فشل قراءة shahin.toml: {e}");
+                    std::process::exit(1);
+                }
+                match pm.list_dependencies() {
+                    Ok(deps) => {
+                        for (k, v) in deps {
+                            println!("{k} = \"{v}\"");
+                        }
+                        std::process::exit(0);
+                    }
+                    Err(e) => {
+                        eprintln!("فشل عرض التبعيات: {e}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+            "build" | "test" => {
+                let exe = std::env::current_exe().expect("current_exe");
+                if sub == "build" {
+                    let entry = shahin::package_manager::PackageManifest::from_file(
+                        &cwd.join("shahin.toml"),
+                    )
+                    .ok()
+                    .and_then(|m| m.shahin)
+                    .and_then(|s| s.binary)
+                    .and_then(|b| b.path)
+                    .map(|p| cwd.join(p))
+                    .unwrap_or_else(|| cwd.join("src").join("main.sha"));
+                    if !entry.exists() {
+                        eprintln!("ملف الدخول غير موجود: {}", entry.display());
+                        std::process::exit(1);
+                    }
+                    let status = std::process::Command::new(&exe)
+                        .arg(&entry)
+                        .status()
+                        .expect("run shahin on entry");
+                    std::process::exit(status.code().unwrap_or(1));
+                } else {
+                    let tests_dir = cwd.join("tests");
+                    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&tests_dir)
+                        .ok()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|e| e.ok().map(|e| e.path()))
+                        .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("sha"))
+                        .collect();
+                    files.sort();
+                    if files.is_empty() {
+                        println!("لا توجد ملفات اختبار .sha في {}", tests_dir.display());
+                        std::process::exit(0);
+                    }
+                    let mut passed = 0usize;
+                    let mut failed = 0usize;
+                    for test_file in &files {
+                        let status = std::process::Command::new(&exe)
+                            .arg(test_file)
+                            .status()
+                            .expect("run shahin on test file");
+                        if status.success() {
+                            println!("✅ {}", test_file.display());
+                            passed += 1;
+                        } else {
+                            println!("❌ {}", test_file.display());
+                            failed += 1;
+                        }
+                    }
+                    println!("النتيجة: {passed} ناجح، {failed} فاشل");
+                    std::process::exit(if failed == 0 { 0 } else { 1 });
+                }
+            }
+            _ => {
+                eprintln!("أمر --pkg غير معروف: {sub}");
+                std::process::exit(2);
+            }
+        }
+    }
+
+    // Handle --fmt <FILE> [--check] (P4 Arabic/UTF-8 idempotent formatter)
+    if let Some(idx) = raw_args.iter().position(|a| a == "--fmt") {
+        let path = &raw_args[idx + 1];
+        let check_only = raw_args.iter().any(|a| a == "--check");
+        let original = match std::fs::read_to_string(path) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("فشل قراءة الملف '{path}': {e}");
+                std::process::exit(1);
+            }
+        };
+        let formatted = shahin::formatter::format_source(&original);
+        if check_only {
+            if original == formatted {
+                println!("✅ منسّق: {path}");
+                std::process::exit(0);
+            } else {
+                eprintln!("❌ يحتاج تنسيقًا: {path}");
+                std::process::exit(1);
+            }
+        } else {
+            if let Err(e) = std::fs::write(path, &formatted) {
+                eprintln!("فشل كتابة الملف '{path}': {e}");
+                std::process::exit(1);
+            }
+            println!("✅ تم تنسيق: {path}");
+            std::process::exit(0);
+        }
     }
 
     // Handle --explain flag
