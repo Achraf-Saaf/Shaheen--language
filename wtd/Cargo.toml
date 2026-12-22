@@ -42,6 +42,10 @@ crossbeam-channel = "0.5"
 
 num_cpus = "1.16"
 
+syn = { version = "2", features = ["full"] }
+
+proc-macro2 = { version = "1", features = ["span-locations"] }
+
 
 
 # cc is not used in build.rs - it's called directly via std::process::Command at runtime

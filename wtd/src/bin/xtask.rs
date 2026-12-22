@@ -436,86 +436,24 @@ fn scan_directory(dir: &str, findings: &mut Vec<Finding>) {
     }
 }
 
-/// Return the line index after the closing brace of the braced block that
-/// starts at `start_line`. Skips strings, chars, and comments while matching
-/// braces so braces inside literals do not confuse the parser.
-fn skip_braced_block(lines: &[&str], start_line: usize) -> usize {
-    let mut depth = 0i32;
-    let mut opened = false;
-    let mut in_block_comment = false;
-    for (idx, line) in lines.iter().enumerate().skip(start_line) {
-        let bytes = line.as_bytes();
-        let mut i = 0;
-        let mut in_string = false;
-        let mut in_char = false;
-        while i < bytes.len() {
-            let b = bytes[i];
-            if in_block_comment {
-                if b == b'*' && bytes.get(i + 1) == Some(&b'/') {
-                    in_block_comment = false;
-                    i += 2;
-                } else {
-                    i += 1;
-                }
-                continue;
-            }
-            if in_string {
-                if b == b'\\' {
-                    i += 2;
-                } else {
-                    if b == b'"' {
-                        in_string = false;
-                    }
-                    i += 1;
-                }
-                continue;
-            }
-            if in_char {
-                if b == b'\\' {
-                    i += 2;
-                } else {
-                    if b == b'\'' {
-                        in_char = false;
-                    }
-                    i += 1;
-                }
-                continue;
-            }
-            if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
-                break;
-            }
-            if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
-                in_block_comment = true;
-                i += 2;
-                continue;
-            }
-            if b == b'"' {
-                in_string = true;
-                i += 1;
-                continue;
-            }
-            if b == b'\'' {
-                let is_char = bytes.get(i + 2) == Some(&b'\'')
-                    || bytes.get(i + 1) == Some(&b'\\');
-                if is_char {
-                    in_char = true;
-                }
-                i += 1;
-                continue;
-            }
-            if b == b'{' {
-                depth += 1;
-                opened = true;
-            } else if b == b'}' {
-                depth -= 1;
-                if opened && depth == 0 {
-                    return idx + 1;
+/// Return inclusive 1-based line ranges for every module-level `#[cfg(test)] mod ... { ... }`.
+fn test_module_line_ranges(content: &str) -> Vec<(usize, usize)> {
+    use syn::spanned::Spanned;
+    let mut ranges = Vec::new();
+    if let Ok(file) = syn::parse_file(content) {
+        for item in &file.items {
+            if let syn::Item::Mod(m) = item {
+                let is_cfg_test = m.attrs.iter().any(|a| {
+                    a.path().is_ident("cfg")
+                        && matches!(&a.meta, syn::Meta::List(list) if list.tokens.to_string().contains("test"))
+                });
+                if is_cfg_test {
+                    ranges.push((m.span().start().line, m.span().end().line));
                 }
             }
-            i += 1;
         }
     }
-    lines.len()
+    ranges
 }
 
 fn scan_file(file_path: &str, findings: &mut Vec<Finding>) {
@@ -586,22 +524,10 @@ fn scan_file(file_path: &str, findings: &mut Vec<Finding>) {
             ),
         ];
 
-        let mut skip_until = 0usize;
+        let test_ranges = test_module_line_ranges(&content);
         for (line_num, line) in lines.iter().enumerate() {
-            if line_num < skip_until {
-                continue;
-            }
-            if line.trim() == "#[cfg(test)]" {
-                let next_item = lines
-                    .iter()
-                    .enumerate()
-                    .skip(line_num + 1)
-                    .find(|(_, l)| !l.trim().is_empty());
-                if let Some((mod_line, l)) = next_item {
-                    if l.trim().starts_with("mod ") {
-                        skip_until = skip_braced_block(&lines, mod_line);
-                    }
-                }
+            let line_no = line_num + 1;
+            if test_ranges.iter().any(|(start, end)| line_no >= *start && line_no <= *end) {
                 continue;
             }
             for (pattern, finding_type_str, reason) in &patterns {
