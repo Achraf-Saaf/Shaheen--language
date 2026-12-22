@@ -21,6 +21,9 @@ jobs:
       - name: Compile all targets
         run: cargo check --all-targets
 
+      - name: Run fast certification
+        run: cargo xtask certify --fast
+
       - name: Run the complete test suite
         run: cargo test --all --no-fail-fast
 
