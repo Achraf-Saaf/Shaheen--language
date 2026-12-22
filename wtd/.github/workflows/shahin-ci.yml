@@ -7,10 +7,11 @@ on:
 defaults:
   run:
     working-directory: wtd
+    shell: bash
 
 jobs:
   compiler-quality:
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -18,17 +19,30 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Install LLVM 18.1 for Windows
+        run: |
+          curl -L -o llvm.tar.xz https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.0/clang+llvm-18.1.0-x86_64-pc-windows-msvc.tar.xz
+          tar -xf llvm.tar.xz
+
       - name: Compile all targets
-        run: cargo check --all-targets
+        run: |
+          source ./setup_env.sh
+          cargo check --all-targets
 
       - name: Run fast certification
-        run: cargo xtask certify --fast
+        run: |
+          source ./setup_env.sh
+          cargo xtask certify --fast
 
       - name: Run the complete test suite
-        run: cargo test --all --no-fail-fast
+        run: |
+          source ./setup_env.sh
+          cargo test --all --no-fail-fast
 
       - name: Run ownership/security master gate
-        run: cargo test --test ownership_security_master --no-fail-fast
+        run: |
+          source ./setup_env.sh
+          cargo test --test ownership_security_master --no-fail-fast
 
       - name: Reject accidental source corruption
         run: |
