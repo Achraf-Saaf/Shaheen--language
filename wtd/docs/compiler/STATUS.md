@@ -31,7 +31,8 @@ See `src/arena_to_mir.rs` for the affected registries.
 
 ## Evidence Drift
 
-113 cases are recorded as evidence drift. All are labeled `AST,MIR,LLVM IR`.
+113 cases are recorded as evidence drift. Most are labeled `AST,MIR,LLVM IR`.
+`tests/phase4/fixtures/01_valid.sha` is now labeled `MIR,LLVM IR`.
 They are accepted drift cases. They are documented, not fixed.
 
 ## Both-Failed Cases
