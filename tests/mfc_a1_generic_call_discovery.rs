@@ -381,6 +381,39 @@ fn a1_05_dedup_merges_phase3_and_seam() {
 }
 
 // ---------------------------------------------------------------------------
+// 5b. Duplicate call in ONE body: the same callee registered twice is still
+//     ONE edge. a1_01/a1_05 each register their edge once (one call site),
+//     so they cannot see the dedup guard; this cell is the killer.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a1_duplicate_call_in_one_body_is_one_edge() {
+    let src = r#"
+        دالة الهوية<ت>(س: ت) -> ت { ارجع س }
+        دالة مزدوج<ت>(م: ت) -> ت { متغير أ = الهوية(م); متغير ب = الهوية(م); ارجع م }
+        دالة main() { متغير ن = مزدوج(7) }
+    "#;
+    let out = compile(src);
+    assert!(out.errors.is_empty(), "errors: {:?}", out.errors);
+    assert_eq!(count_specializations(&out.mir_names, "الهوية"), 1);
+    assert_eq!(count_specializations(&out.mir_names, "مزدوج"), 1);
+    assert_no_dangling_calls(&out);
+
+    #[cfg(debug_assertions)]
+    {
+        let s = compile_stats(src);
+        assert!(s.errors.is_empty());
+        assert_eq!(s.instances_created, 2);
+        assert_eq!(s.dep_graph_nodes, 2);
+        // مزدوج -> الهوية appears twice at the call sites, once in the graph.
+        assert_eq!(
+            s.dep_graph_edges, 1,
+            "duplicate call in one body must register one edge"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
 // 6. A1 deferral must NOT hide genuine unresolvability (E16 regression pin)
 // ---------------------------------------------------------------------------
 

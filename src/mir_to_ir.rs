@@ -14,6 +14,105 @@ fn is_integer_ir_type(ty: &str) -> bool {
     integer_ir_width(ty).is_some()
 }
 
+/// Return the result type of an emitted LLVM instruction.
+///
+/// LLVM conversion instructions spell their result type after `to`, not
+/// immediately after the opcode (e.g. `zext i1 %x to i64`). Comparisons
+/// always produce i1, and select produces the type of its selected values.
+/// The exact LHS match also avoids confusing registers such as %7 and %70.
+fn llvm_instruction_result_type(instruction: &str) -> Option<String> {
+    let (_, rhs) = instruction.split_once('=')?;
+    let rhs = rhs.trim();
+    let opcode = rhs.split_whitespace().next()?;
+
+    if matches!(
+        opcode,
+        "zext" | "sext" | "trunc" | "bitcast" | "ptrtoint" | "inttoptr"
+            | "fptosi" | "fptoui" | "sitofp" | "uitofp" | "fptrunc" | "fpext"
+    ) {
+        return rhs
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .windows(2)
+            .find(|pair| pair[0] == "to")
+            .map(|pair| pair[1].trim_end_matches(',').to_string());
+    }
+
+    if matches!(opcode, "icmp" | "fcmp") {
+        return Some("i1".to_string());
+    }
+
+    if opcode == "select" {
+        let (_, selected_values) = rhs.split_once(',')?;
+        return selected_values
+            .trim()
+            .split_whitespace()
+            .next()
+            .map(|ty| ty.trim_end_matches(',').to_string());
+    }
+
+    // Calls may include a tail marker and calling convention before the
+    // return type (for example, `tail call fastcc i64 @f(...)`). The
+    // function symbol precedes all argument types, so only inspect the prefix.
+    let call_rhs = rhs
+        .strip_prefix("tail ")
+        .or_else(|| rhs.strip_prefix("musttail "))
+        .or_else(|| rhs.strip_prefix("notail "))
+        .unwrap_or(rhs);
+    if let Some(after_call) = call_rhs.strip_prefix("call ") {
+        let prefix = after_call.split(['@', '%']).next().unwrap_or(after_call);
+        return prefix
+            .split_whitespace()
+            .find(|token| integer_ir_width(token.trim_end_matches(',')).is_some())
+            .map(|ty| ty.trim_end_matches(',').to_string());
+    }
+
+    // Only use the simple second-token form for opcodes whose grammar puts
+    // the result type there. In particular, getelementptr may put the
+    // `inbounds` flag there; it produces a pointer, not that token's type.
+    if matches!(
+        opcode,
+        "add" | "sub" | "mul" | "udiv" | "sdiv" | "urem" | "srem"
+            | "shl" | "lshr" | "ashr" | "and" | "or" | "xor"
+            | "fadd" | "fsub" | "fmul" | "fdiv" | "frem"
+            | "load" | "phi" | "freeze" | "alloca"
+    ) {
+        return rhs
+            .split_whitespace()
+            .nth(1)
+            .map(|ty| ty.trim_end_matches(',').to_string());
+    }
+
+    None
+}
+
+/// Resolve the emitted type of one SSA value by its exact defining register.
+fn emitted_ir_value_type(ir_lines: &[String], value: &str) -> Option<String> {
+    if !value.starts_with('%') {
+        return None;
+    }
+
+    // LLVM SSA names are scoped to a function and are routinely reused by
+    // the next function. Restrict lookup to the current function so a
+    // parameter/undefined value cannot inherit a same-named prior definition.
+    let function_start = ir_lines
+        .iter()
+        .rposition(|line| line.trim_start().starts_with("define "))
+        .unwrap_or(0);
+
+    // Stop at the first exact definition, even when its opcode is unknown.
+    // Falling through to an older same-named register would cross function
+    // boundaries or otherwise infer a type from the wrong definition.
+    ir_lines[function_start..]
+        .iter()
+        .rev()
+        .find(|line| {
+            line.split_once('=')
+                .is_some_and(|(lhs, _)| lhs.trim() == value)
+        })
+        .and_then(|line| llvm_instruction_result_type(line))
+}
+
 /// Is `name` the base name of the builtin Result type (`نتيجه` / `result`)?
 ///
 /// `normalize_arabic_name` folds the final haa (U+0647) to taa-marbuta
@@ -5796,6 +5895,7 @@ impl<'a> MirToIr<'a> {
                                 .push(format!("  {} = zext i1 {} to i64", cast_reg, lhs_loaded));
                             lhs_loaded = cast_reg;
                             op_type = "i64".to_string();
+                            result_type = "i64".to_string();
                         } else if rhs_type == "i1" && wide == "i64" {
                             let cast_reg = format!("%{}", self.next_reg);
                             self.next_reg += 1;
@@ -5803,6 +5903,7 @@ impl<'a> MirToIr<'a> {
                                 .push(format!("  {} = zext i1 {} to i64", cast_reg, rhs_loaded));
                             rhs_loaded = cast_reg;
                             op_type = "i64".to_string();
+                            result_type = "i64".to_string();
                         }
                     }
 
@@ -6008,12 +6109,9 @@ impl<'a> MirToIr<'a> {
                 let store_val = if op_type != dest_type {
                     if op_type == "i1" && dest_type == "i64" {
                         let cast_reg = self.next_reg;
-
                         self.next_reg += 1;
-
                         self.ir_lines
                             .push(format!("  %{} = zext i1 {} to i64", cast_reg, result_reg));
-
                         format!("%{}", cast_reg)
                     } else if op_type == "i32" && dest_type == "i64" {
                         let cast_reg = self.next_reg;
@@ -6783,13 +6881,24 @@ impl<'a> MirToIr<'a> {
                                                 self.null_moved_place(place);
                                             }
                                             Operand::Copy(_, _) => {
-                                                self.backend_error = Some(format!(
-                                                    "cannot copy local {} into a struct literal \
-                                                     field: both would own the same heap value \
-                                                     and no deep-copy implementation exists",
-                                                    place.local()
-                                                ));
-                                                return;
+                                                // The source local stays live, so the aggregate
+                                                // must get its own copy. Cloneable types (numbers
+                                                // by value, strings via the in-place clone below,
+                                                // structs of cloneable leaves) are safe; only
+                                                // non-cloneable owned leaves (arrays/enums/
+                                                // optionals) have no deep copy and fail closed.
+                                                if self.has_noncloneable_owned_leaf(&src_ty) {
+                                                    self.backend_error = Some(format!(
+                                                        "cannot copy local {} into a struct literal \
+                                                         field: both would own the same heap value \
+                                                         and no deep-copy implementation exists",
+                                                        place.local()
+                                                    ));
+                                                    return;
+                                                }
+                                                if matches!(src_ty, ShahinType::Struct(_, _)) {
+                                                    param_struct_clone = Some(src_ty.clone());
+                                                }
                                             }
                                             Operand::Constant(_, _) => {}
                                         }
@@ -6856,11 +6965,23 @@ impl<'a> MirToIr<'a> {
                                 .push(format!("  %{} = trunc i64 {} to i1", cast_reg, field_val));
                             (format!("%{}", cast_reg), "i1".to_string())
                         } else if field_val_type == "i1" && field_type == "i64" {
-                            let cast_reg = self.next_reg;
-                            self.next_reg += 1;
-                            self.ir_lines
-                                .push(format!("  %{} = zext i1 {} to i64", cast_reg, field_val));
-                            (format!("%{}", cast_reg), "i64".to_string())
+                            // The ShahinType may say i1, but boolean widening
+                            // (`and`/`or`/`xor` of mixed i1/i64) can leave the
+                            // actual IR value as i64. Detect that and skip the
+                            // zext to avoid "defined as i64 but expected i1".
+                            // Determine the actual IR type of field_val by scanning
+                            // the emitted IR for its definition.
+                            let actual_ty = emitted_ir_value_type(&self.ir_lines, &field_val);
+                            let already_wide = actual_ty.as_deref() == Some("i64");
+                            if already_wide {
+                                (field_val.clone(), "i64".to_string())
+                            } else {
+                                let cast_reg = self.next_reg;
+                                self.next_reg += 1;
+                                self.ir_lines
+                                    .push(format!("  %{} = zext i1 {} to i64", cast_reg, field_val));
+                                (format!("%{}", cast_reg), "i64".to_string())
+                            }
                         } else if field_val_type == "i64" && field_type.ends_with('*') {
                             // `AO-LEGACY-OPTION-CTOR-IFLET-01`: a slot that is not
                             // carried by this constructor is zeroed with an integer
@@ -9864,6 +9985,61 @@ mod tests {
         let registry = crate::runtime_abi::create_default_registry();
         assert!(registry.get("shahin_array_free").is_some());
         assert!(registry.get("shahin_dict_free").is_some());
+    }
+
+    #[test]
+    fn llvm_value_type_tracks_conversion_result_not_source_type() {
+        let lines = vec![
+            "  %7 = zext i1 %flag to i64".to_string(),
+            "  %8 = trunc i64 %wide to i1".to_string(),
+            "  %70 = add i64 %7, 1".to_string(),
+            "  %9 = icmp eq i64 %wide, 0".to_string(),
+            "  %10 = select i1 %9, i64 %7, i64 %70".to_string(),
+        ];
+
+        assert_eq!(emitted_ir_value_type(&lines, "%7").as_deref(), Some("i64"));
+        assert_eq!(emitted_ir_value_type(&lines, "%8").as_deref(), Some("i1"));
+        assert_eq!(emitted_ir_value_type(&lines, "%70").as_deref(), Some("i64"));
+        assert_eq!(emitted_ir_value_type(&lines, "%9").as_deref(), Some("i1"));
+        assert_eq!(emitted_ir_value_type(&lines, "%10").as_deref(), Some("i64"));
+        assert_eq!(emitted_ir_value_type(&lines, "%1"), None);
+        assert_eq!(
+            llvm_instruction_result_type("  %11 = tail call fastcc i64 @make()").as_deref(),
+            Some("i64")
+        );
+        assert_eq!(
+            llvm_instruction_result_type("  %12 = getelementptr inbounds i8, ptr %p, i64 1"),
+            None,
+            "GEP's inbounds modifier must never be mistaken for an LLVM value type"
+        );
+
+        // SSA names are function-local: a parameter in the second function
+        // must not inherit a same-named definition from the first function.
+        let scoped_lines = vec![
+            "define i64 @first() {".to_string(),
+            "  %7 = zext i1 %flag to i64".to_string(),
+            "}".to_string(),
+            "define i64 @second(i64 %7) {".to_string(),
+            "  %8 = add i64 %7, 1".to_string(),
+            "}".to_string(),
+        ];
+        assert_eq!(emitted_ir_value_type(&scoped_lines, "%7"), None);
+        assert_eq!(
+            emitted_ir_value_type(&scoped_lines, "%8").as_deref(),
+            Some("i64")
+        );
+
+        // An unrecognised latest definition must not fall back to an older
+        // same-named register in a previous function either.
+        let unknown_scoped_lines = vec![
+            "define i64 @first() {".to_string(),
+            "  %7 = zext i1 %flag to i64".to_string(),
+            "}".to_string(),
+            "define ptr @second() {".to_string(),
+            "  %7 = call ptr @get_ptr()".to_string(),
+            "}".to_string(),
+        ];
+        assert_eq!(emitted_ir_value_type(&unknown_scoped_lines, "%7"), None);
     }
 
     #[test]

@@ -915,6 +915,23 @@ impl ArenaToMir {
         unsafe { &*self.semantic }
     }
 
+    /// Resolve a Drop obligation without collapsing missing evidence into
+    /// NoDrop. An unresolved classification records a hard lowering error;
+    /// callers must not emit a program based on that absence of evidence.
+    fn needs_drop_for_lowering(&mut self, ty: TypeId, context: &str) -> Option<bool> {
+        match self.semantic().drop_class_of(ty) {
+            crate::type_properties::DropClass::Drop => Some(true),
+            crate::type_properties::DropClass::NoDrop => Some(false),
+            crate::type_properties::DropClass::Unresolved => {
+                self.lower_errors.push(format!(
+                    "AO-ARENA-DROP-CLASS-UNRESOLVED-01: type {:?} has no authoritative Drop classification during {}; refusing to assume NoDrop",
+                    ty, context
+                ));
+                None
+            }
+        }
+    }
+
     fn shahin_type_of(&self, type_id: TypeId) -> Option<ShahinType> {
         self.semantic().type_id_to_shahin_type_opt(type_id)
     }
@@ -987,7 +1004,7 @@ impl ArenaToMir {
     /// `commit_drop_schedule` re-resolves a projected drop's recorded type from
     /// the layouts once they exist.
     fn siblings_around_escape(
-        &self,
+        &mut self,
         root_ty: TypeId,
         local: LocalId,
         path: &[Projection],
@@ -1013,8 +1030,9 @@ impl ArenaToMir {
                 if ordinal == escaped {
                     continue;
                 }
-                let field_ty = self.shahin_type_of(*field_ty_id)?;
-                if !Self::type_needs_drop_static(&field_ty) {
+                if self.needs_drop_for_lowering(*field_ty_id, "projected sibling cleanup")
+                    != Some(true)
+                {
                     continue;
                 }
                 let mut projection = prefix.clone();
@@ -1047,7 +1065,8 @@ impl ArenaToMir {
                 continue;
             };
             let ty = decl.ty;
-            let needs_drop = self.semantic().type_properties_of(ty).is_drop;
+            let needs_drop =
+                self.needs_drop_for_lowering(ty, "lexical scope cleanup") == Some(true);
 
             // A ReturnStatement has already swept this scope while excluding
             // its returned operand. Do not re-introduce a Drop for that owner:
@@ -1193,7 +1212,7 @@ impl ArenaToMir {
     }
 
     fn drop_all_active_locals(
-        &self,
+        &mut self,
 
         mir: &mut MirFunction,
 
@@ -1454,9 +1473,9 @@ impl ArenaToMir {
                 if !is_excluded {
                     let decl = &mir.locals[local_id];
 
-                    let needs_drop = mir.locals.get(local_id).map_or(false, |d| {
-                        self.semantic().type_properties_of(d.ty).is_drop
-                    });
+                    let needs_drop =
+                        self.needs_drop_for_lowering(decl.ty, "function-exit cleanup")
+                            == Some(true);
 
                     if needs_drop {
                         let destructions: Vec<(Place, TypeId)> = if has_plan_here {
@@ -6252,20 +6271,24 @@ impl ArenaToMir {
         // predicate, `type_needs_drop_static`, which covers Copy primitives and
         // all-Copy aggregates), and refused by name otherwise: a filed
         // capability (#88 / decision D-8), never a program that runs by accident.
-        let referent_owns_nothing = self
-            .shahin_type_of(referent_ty)
-            .map(|ty| !Self::type_needs_drop_static(&ty))
-            .unwrap_or(false);
-
-        if !referent_owns_nothing {
-            self.lower_errors.push(format!(
-                "AO-ARENA-DEREF-STORE-NEEDS-DROP-01: الكتابة الكاملة عبر مرجع تتطلب إطلاق قيمةٍ مملوكة عند العقدة {}؛ الإنزال مُغلق بدل تسليم برنامجٍ يعمل بالصدفة",
-                ptr_node.0
-            ));
-            return (
-                Operand::Constant(self.number_type(), Constant::Int(0)),
-                block,
-            );
+        match self.needs_drop_for_lowering(referent_ty, "reference store") {
+            Some(false) => {}
+            Some(true) => {
+                self.lower_errors.push(format!(
+                    "AO-ARENA-DEREF-STORE-NEEDS-DROP-01: الكتابة الكاملة عبر مرجع تتطلب إطلاق قيمةٍ مملوكة عند العقدة {}؛ الإنزال مُغلق بدل تسليم برنامجٍ يعمل بالصدفة",
+                    ptr_node.0
+                ));
+                return (
+                    Operand::Constant(self.number_type(), Constant::Int(0)),
+                    block,
+                );
+            }
+            None => {
+                return (
+                    Operand::Constant(self.number_type(), Constant::Int(0)),
+                    block,
+                );
+            }
         }
 
         let (rhs, block) = self.lower_expression(arena, semantic, value_node, mir, block);
@@ -6964,7 +6987,11 @@ impl ArenaToMir {
                         let needs_drop = mir
                             .locals
                             .get(local)
-                            .map_or(false, |decl| self.semantic().type_properties_of(decl.ty).is_drop);
+                            .map(|decl| decl.ty)
+                            .and_then(|ty| {
+                                self.needs_drop_for_lowering(ty, "pattern discriminant cleanup")
+                            })
+                            .unwrap_or(false);
                         (local >= locals_before_discriminant
                             && local >= mir.param_count
                             && needs_drop)
@@ -7630,12 +7657,17 @@ impl ArenaToMir {
                 // IndexExpression object is handled here.
                 let indexed_element_drop_temp = match arena.get(*object) {
                     Node::IndexExpression { .. } => {
-                        self.mir_type_of(semantic, *object).filter(|ty| {
-                            self.shahin_type_of(*ty).is_some_and(|t| {
-                                matches!(t, ShahinType::Struct(..))
-                                    && Self::type_needs_drop_static(&t)
-                            })
-                        })
+                        if let Some(ty) = self.mir_type_of(semantic, *object) {
+                            if self.needs_drop_for_lowering(ty, "indexed struct element copy")
+                                == Some(true)
+                            {
+                                Some(ty)
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
                     }
                     _ => None,
                 };
@@ -10362,7 +10394,11 @@ impl ArenaToMir {
                 let needs_drop = mir
                     .locals
                     .get(local)
-                    .map_or(false, |decl| self.semantic().type_properties_of(decl.ty).is_drop);
+                    .map(|decl| decl.ty)
+                    .and_then(|ty| {
+                        self.needs_drop_for_lowering(ty, "match scrutinee cleanup")
+                    })
+                    .unwrap_or(false);
                 (local >= locals_before_scrutinee && local >= mir.param_count && needs_drop)
                     .then_some(local)
             }
@@ -15749,6 +15785,31 @@ mod tests {
 
     #[test]
 
+    fn test_i8_6_duplicate_dependency_is_registered_once() {
+        // E1.6/F1: one caller->callee relation is ONE edge even when the
+        // registration is attempted twice (a callee called twice in one body).
+        // The reverse graph must not accumulate a duplicate predecessor either.
+        let mut graph = GenericInstanceGraph::new();
+
+        graph.add_dependency("caller", "callee");
+
+        graph.add_dependency("caller", "callee");
+
+        assert_eq!(
+            graph.edges.get("caller").map(|targets| targets.len()),
+            Some(1),
+            "duplicate registration must not add a second outgoing edge"
+        );
+
+        assert_eq!(
+            graph.reverse_edges.get("callee").map(|sources| sources.len()),
+            Some(1),
+            "duplicate registration must not add a second predecessor"
+        );
+    }
+
+    #[test]
+
     fn test_i8_6_cycle_detection_rejects_cycles() {
         // I8.6: Verify cycle detection works.
 
@@ -16688,4 +16749,23 @@ mod tests {
             .render(7, 2)
             .contains("نقل من حقل متداخل"));
     }
+    #[test]
+    fn unresolved_drop_class_is_a_hard_lowering_error() {
+        let semantic = SemanticArena::new();
+        let mut lowering = ArenaToMir::new(&semantic);
+
+        assert_eq!(
+            lowering.needs_drop_for_lowering(TypeId(usize::MAX), "regression test"),
+            None,
+            "an absent type registration must not be treated as NoDrop"
+        );
+        assert!(
+            lowering
+                .lower_errors
+                .iter()
+                .any(|error| error.contains("AO-ARENA-DROP-CLASS-UNRESOLVED-01")),
+            "unresolved Drop evidence must block lowering"
+        );
+    }
+
 }
