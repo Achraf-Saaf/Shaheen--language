@@ -40,7 +40,7 @@ Narrower labels in the current set:
 
 For `01_valid.sha`, the raw AST differs at 9 vs 11 nodes. The compare harness normalizes structural body blocks, so its AST line reads 9 vs 9. The drift record keeps `AST`, `MIR`, and `LLVM IR`.
 
-Six structural-body wrappers (`if`, `while`, `for`, `loop`, conditional, and function body) are normalized out of the AST evidence count. Their `BlockStatement` wrapper differences are accepted drift. They are not fixed because the legacy and arena ASTs still use different node counts for those bodies by design.
+Six fixtures still show `BlockStatement` AST drift. The arena counts control-flow body blocks and the legacy parser does not. That difference is accepted drift, not fixed.
 
 ## Both-Failed Cases
 
