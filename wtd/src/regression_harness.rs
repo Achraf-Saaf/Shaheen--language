@@ -207,20 +207,38 @@ fn count_arena_nodes(
 ) -> (usize, HashMap<String, usize>) {
     let mut count = 0;
     let mut types = HashMap::new();
-    // Legacy counts statements directly and does not count a Program root
-    // or the block wrapper that holds a function body as separate nodes.
-    let function_body_blocks: std::collections::HashSet<crate::intern::NodeId> = arena
-        .iter()
-        .filter_map(|(_, node)| match node {
-            crate::ast_arena::Node::FunctionDeclaration { body, .. } => Some(*body),
-            _ => None,
-        })
-        .collect();
+    // Legacy counts statements directly. It does not count a Program root, a
+    // function body, or a primary control-flow body as a separate node. An
+    // `else`/default block is a real block statement in the legacy tree, so it
+    // stays counted.
+    let mut structural_body_blocks: std::collections::HashSet<crate::intern::NodeId> =
+        std::collections::HashSet::new();
+    for (_, node) in arena.iter() {
+        match node {
+            crate::ast_arena::Node::FunctionDeclaration { body, .. }
+            | crate::ast_arena::Node::WhileStatement { body, .. }
+            | crate::ast_arena::Node::ForStatement { body, .. }
+            | crate::ast_arena::Node::CStyleForStatement { body, .. }
+            | crate::ast_arena::Node::LoopExpression { body, .. } => {
+                structural_body_blocks.insert(*body);
+            }
+            crate::ast_arena::Node::IfStatement { consequence, .. }
+            | crate::ast_arena::Node::IfExpression { consequence, .. } => {
+                structural_body_blocks.insert(*consequence);
+            }
+            crate::ast_arena::Node::ConditionalExpression { branches, .. } => {
+                for branch in branches {
+                    structural_body_blocks.insert(branch.consequence);
+                }
+            }
+            _ => {}
+        }
+    }
     for (id, node) in arena.iter() {
         let name = match node {
             crate::ast_arena::Node::Program { .. } => continue,
             crate::ast_arena::Node::BlockStatement { .. }
-                if function_body_blocks.contains(&id) => continue,
+                if structural_body_blocks.contains(&id) => continue,
             crate::ast_arena::Node::FunctionDeclaration { .. } => "FunctionStatement".to_string(),
             crate::ast_arena::Node::LetStatement { .. } => "VarStatement".to_string(),
             crate::ast_arena::Node::NumberLiteral { .. } => "IntegerLiteral".to_string(),
