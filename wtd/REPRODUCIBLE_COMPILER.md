@@ -218,3 +218,17 @@ jobs:
 - [DETERMINISTIC_BUILD_PROOF.md](DETERMINISTIC_BUILD_PROOF.md) - Deterministic build proof
 - [SECURITY_MODEL.md](SECURITY_MODEL.md) - Security model
 - [ZERO_HIDDEN_STATE.md](ZERO_HIDDEN_STATE.md) - Zero hidden state policy
+
+## Local CI Dry Run
+
+Check workflow syntax without pushing:
+
+    bash tools/check_ci_workflow.sh
+
+Run the windows-latest steps locally from the `wtd` directory:
+
+    source ./setup_env.sh
+    cargo build --bin shahin --locked
+    cargo xtask certify --fast
+    cargo test --all --no-fail-fast
+    cargo test --test ownership_security_master --no-fail-fast
