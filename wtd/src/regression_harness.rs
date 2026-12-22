@@ -208,8 +208,18 @@ fn count_arena_nodes(
     let mut count = 0;
     let mut types = HashMap::new();
     for (_, node) in arena.iter() {
+        // Structurally equivalent wrappers and differently named twin kinds.
+        // Legacy counts statements directly and does not count a Program root
+        // or a function-body block as separate nodes.
+        let name = match node {
+            crate::ast_arena::Node::Program { .. } => continue,
+            crate::ast_arena::Node::BlockStatement { .. } => continue,
+            crate::ast_arena::Node::FunctionDeclaration { .. } => "FunctionStatement".to_string(),
+            crate::ast_arena::Node::LetStatement { .. } => "VarStatement".to_string(),
+            crate::ast_arena::Node::NumberLiteral { .. } => "IntegerLiteral".to_string(),
+            _ => variant_name(node),
+        };
         count += 1;
-        let name = variant_name(node);
         *types.entry(name).or_insert(0) += 1;
     }
     (count, types)
