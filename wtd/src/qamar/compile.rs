@@ -51,35 +51,17 @@ fn use_build_temp(cmd: &mut Command, temp: &BuildTempDir) {
 /// be present, otherwise `llc` can appear to work and the link step fails later.
 fn is_llvm_toolchain(root: &Path) -> bool {
     let bin = root.join("bin");
-    let has = |name: &str| bin.join(format!("{}.exe", name)).exists() || bin.join(name).exists();
-    if cfg!(target_os = "windows") {
-        has("lld-link")
-            && has("llc")
-            && has("clang")
-            && has("llvm-lib")
-            && has("llvm-mc")
-            && root.join("lib").exists()
-    } else {
-        has("llc") && root.join("lib").exists()
-    }
+    bin.join("lld-link.exe").exists()
+        && bin.join("llc.exe").exists()
+        && bin.join("clang.exe").exists()
+        && bin.join("llvm-lib.exe").exists()
+        && bin.join("llvm-mc.exe").exists()
+        && root.join("lib").exists()
 }
 
-/// Does `root` look like a usable w64devkit (MinGW) or system gcc root?
+/// Does `root` look like a usable w64devkit (MinGW) root?
 fn is_w64devkit(root: &Path) -> bool {
-    let bin = root.join("bin");
-    bin.join("gcc.exe").exists() || bin.join("gcc").exists()
-}
-
-fn tool_on_disk(root: Option<&PathBuf>, name: &str) -> PathBuf {
-    let file = if cfg!(target_os = "windows") {
-        format!("{}.exe", name)
-    } else {
-        name.to_string()
-    };
-    match root {
-        Some(r) => r.join("bin").join(file),
-        None => PathBuf::from(file),
-    }
+    root.join("bin").join("gcc.exe").exists()
 }
 
 /// Search one directory for a toolchain matching `accept`, including the nested
@@ -563,7 +545,10 @@ pub fn compile_to_exe(ir_code: &str, output_path: &str, optimize: bool) -> Resul
             "the working directory, the compiler's own directory and their ancestors",
         ));
     }
-    let llc_path = tool_on_disk(llvm_root.as_ref(), "llc");
+    let llc_path = match &llvm_root {
+        Some(root) => root.join("bin").join("llc.exe"),
+        None => PathBuf::from("llc.exe"),
+    };
 
     // MinGW toolchain (SHAHIN_W64DEVKIT, auto-detected, else PATH).
     let w64 = w64devkit_root();
@@ -575,13 +560,15 @@ pub fn compile_to_exe(ir_code: &str, output_path: &str, optimize: bool) -> Resul
             "the working directory, the compiler's own directory and their ancestors",
         ));
     }
-    let mingw_gcc = tool_on_disk(w64.as_ref(), "gcc");
+    let mingw_gcc = match &w64 {
+        Some(root) => root.join("bin").join("gcc.exe"),
+        None => PathBuf::from("gcc.exe"),
+    };
     let w64devkit_lib = w64.as_ref().map(|r| r.join("lib"));
 
     // Compile runtime.c to object file using w64devkit's GCC
     let runtime_c_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/qamar/runtime.c");
-    let obj_ext = if cfg!(target_os = "windows") { "obj" } else { "o" };
-    let runtime_obj_path = format!("{}_runtime.{}", output_path, obj_ext);
+    let runtime_obj_path = format!("{}_runtime.obj", output_path);
 
     let mut runtime_compile_cmd = Command::new(&mingw_gcc);
     runtime_compile_cmd
@@ -592,9 +579,6 @@ pub fn compile_to_exe(ir_code: &str, output_path: &str, optimize: bool) -> Resul
         .arg("-fno-stack-protector")
         .arg("-O2")
         .arg("-w");
-    if !cfg!(target_os = "windows") {
-        runtime_compile_cmd.arg("-pthread");
-    }
     if let Some(root) = w64.as_ref() {
         runtime_compile_cmd.arg("-B").arg(root.join("bin"));
     }
@@ -610,7 +594,7 @@ pub fn compile_to_exe(ir_code: &str, output_path: &str, optimize: bool) -> Resul
     }
 
     // Compile LLVM IR to object file using llc
-    let obj_path = format!("{}.{}", output_path, obj_ext);
+    let obj_path = format!("{}.obj", output_path);
 
     // Same pre-flight check for the LLVM tools: a resolved toolchain whose `llc.exe`
     // is missing is a toolchain problem, not an IR problem. When nothing was resolved
@@ -661,31 +645,26 @@ pub fn compile_to_exe(ir_code: &str, output_path: &str, optimize: bool) -> Resul
         .arg("-o")
         .arg(&out_path_str)
         .arg(&obj_path)
-        .arg(&runtime_path_str);
-    if cfg!(target_os = "windows") {
-        link_cmd
-            .arg("-static")
-            .arg("-Wl,--whole-archive")
-            .arg("-Wl,--no-whole-archive")
-            .arg("-Wl,--defsym,__chkstk=___chkstk_ms")
-            .arg("-u")
-            .arg("print_i64")
-            .arg("-u")
-            .arg("print_str")
-            .arg("-u")
-            .arg("print_double");
-        if let Some(lib) = &w64devkit_lib {
-            link_cmd.arg("-L").arg(lib);
-        }
-        link_cmd
-            .arg("-lgcc")
-            .arg("-lmsvcrt")
-            .arg("-lkernel32")
-            .arg("-luser32")
-            .arg("-lshell32");
-    } else {
-        link_cmd.arg("-no-pie").arg("-pthread").arg("-lm");
+        .arg(&runtime_path_str)
+        .arg("-static")
+        .arg("-Wl,--whole-archive")
+        .arg("-Wl,--no-whole-archive")
+        .arg("-Wl,--defsym,__chkstk=___chkstk_ms")
+        .arg("-u")
+        .arg("print_i64")
+        .arg("-u")
+        .arg("print_str")
+        .arg("-u")
+        .arg("print_double");
+    if let Some(lib) = &w64devkit_lib {
+        link_cmd.arg("-L").arg(lib);
     }
+    link_cmd
+        .arg("-lgcc")
+        .arg("-lmsvcrt")
+        .arg("-lkernel32")
+        .arg("-luser32")
+        .arg("-lshell32");
 
     if optimize {
         link_cmd.arg("-O2");
