@@ -67,7 +67,7 @@ fixed sequence of gates, and **any failing gate blocks the merge** (`Merge = NO`
 
 ### 5. Fuzz
 
-- Fuzz coverage for the feature: `cargo run --bin xtask -- certify --full` runs the
+- Fuzz coverage for the feature: `cargo xtask certify --full` runs the
   1,000,000-program fuzz gate (Level 7 requirement). Local smoke: `SHAHIN_FUZZ_ITERS=1000`.
 
 ### 6. Stress
@@ -79,15 +79,15 @@ fixed sequence of gates, and **any failing gate blocks the merge** (`Merge = NO`
 
 - **The parity gate must read `Legacy 0 / Arena 0 / Gap 0`:**
   ```
-  cargo run --bin xtask -- parity-report
+  cargo xtask parity-report
   ```
 - Enforced on **every PR** by CI. Any nonzero value blocks the merge.
 
 ### 8. Certification
 
-- Fast (per PR, no LLVM needed): `cargo run --bin xtask -- certify --fast`
-- Release (before tagging): `cargo run --bin xtask -- certify --release` (Level 6+).
-- Full (nightly): `cargo run --bin xtask -- certify --full` (fuzz + differential).
+- Fast (per PR, no LLVM needed): `cargo xtask certify --fast`
+- Release (before tagging): `cargo xtask certify --release` (Level 6+).
+- Full (nightly): `cargo xtask certify --full` (fuzz + differential).
 
 ### 9. Merge
 
@@ -103,11 +103,11 @@ fixed sequence of gates, and **any failing gate blocks the merge** (`Merge = NO`
 | Compile all targets | CI `quality` | `cargo check --all-targets` | PR |
 | Corruption check | CI `quality` | grep replacement chars in `.sha`/`.wtd` sources | PR |
 | Core unit tests | CI `quality` | `cargo test --lib` | PR |
-| Parity | CI `parity` | `cargo run --bin xtask -- parity-report` | PR |
-| Certification (fast) | CI `certify-fast` | `cargo run --bin xtask -- certify --fast` | PR |
-| Environment doctor | Release CI | `cargo run --bin xtask -- doctor` | release |
-| Certification (release) | Release CI | `cargo run --bin xtask -- certify --release` | release tag |
-| Fuzz + differential | Nightly CI | `cargo run --bin xtask -- certify --full` | nightly |
+| Parity | CI `parity` | `cargo xtask parity-report` | PR |
+| Certification (fast) | CI `certify-fast` | `cargo xtask certify --fast` | PR |
+| Environment doctor | Release CI | `cargo xtask doctor` | release |
+| Certification (release) | Release CI | `cargo xtask certify --release` | release tag |
+| Fuzz + differential | Nightly CI | `cargo xtask certify --full` | nightly |
 | Ownership contract | `certify --fast` / `--release` | ownership + invariants checks | PR/release |
 
 Note: `doctor` and `certify --release/--full` require an LLVM 18 toolchain

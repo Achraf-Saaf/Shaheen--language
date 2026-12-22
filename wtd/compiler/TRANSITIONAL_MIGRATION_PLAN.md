@@ -48,7 +48,7 @@ This document tracks the migration from transitional/fallback code paths to cano
 
 ## Tracking
 
-Run `cargo run --bin xtask -- audit-transitional` to see current count.
+Run `cargo xtask audit-transitional` to see current count.
 Target: < 30 transitional paths by end of stabilization.
 
 ## Last Updated
