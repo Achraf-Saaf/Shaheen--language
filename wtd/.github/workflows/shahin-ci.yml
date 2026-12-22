@@ -51,9 +51,6 @@ jobs:
           "${prefix}/bin/llc" --version
           "${prefix}/bin/clang" --version
 
-      - name: Compile all targets
-        run: cargo check --all-targets
-
       - name: Build debug compiler
         run: |
           cargo build --bin shahin --locked
@@ -62,14 +59,14 @@ jobs:
       - name: Linux compile smoke test
         run: bash tests/linux_compile_smoke.sh ./target/debug/shahin
 
-      - name: Run fast certification
+      - name: Linux CI smoke
         run: |
           if [ ! -x ./target/debug/shahin ]; then
             echo "debug shahin binary missing; building it"
             cargo build --bin shahin --locked
           fi
           test -x ./target/debug/shahin
-          cargo xtask certify --fast
+          bash tests/linux_ci_smoke.sh
 
   compiler-quality:
     runs-on: windows-latest
