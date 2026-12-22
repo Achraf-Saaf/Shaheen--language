@@ -57,6 +57,9 @@ jobs:
       - name: Build debug compiler
         run: cargo build --bin shahin --locked
 
+      - name: Linux compile smoke test
+        run: bash tests/linux_compile_smoke.sh ./target/debug/shahin
+
       - name: Run fast certification
         run: cargo xtask certify --fast
 
