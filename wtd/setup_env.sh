@@ -121,7 +121,7 @@ if [ ! -f "$_crt/tls_stub.obj" ] || [ ! -f "$_crt/round_stub.obj" ] || [ ! -f "$
     if [ -x "$_mc" ]; then
         for _pair in "tls_stub.s:tls_stub.obj" "round_stub.s:round_stub.obj" "crt_stub.s:crt_stub_stripped.obj"; do
             _src="$_crt/${_pair%%:*}" _out="$_crt/${_pair##*:}"
-            [ -f "$_src" ] && [ ! -f "$_out" ] && "$_mc" -triple=x86_64-pc-windows-msvc -filetype=obj "$_src" -o "$_out"
+            [ -f "$_src" ] && [ ! -f "$_out" ] && MSYS_NO_PATHCONV=1 "$_mc" -triple=x86_64-pc-windows-msvc -filetype=obj "$_src" -o "$_out"
         done
     fi
 fi
@@ -135,7 +135,7 @@ if [ -d "$_dummy_unix" ] && ! ls "$_dummy_unix"/*.lib >/dev/null 2>&1; then
             # native program that cannot open a "/d/..." path. Pass Windows
             # paths and turn argument conversion off for this call only.
             _def_win="$(cd "$(dirname "$_def")" && pwd -W)/$(basename "$_def")"
-            MSYS2_ARG_CONV_EXCL='*' "$_llvm_lib" "/def:$_def_win" /machine:x64 "/out:${_def_win%.def}.lib"
+            MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$_llvm_lib" "/def:$_def_win" /machine:x64 "/out:${_def_win%.def}.lib"
         done
     fi
 fi
