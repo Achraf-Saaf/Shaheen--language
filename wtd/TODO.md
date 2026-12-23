@@ -274,7 +274,17 @@
 - [x] حدود معلنة: كاشف التسريب غير مُفعَّل في الملفات المولَّدة وبعض دوال S2 تستخدم `malloc/free` غير المتتبَّع؛ `مصفوفة_احصل` على `نص_تقسيم` مرفوض بـ`E20004` (يُقرأ عبر `مصفوفة_مرجع`)؛ `shahin_str_merge` يملك معامله الأول (هشاشة ملكية مسجَّلة)
 - [x] `docs/compiler/RESULTS_P2_S2_TEXT.md` + `MILESTONE_P2_S2.md` + تجميد `%TEMP%\shahin_snap_live11_20261223` و`%TEMP%\snap_live11_hashes.txt` (**572/572** ملف `.rs`، `diff_count=0`)
 
-### P2 — S3/S4 وP3 — ادعاءات غير مغلقة
+### P2 — S3 (الملفات/المسارات/البيئة على ويندوز) — مغلقة قياسًا في debug وrelease
+- [x] `docs/compiler/AO-P2-S3-FILES-OS-PREREG-01.md` مجمّد قبل أي تعديل إنتاجي (يذكر بصدق أن تنفيذ S3 الأساسي سبق التسجيل؛ ثبّت العقد والضوابط والعيبين وخطة الطفرات)
+- [x] عيبان مقيسان سُجِّلا قبل الإصلاح: `docs/compiler/AO-P2-S3-FILES-OS-DEFECT-01-POINTER-ANNOTATION.md` (رفض `: مؤشر` مع دوال S3 على Arena؛ أُصلح في `src/semantic_arena.rs`: توافق `Pointer` المتكرر واسم `مؤشر` في التشخيص) و`docs/compiler/AO-P2-S3-FILES-OS-DEFECT-02-CONCAT-DROP.md` (إسقاط مزدوج لمؤقت دمج النصوص المربوط بمحلي على Arena وخروج `0xC0000374`؛ أُصلح في `src/arena_to_mir.rs`: `consumed_owned_temps` واستبعاد المؤقت من إسقاط النطاق/الخروج مع إبقاء `StorageDead`)
+- [x] `tests/p2_s3_files_os_controls.rs` **14/14** في debug وrelease (تُترجم وتنفّذ عبر `shahin` و`runtime.c` على Legacy وArena، تقارن stdout وتتحقق من exit 0 وغياب `MEMORY LEAK DETECTED`)
+- [x] بوّابة الطفرات: `tools/mutations/p2-s3-files-os-2026-12-23.json` — **killed 9/9، restored 9/9** بايت-مطابق (7 في `src/qamar/runtime.c` + 1 في `src/semantic_arena.rs` + 1 في `src/arena_to_mir.rs`)؛ التقرير `target/mutation_gate/report-p2-s3-files-os.json`
+- [x] السلسلة الكاملة debug: `312` سطر `test result:`، **4965 ناجحًا، 0 فاشل، 51 متجاهَلًا** (`%TEMP%\full_chain_debug_p2_s3.log`)
+- [x] السلسلة الكاملة release: `314` سطر `test result:`، **4960 ناجحًا، 2 فاشل، 51 متجاهَلًا** (`%TEMP%\full_chain_release_p2_s3.log`)؛ الفشلان الوحيدان في `cli_drop_loss_injection` المحروس `debug_assertions` (يمرّان في debug) ولا علاقة لهما بـS3
+- [x] حدود معلنة: مسارات UTF-8 صارمة، حجم بايتات مقابل نقاط ترميز، مقابض generation-checked، شواذّ registry (`_فتح_ملف_c`=`number` و`_احصل_مسار_حالي_c`=`string`)، قارئ سطور نصي بلا NUL مضمَّن، كاشف التسريب غير مُفعَّل في الملفات المولَّدة، الاسم `خطأ` بالضبط يُخفَّض كبنى نتيجة 0، و`مؤشر_جديد` مع `: مؤشر` يفشل على المسارين
+- [x] `docs/compiler/RESULTS_P2_S3_FILES_OS.md` + `MILESTONE_P2_S3.md` + تجميد `%TEMP%\shahin_snap_live12_20261223` و`%TEMP%\snap_live12_hashes.txt` (**573/573** ملف `.rs`، `diff_count=0`)
+
+### P2 — S4 وP3 — ادعاءات غير مغلقة
 
 ### مستقل (لا يُدمج في Option B)
 - [ ] شكل 1 المتداخل بالعمق 3+ · بقايا شكل 3 (الطفرات المُزاحة، `element_handle`، `free_with_drop`، `drop_elements`)

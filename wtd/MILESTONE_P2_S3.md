@@ -24,8 +24,8 @@
 | **إسقاط مزدوج لمؤقت دمج النصوص على Arena** | **عيب مُصلَح** | `AO-P2-S3-FILES-OS-DEFECT-02-CONCAT-DROP.md` + الضابطان 3، 12 + الطفرة 9 |
 | حساسية الضوابط | 9/9 طفرات كاسرة | 7 في `runtime.c` + 1 في `semantic_arena.rs` + 1 في `arena_to_mir.rs` |
 | السلسلة الكاملة debug | خضراء | 312 أهداف، **4965 ناجحًا، 0 فاشل، 51 متجاهَلًا** |
-| السلسلة الكاملة release | PENDING_MILESTONE_RELEASE |
-| التجميد | PENDING_MILESTONE_FREEZE |
+| السلسلة الكاملة release | 312/314 خضراء | 314 أهداف، **4960 ناجحًا، 2 فاشل، 51 متجاهَلًا**؛ الفشلان في `cli_drop_loss_injection` المحروس debug-only |
+| التجميد | مُنفَّذ | `%TEMP%\shahin_snap_live12_20261223` + `%TEMP%\snap_live12_hashes.txt` (**573/573** ملف `.rs`، `diff_count=0`) |
 
 ## القياس
 
@@ -34,7 +34,14 @@
   يقارن stdout، ويتحقق من exit 0 وغياب `MEMORY LEAK DETECTED`).
 - **السلسلة الكاملة debug:** `cargo test --offline -j 2` — 312 سطر `test result:`،
   **4965 ناجحًا، 0 فاشل، 51 متجاهَلًا** (`%TEMP%\full_chain_debug_p2_s3.log`).
-- **السلسلة الكاملة release:** PENDING_RELEASE_DETAIL
+- **السلسلة الكاملة release:** `cargo test --release --offline --no-fail-fast -j 2` —
+  314 سطر `test result:`، **4960 ناجحًا، 2 فاشل، 51 متجاهَلًا**
+  (`%TEMP%\full_chain_release_p2_s3.log`). الفشلان الوحيدان
+  `cli_whole_block_drop_loss_is_unavailable_and_reported` و
+  `cli_intra_block_drop_loss_is_unavailable_and_reported`
+  (`tests/cli_drop_loss_injection.rs:68`)، محروسان بـ`#[cfg(debug_assertions)]`
+  ويمرّان في debug (`2 passed; 0 failed`)، ولا علاقة لهما بـS3؛ يشمل
+  `p2_s3_files_os_controls` 14/14.
 - **الطفرات:** `tools/mutations/p2-s3-files-os-2026-12-23.json` — **killed 9/9،
   restored 9/9** بايت-مطابق (`target/mutation_gate/report-p2-s3-files-os.json`).
 - **الإصلاحات الإنتاجية:** `src/semantic_arena.rs` (توافق `Pointer`+`Pointer` واسم
@@ -66,7 +73,12 @@
 - اللقطة: `%TEMP%\shahin_snap_live12_20261223` (نسخة كاملة من الشجرة الحية عدا
   `.git`/`target`/أدوات LLVM/`Lang`/`test-tmp`).
 - بيان البصمات: `%TEMP%\snap_live12_hashes.txt`.
-- التحقق: PENDING_FREEZE_DETAIL
+- التحقق: `expected=573 snapshot=573 live=573` مع
+  `snapshot_missing=0 snapshot_extra=0 snapshot_mismatch=0 live_missing=0
+  live_extra=0 live_mismatch=0` و**`diff_count=0`**.
+- ملاحظة provenance: وكيل متزامن (Codebuff) التزم ملفات S3 في commit
+  `1a0b014f` قبل اكتمال قياس release؛ لم ينفّذ هذا العمل `commit`/`push`،
+  والتوثيق النهائي في الشجرة الحية.
 
 ## الملفات
 

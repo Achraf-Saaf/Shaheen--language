@@ -165,7 +165,15 @@
   0 فاشل، 51 متجاهَلًا** (`%TEMP%\full_chain_debug_p2_s3.log`). يشمل
   `p2_s3_files_os_controls` (14/14) و`p2_s2_text_controls` (14/14) و
   `p2_s1_collections_controls` (28/28) و`cli_drop_loss_injection` (2/2 في debug).
-- **release:** PENDING_RELEASE
+- **release:** `cargo test --release --offline --no-fail-fast -j 2` — **314 سطر
+  `test result:`، 4960 ناجحًا، 2 فاشل، 51 متجاهَلًا**
+  (`%TEMP%\full_chain_release_p2_s3.log`). الفشلان الوحيدان
+  `cli_whole_block_drop_loss_is_unavailable_and_reported` و
+  `cli_intra_block_drop_loss_is_unavailable_and_reported`
+  (`tests/cli_drop_loss_injection.rs:68`)، محروسان بـ`#[cfg(debug_assertions)]`
+  ويمرّان في debug (2/2)، ولا علاقة لهما بـS3. يشمل
+  `p2_s3_files_os_controls` (14/14) و`p2_s2_text_controls` (14/14) و
+  `p2_s1_collections_controls` (28/28) وجميع الاختبارات المثبِّتة المجاورة.
 
 ## 5.1 فحوص حواف إضافية غير مسجَّلة كضابط (قراءة/قياس فقط، 2026-12-23)
 
@@ -212,13 +220,17 @@
   نصوص UTF-8 بلا NUL.
 - **`شواذّ registry`** المذكورة في §1 (`_فتح_ملف_c` كـ`number`، `_احصل_مسار_حالي_c`
   كـ`string`) موثقة ولا تُغيّر في هذه الشريحة.
-- **لا `commit`/`push` من هذا العمل** بلا إذن صريح؛ لا `VERIFY_OK` للشجرة الحية،
-  و`VERIFY_OK` يخص النسخة المجمّدة المعتمدة فقط. مهمة S3 لم تمسّ تغييرات الوكلاء
-  الآخرين (`compiler_kpi_week1.*` ظلّت معدَّلة من غير هذا العمل).
+- **`commit`/`push` ممنوعان بلا إذن صريح ولم ينفّذهما هذا العمل.** ملاحظة
+  provenance: أثناء انتظار سلسلة release التزم وكيل متزامن (Codebuff) ملفات S3
+  في commit `1a0b014f` بينما كانت جولتا القياس ما تزالان قيد الإكمال؛ أُكملت
+  التوثيق النهائي والقياس في الشجرة الحية دون `commit`/`push` منّا، ولا `VERIFY_OK`
+  للشجرة الحية، و`VERIFY_OK` يخص النسخة المجمّدة المعتمدة فقط. مهمة S3 لم تمسّ
+  تغييرات الوكلاء الآخرين (`compiler_kpi_week1.*` ظلّت معدَّلة من غير هذا العمل).
 
 ## 8. التجميد
 
 - اللقطة: `%TEMP%\shahin_snap_live12_20261223` (نسخة كاملة من الشجرة الحية عدا
   `.git`/`target`/أدوات LLVM/`Lang`/`test-tmp`).
 - بيان البصمات: `%TEMP%\snap_live12_hashes.txt` لكل ملفات `.rs`.
-- التحقق: PENDING_FREEZE
+- التحقق: `expected=573 snapshot=573 live=573` و`diff_count=0` (التفاصيل في
+  `MILESTONE_P2_S3.md`).
