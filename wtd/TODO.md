@@ -284,7 +284,19 @@
 - [x] حدود معلنة: مسارات UTF-8 صارمة، حجم بايتات مقابل نقاط ترميز، مقابض generation-checked، شواذّ registry (`_فتح_ملف_c`=`number` و`_احصل_مسار_حالي_c`=`string`)، قارئ سطور نصي بلا NUL مضمَّن، كاشف التسريب غير مُفعَّل في الملفات المولَّدة، الاسم `خطأ` بالضبط يُخفَّض كبنى نتيجة 0، و`مؤشر_جديد` مع `: مؤشر` يفشل على المسارين
 - [x] `docs/compiler/RESULTS_P2_S3_FILES_OS.md` + `MILESTONE_P2_S3.md` + تجميد `%TEMP%\shahin_snap_live12_20261223` و`%TEMP%\snap_live12_hashes.txt` (**573/573** ملف `.rs`، `diff_count=0`)
 
-### P2 — S4 وP3 — ادعاءات غير مغلقة
+### P2 — S4 (JSON الصارم و`--pkg` المحلي) — مغلقة قياسًا في debug وrelease
+- [x] `docs/compiler/AO-P2-S4-JSON-PKG-PREREG-01.md` مجمّد قبل أي تعديل إنتاجي (يذكر بصدق أن تنفيذ S4 الأساسي سبق التسجيل؛ ثبّت العقد والضوابط وخطة الطفرات)
+- [x] عيوب خمسة مقيسة سُجِّلت قبل الإصلاح: `docs/compiler/AO-P2-S4-JSON-PKG-DEFECT-01-STRICT-JSON.md` … `AO-P2-S4-JSON-PKG-DEFECT-05-PKG-TRAILING-ARGS-IGNORED.md` (JSON غير صارم/UTF-8 غير صالح، `--pkg init` يستبدل، manifest مُتجاهَل في build/test، `--arena` لا يُمرَّر، وسائط/أعلام `--pkg` الزائدة تُتجاهل)
+- [x] الإصلاحات الإنتاجية: `src/qamar/runtime.c` (RFC 8259 صارم، UTF-8 صارم، رفض التحكم الخام و`\u0000` والـsurrogates المنفردة، حدود i64/finite، `جيسون_احصل_عدد` لـNUMBER فقط)، `src/package_manager.rs` (`PROJECT_TEMPLATE` مشترك، رفض الاستبدال بـ`ManifestExists`، إنشاء `src` بنشر الخطأ)، `src/main.rs` (`validate_pkg_tail`، تحميل manifest fail-closed في build/test، تمرير `--arena` للابن، init عبر المكتبة)
+- [x] `tests/p2_s4_json_pkg_controls.rs` **14/14** في debug وrelease (على المسارين Legacy وArena؛ JSON صارم + الحزم + بوابة مشروع متعدد الملفات بأمر واحد + اختبارات وحدة داخل اللغة)
+- [x] بوّابة الطفرات: `tools/mutations/p2-s4-json-pkg-2026-12-23.json` — **killed 10/10، restored 10/10** بايت-مطابق (6 في `runtime.c` + 1 في `package_manager.rs` + 3 في `main.rs`)؛ التقرير `target/mutation_gate/report-p2-s4-json-pkg.json`؛ الطفرة الأولى عُويرت بعد أن نجت بمرساة أضيق ثم قُتلت
+- [x] السلسلة الكاملة debug: `313` سطر `test result:`، **4979 ناجحًا، 0 فاشل، 51 متجاهَلًا** (`%TEMP%\full_chain_debug_p2_s4.log`)
+- [x] السلسلة الكاملة release: `313` سطر `test result:`، **4972 ناجحًا، 2 فاشل، 51 متجاهَلًا** (`%TEMP%\full_chain_release_p2_s4.log`)؛ الفشلان الوحيدان في `cli_drop_loss_injection` المحروس `debug_assertions` (يمرّان debug) ولا علاقة لهما بـS4
+- [x] حدود معلنة: عدم تماثل استيراد غير `عام` (Legacy يرفض بـ`E30010` وArena يقبل)، `جيسون.sha` خارج `STDLIB_FILES`، `PackageManager::build` مكتبيًا stub، رفض `\u0000` fail-closed، حد العمق 64، `-0`→0، `جيسون_احصل_عدد` للعشري يعيد الجزء الصحيح، كاشف التسريب غير مُفعَّل في الملفات المولَّدة، `--arena` بعد `--pkg build|test` فقط
+- [x] `docs/compiler/RESULTS_P2_S4_JSON_PKG.md` + `MILESTONE_P2_S4.md` + تجميد `%TEMP%\shahin_snap_live13_20261223` و`%TEMP%\snap_live13_hashes.txt` (**575/575** ملف `.rs`، `diff_count=0`)
+
+### P3 — ادعاءات غير مغلقة
+- [ ] F1–F4: الشرائح الأولية F2/F3 (TCP/HTTP loopback، mutex، قنوات) موجودة كادعاءات تنفيذ بلا تسجيل مسبق أو ضوابط محصورة أو طفرات أو إغلاق؛ الناقص: عقد `خارجي` كامل + SQLite، `خيط_شغّل` وإثبات الملكية، خادم تحت حمل، جسور Python/Rust
 
 ### مستقل (لا يُدمج في Option B)
 - [ ] شكل 1 المتداخل بالعمق 3+ · بقايا شكل 3 (الطفرات المُزاحة، `element_handle`، `free_with_drop`، `drop_elements`)

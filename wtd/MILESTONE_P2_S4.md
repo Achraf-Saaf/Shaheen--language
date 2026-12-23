@@ -22,9 +22,9 @@
 | تمرير `--arena` لـbuild/test وظهور علامة Arena | مُغلق | الضابطان 9 و11 والطفرة 9 |
 | القالب الحالي مشترك بين المكتبة وCLI | مُغلق | الضابطان 7 و14 |
 | حساسية الضوابط | 10/10 طفرات كاسرة | 6 في `runtime.c` + 1 في `package_manager.rs` + 3 في `main.rs` |
-| السلسلة الكاملة debug | {{MILESTONE_DEBUG}} | {{MILESTONE_DEBUG_DETAIL}} |
-| السلسلة الكاملة release | {{MILESTONE_RELEASE}} | {{MILESTONE_RELEASE_DETAIL}} |
-| التجميد | مُنفَّذ | {{MILESTONE_FREEZE}} |
+| السلسلة الكاملة debug | خضراء | 313 سطر `test result:`، 4979 ناجحًا، 0 فاشل، 51 متجاهَلًا |
+| السلسلة الكاملة release | 2 فاشل متوقع (debug-only) | 313 سطر `test result:`، 4972 ناجحًا، 2 فاشل، 51 متجاهَلًا؛ الفشلان في `cli_drop_loss_injection` المحروس `debug_assertions` (يمرّان debug) |
+| التجميد | مُنفَّذ | `live13` — 575/575 `.rs`، `diff_count=0` |
 
 ## القياس
 
@@ -32,6 +32,14 @@
   release. ضوابط JSON تُترجم وتنفّذ عبر `shahin` و`runtime.c` على Legacy
   و`--arena` وتقارن stdout ولا تسمح بـ`MEMORY LEAK DETECTED`؛ ضوابط الحزم تستدعي
   `--pkg` في مجلدات مؤقتة معزولة.
+- **السلسلة الكاملة debug:** `cargo test --offline -j 2` — 313 سطر `test result:`،
+  **4979 ناجحًا، 0 فاشل، 51 متجاهَلًا** (`%TEMP%\full_chain_debug_p2_s4.log`)؛
+  يشمل `p2_s4_json_pkg_controls` 14/14.
+- **السلسلة الكاملة release:** `cargo test --release --offline --no-fail-fast -j 2` —
+  313 سطر `test result:`، **4972 ناجحًا، 2 فاشل، 51 متجاهَلًا**
+  (`%TEMP%\full_chain_release_p2_s4.log`)؛ الفشلان الوحيدان في
+  `cli_drop_loss_injection` المحروس `debug_assertions` (يمرّان debug) ولا علاقة لهما
+  بـS4، وضوابط S4 14/14 والاختبارات المثبِّتة المجاورة خضراء.
 - **الطفرات:** `tools/mutations/p2-s4-json-pkg-2026-12-23.json` — **killed 10/10،
   restored 10/10** بايت-مطابق (`target/mutation_gate/report-p2-s4-json-pkg.json`).
   الطفرة الأولى عُويرت بعد أن بقيت حية بمرساة أضيق (فحص الصفر البادئ فقط) لأن فحص
@@ -64,7 +72,11 @@
 
 ## التجميد
 
-{{MILESTONE_FREEZE_DETAIL}}
+- **المجمّد:** `%TEMP%\shahin_snap_live13_20261223` · **البيان:** `%TEMP%\snap_live13_hashes.txt`
+- **التحقق:** `expected=575 snapshot=575 live=575`، `diff_count=0` (0 نقص، 0 زيادة، 0 اختلاف في `.rs`).
+- **الاستثناءات:** `.git`، `target`، toolchains (`clang+llvm-...`، `w64devkit`)، `dummy_libs`، `Lang`، `test-tmp` (نفس أداة التجميد).
+- البيان يلتقط الشجرة الحية وقت التجميد بما فيها تعديلات الوكلاء المتزامنين على ملفات اختبار وKPI (لم يمسّها عمل S4).
+- `VERIFY_OK` للنسخة المجمّدة المعتمدة فقط؛ لا `commit`/`push` من هذا العمل.
 
 ## الملفات
 

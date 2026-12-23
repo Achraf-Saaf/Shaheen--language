@@ -14,6 +14,13 @@
 الطفرات (`docs/compiler/AO-P2-S4-JSON-PKG-PREREG-01.md`، مع وثيقتَي عيبين لكل عيب
 متعدد الأوجه في `AO-P2-S4-JSON-PKG-DEFECT-01..05`).
 
+**ملاحظة تزامن (مقيسة):** أثناء تنفيذ هذا الإغلاق التزم وكيل متزامن (`Codebuff`)
+عمل S4 في `f62558a6`، ثم عدّل تهيئة مسارات LLVM/w64devkit في ستة ملفات اختبار
+(منها `tests/p2_s4_json_pkg_controls.rs`) في `f34b609e`/`67314d74` لجعلها محمولة
+لـCI (قراءة متغيرات البيئة أو جذر المستودع؛ السلوك المقيس واحد). لا تغيّر أي من
+تلك الالتزامات الكود الإنتاجي لـS4؛ وبصمة ملف الضوابط في §6 أدناه هي للشجرة
+الحالية بعد تلك التعديلات.
+
 ## 1. العقد المقيس
 
 - **JSON (`شاهين_جيسون`/`shahin_json_*`):**
@@ -174,15 +181,15 @@
 | الهدف | debug | release |
 |---|---|---|
 | `p2_s4_json_pkg_controls` | 14 passed; 0 failed | 14 passed; 0 failed |
-| `p2_s3_files_os_controls` | {{SENS_DEBUG_S3}} | {{SENS_RELEASE_S3}} |
-| `p2_s2_text_controls` | {{SENS_DEBUG_S2}} | {{SENS_RELEASE_S2}} |
-| `p2_s1_collections_controls` | {{SENS_DEBUG_S1}} | {{SENS_RELEASE_S1}} |
-| `e10_collection_contracts` | {{SENS_DEBUG_E10}} | {{SENS_RELEASE_E10}} |
-| `ao_g2_diag_diff_10_rows` | {{SENS_DEBUG_G2}} | {{SENS_RELEASE_G2}} |
-| `m5_diagnostic_surface_baseline` | {{SENS_DEBUG_M5}} | {{SENS_RELEASE_M5}} |
-| `stdlib_authority_axis` | {{SENS_DEBUG_AUTH}} | {{SENS_RELEASE_AUTH}} |
-| `stdlib_unsupported_boundary` | {{SENS_DEBUG_BOUND}} | {{SENS_RELEASE_BOUND}} |
-| `ownership_signature_axis` | {{SENS_DEBUG_OWN}} | {{SENS_RELEASE_OWN}} |
+| `p2_s3_files_os_controls` | 14 passed; 0 failed | 14 passed; 0 failed |
+| `p2_s2_text_controls` | 14 passed; 0 failed | 14 passed; 0 failed |
+| `p2_s1_collections_controls` | 28 passed; 0 failed | 28 passed; 0 failed |
+| `e10_collection_contracts` | 9 passed; 0 failed | 9 passed; 0 failed |
+| `ao_g2_diag_diff_10_rows` | 2 passed; 0 failed | 2 passed; 0 failed |
+| `m5_diagnostic_surface_baseline` | 5 passed; 0 failed | 5 passed; 0 failed |
+| `stdlib_authority_axis` | 6 passed; 0 failed | 6 passed; 0 failed |
+| `stdlib_unsupported_boundary` | 7 passed; 0 failed | 7 passed; 0 failed |
+| `ownership_signature_axis` | 9 passed; 0 failed | 9 passed; 0 failed |
 
 ## 4. بوّابة الطفرات (killed 10/10، restored 10/10)
 
@@ -212,8 +219,17 @@
 
 ## 5. السلسلة الكاملة
 
-- **debug:** `cargo test --offline -j 2` — {{FULL_DEBUG}}
-- **release:** `cargo test --release --offline --no-fail-fast -j 2` — {{FULL_RELEASE}}
+- **debug:** `cargo test --offline -j 2` — **313 سطر `test result:`، 4979 ناجحًا،
+  0 فاشل، 51 متجاهَلًا** (`%TEMP%\full_chain_debug_p2_s4.log`). يشمل
+  `p2_s4_json_pkg_controls` (14/14) و`p2_s3_files_os_controls` (14/14)
+  و`p2_s2_text_controls` (14/14) و`p2_s1_collections_controls` (28/28)
+  و`cli_drop_loss_injection` (2/2 في debug) و`p2_real_programs_e2e` (10/10).
+- **release:** `cargo test --release --offline --no-fail-fast -j 2` — **313 سطر `test result:`، 4972 ناجحًا،
+  2 فاشل، 51 متجاهَلًا** (`%TEMP%\full_chain_release_p2_s4.log`). الفشلان الوحيدان هما
+  `cli_whole_block_drop_loss_is_unavailable_and_reported` و
+  `cli_intra_block_drop_loss_is_unavailable_and_reported` في `cli_drop_loss_injection`
+  المحروس `debug_assertions` (يمرّان في debug) ولا علاقة لهما بـS4؛ ضوابط S4 **14/14**
+  والاختبارات المثبِّتة المجاورة كلها خضراء.
 
 ## 6. البصمات
 
@@ -222,7 +238,7 @@
 | `src/qamar/runtime.c` | `55245125F09C26DDA7A99F790B07E3F93F6161A5181D7D2B708BB2A4FBBDCC18` |
 | `src/package_manager.rs` | `783B4AB525BC02871C3B2C9FE8EBE357C8D377206B43526E4D709AE6F1629486` |
 | `src/main.rs` | `FED6BFD74B2C40FD9C8CACB72CCAC29CFD32584C4D0904D77201CBC8643ADC22` |
-| `tests/p2_s4_json_pkg_controls.rs` | `90384F306268C5EAFCE46B93AB3D098387AC23B934955700F4531619B600D1D8` |
+| `tests/p2_s4_json_pkg_controls.rs` | `53663449239AB27913C9868AFB35A3DB5695763B6B24F160DFF44D8A639D6B6F` |
 | `tools/mutations/p2-s4-json-pkg-2026-12-23.json` | `14A334F66BBBCB96B3501B38EE983A6614DDB74D2CE898FC84E8AD91D177A73E` |
 | `docs/compiler/AO-P2-S4-JSON-PKG-PREREG-01.md` | `1121623E63E4AD9DAF64F909F3CBF7262DE2E0FED4FA1826D3084D5B6985FED5` |
 | `docs/compiler/AO-P2-S4-JSON-PKG-DEFECT-01-STRICT-JSON.md` | `3B00414A9EFA0B2E1EBA68D285C608B700C3FCE5062A636776F2C4AC10BECA31` |
@@ -252,4 +268,8 @@
 
 ## 8. التجميد
 
-{{FREEZE}}
+- **المجمّد المحلي:** `%TEMP%\shahin_snap_live13_20261223` · **البيان:** `%TEMP%\snap_live13_hashes.txt`
+- **العدد:** **575/575** ملف `.rs`؛ `verify`: `expected=575 snapshot=575 live=575` و`diff_count=0` (لا نقص/زيادة/اختلاف).
+- **غير المُدرَج في البيان:** `.git` و`target` وtoolchains (`clang+llvm-...`، `w64devkit`، `dummy_libs`، `Lang`، `test-tmp`) — كما في أداة التجميد.
+- **ملاحظة تزامن:** البيان يلتقط الشجرة الحية وقت التجميد بما فيها تعديلات الوكلاء المتزامنين على ملفات اختبار (تحويل مسارَي `TEMP`/`TMP` إلى `std::env::temp_dir()`) وملفات KPI؛ لم تُلمس هذه الملفات من عمل S4.
+- `VERIFY_OK` يخص النسخة المجمّدة المعتمدة فقط، وليس الشجرة الحية؛ لا `commit`/`push` من هذا العمل.
