@@ -19,8 +19,8 @@ fn run_sha(name: &str, source: &str) -> (i32, String, String) {
     let output = Command::new(shahin_bin())
         .arg(&src_path)
         .current_dir(dir.path())
-        .env("SHAHIN_LLVM_PREFIX", r"D:\wtd\wtd\clang+llvm-18.1.0-x86_64-pc-windows-msvc")
-        .env("SHAHIN_W64DEVKIT", r"D:\wtd\wtd\w64devkit")
+        .env("SHAHIN_LLVM_PREFIX", std::env::var("SHAHIN_LLVM_PREFIX").unwrap_or_else(|_| format!("{}\\clang+llvm-18.1.0-x86_64-pc-windows-msvc", env!("CARGO_MANIFEST_DIR"))))
+        .env("SHAHIN_W64DEVKIT", std::env::var("SHAHIN_W64DEVKIT").unwrap_or_else(|_| format!("{}\\w64devkit", env!("CARGO_MANIFEST_DIR"))))
         .output()
         .expect("run shahin");
     (
@@ -136,8 +136,8 @@ fn p2_s4_pkg_cli_init_add_list_info_and_build() {
     let build = Command::new(shahin_bin())
         .arg(dir.path().join("src").join("main.sha"))
         .current_dir(dir.path())
-        .env("SHAHIN_LLVM_PREFIX", r"D:\wtd\wtd\clang+llvm-18.1.0-x86_64-pc-windows-msvc")
-        .env("SHAHIN_W64DEVKIT", r"D:\wtd\wtd\w64devkit")
+        .env("SHAHIN_LLVM_PREFIX", std::env::var("SHAHIN_LLVM_PREFIX").unwrap_or_else(|_| format!("{}\\clang+llvm-18.1.0-x86_64-pc-windows-msvc", env!("CARGO_MANIFEST_DIR"))))
+        .env("SHAHIN_W64DEVKIT", std::env::var("SHAHIN_W64DEVKIT").unwrap_or_else(|_| format!("{}\\w64devkit", env!("CARGO_MANIFEST_DIR"))))
         .output()
         .expect("compile generated main.sha");
     assert_eq!(

@@ -27,11 +27,14 @@ fn run_route(name: &str, source: &str, arena: bool) -> (String, String, Duration
     }
     cmd.arg(&src_path);
     cmd.current_dir(dir.path());
-    cmd.env(
-        "SHAHIN_LLVM_PREFIX",
-        r"D:\wtd\wtd\clang+llvm-18.1.0-x86_64-pc-windows-msvc",
-    );
-    cmd.env("SHAHIN_W64DEVKIT", r"D:\wtd\wtd\w64devkit");
+    let llvm_prefix = std::env::var("SHAHIN_LLVM_PREFIX").unwrap_or_else(|_| {
+        format!("{}\\clang+llvm-18.1.0-x86_64-pc-windows-msvc", env!("CARGO_MANIFEST_DIR"))
+    });
+    let w64devkit = std::env::var("SHAHIN_W64DEVKIT").unwrap_or_else(|_| {
+        format!("{}\\w64devkit", env!("CARGO_MANIFEST_DIR"))
+    });
+    cmd.env("SHAHIN_LLVM_PREFIX", llvm_prefix);
+    cmd.env("SHAHIN_W64DEVKIT", w64devkit);
 
     let comp = cmd.output().expect("invoke shahin compiler");
     let comp_stdout = String::from_utf8_lossy(&comp.stdout).to_string();

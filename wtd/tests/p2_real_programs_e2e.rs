@@ -28,8 +28,14 @@ fn run_sha_program(name: &str, source: &str, extra_args: &[&str], use_arena: boo
     }
     cmd.arg(&src_path);
     cmd.current_dir(dir.path());
-    cmd.env("SHAHIN_LLVM_PREFIX", r"D:\wtd\wtd\clang+llvm-18.1.0-x86_64-pc-windows-msvc");
-    cmd.env("SHAHIN_W64DEVKIT", r"D:\wtd\wtd\w64devkit");
+    let llvm_prefix = std::env::var("SHAHIN_LLVM_PREFIX").unwrap_or_else(|_| {
+        format!("{}\\clang+llvm-18.1.0-x86_64-pc-windows-msvc", env!("CARGO_MANIFEST_DIR"))
+    });
+    let w64devkit = std::env::var("SHAHIN_W64DEVKIT").unwrap_or_else(|_| {
+        format!("{}\\w64devkit", env!("CARGO_MANIFEST_DIR"))
+    });
+    cmd.env("SHAHIN_LLVM_PREFIX", llvm_prefix);
+    cmd.env("SHAHIN_W64DEVKIT", w64devkit);
 
     let output = cmd.output().expect("invoke shahin compiler");
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
