@@ -1,0 +1,67 @@
+name: Shahin CI
+
+# This workflow runs on windows-latest only. The Linux path is unverified.
+# A green Windows job is not proof that Linux works.
+
+on:
+  push:
+  pull_request:
+
+defaults:
+  run:
+    working-directory: wtd
+    shell: bash
+
+jobs:
+  compiler-quality:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4.2.2
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@1.100.1
+
+      - name: Prepare LLVM 18.1
+        run: |
+          set -euo pipefail
+          if [ ! -d clang+llvm-18.1.0-x86_64-pc-windows-msvc ]; then
+            if [ ! -f llvm-18.1.0.tar.xz ]; then
+              curl -L -o llvm-18.1.0.tar.xz https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.0/clang+llvm-18.1.0-x86_64-pc-windows-msvc.tar.xz
+            fi
+            tar -xf llvm-18.1.0.tar.xz
+          fi
+          test -d clang+llvm-18.1.0-x86_64-pc-windows-msvc
+          test -x clang+llvm-18.1.0-x86_64-pc-windows-msvc/bin/lld-link.exe
+
+      - name: Build debug compiler
+        run: |
+          set -euo pipefail
+          test -f ./setup_env.sh
+          source ./setup_env.sh
+          cargo build --bin shahin --locked
+
+      - name: Run fast certification
+        run: |
+          set -euo pipefail
+          test -f ./setup_env.sh
+          source ./setup_env.sh
+          cargo xtask certify --fast
+
+      - name: Run the complete test suite
+        run: |
+          source ./setup_env.sh
+          cargo test --all --no-fail-fast
+
+      - name: Run ownership/security master gate
+        run: |
+          source ./setup_env.sh
+          cargo test --test ownership_security_master --no-fail-fast
+
+      - name: Reject accidental source corruption
+        run: |
+          if grep -RIn --include='*.sha' --include='*.wtd' --include='*.shahin' \
+            -E '(^|[^[:alnum:]_])\?{2,}' compiler tests src/stdlib; then
+            echo 'Found replacement characters in language source.'
+            exit 1
+          fi
