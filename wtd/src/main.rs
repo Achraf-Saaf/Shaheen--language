@@ -226,6 +226,56 @@ fn required_cli_value<'a>(args: &'a [String], index: usize, flag: &str) -> Resul
         .ok_or_else(|| format!("{flag} requires a value"))
 }
 
+fn validate_pkg_tail(sub: &str, tail: &[String]) -> Result<(), String> {
+    match sub {
+        "init" => {
+            if let Some(bad) = tail.iter().find(|a| a.starts_with("--")) {
+                return Err(format!("unknown option '{bad}' for --pkg init"));
+            }
+            if tail.len() > 1 {
+                return Err(format!(
+                    "--pkg init accepts at most one name (got {} arguments)",
+                    tail.len()
+                ));
+            }
+        }
+        "add" => {
+            if let Some(bad) = tail.iter().find(|a| a.starts_with("--")) {
+                return Err(format!("unknown option '{bad}' for --pkg add"));
+            }
+            if tail.is_empty() {
+                return Err("--pkg add requires a package name".to_string());
+            }
+            if tail.len() > 2 {
+                return Err(format!(
+                    "--pkg add accepts <name> [version] (got {} arguments)",
+                    tail.len()
+                ));
+            }
+        }
+        "list" | "info" => {
+            if let Some(bad) = tail.first() {
+                return Err(format!("unexpected argument '{bad}' for --pkg {sub}"));
+            }
+        }
+        "build" | "test" => {
+            let mut route: Option<&String> = None;
+            for token in tail {
+                if token.as_str() == "--arena" || token.as_str() == "--legacy" {
+                    if route.is_some() {
+                        return Err(format!("multiple route flags for --pkg {sub}"));
+                    }
+                    route = Some(token);
+                } else {
+                    return Err(format!("unknown argument '{token}' for --pkg {sub}"));
+                }
+            }
+        }
+        _ => return Err(format!("unknown --pkg subcommand '{sub}'")),
+    }
+    Ok(())
+}
+
 fn validate_cli_args(args: &[String]) -> Result<(), String> {
     const BOOLEAN_FLAGS: &[&str] = &[
         "--list-errors",
@@ -287,6 +337,7 @@ fn validate_cli_args(args: &[String]) -> Result<(), String> {
                     "unknown --pkg subcommand '{sub}' (expected init|add|list|info|build|test)"
                 ));
             }
+            validate_pkg_tail(sub, &args[index + 2..])?;
             return Ok(());
         }
         if flag == "--fmt" {
@@ -378,39 +429,19 @@ fn real_main() {
         match sub {
             "init" => {
                 let pkg_name = raw_args.get(idx + 2).map(String::as_str).unwrap_or("shahin_app");
-                let manifest = shahin::package_manager::PackageManifest::new(
-                    pkg_name.to_string(),
-                    "0.1.0".to_string(),
-                );
-                let manifest_path = cwd.join("shahin.toml");
-                if let Err(e) = manifest.to_file(&manifest_path) {
-                    eprintln!("فشل إنشاء shahin.toml: {e}");
+                let pm = shahin::package_manager::PackageManager::new(cwd.clone());
+                if let Err(e) = pm.init(pkg_name.to_string(), "0.1.0".to_string()) {
+                    eprintln!("فشل إنشاء الحزمة: {e}");
                     std::process::exit(1);
-                }
-                let src_dir = cwd.join("src");
-                let _ = std::fs::create_dir_all(&src_dir);
-                let main_path = src_dir.join("main.sha");
-                if !main_path.exists() {
-                    let _ = std::fs::write(
-                        &main_path,
-                        "دالة رئيسية() -> عدد {\n    اطبع_نص(\"مرحبا من شاهين\")\n    رجع 0\n}\n",
-                    );
                 }
                 println!("✅ تم إنشاء حزمة '{pkg_name}' في {}", cwd.display());
                 std::process::exit(0);
             }
             "info" => {
-                let mut pm = shahin::package_manager::PackageManager::new(cwd);
-                match pm.load_manifest() {
-                    Ok(()) => {
-                        if let Ok(m) = shahin::package_manager::PackageManifest::from_file(
-                            &std::env::current_dir()
-                                .unwrap_or_else(|_| std::path::PathBuf::from("."))
-                                .join("shahin.toml"),
-                        ) {
-                            println!("الاسم: {}", m.package.name);
-                            println!("الإصدار: {}", m.package.version);
-                        }
+                match shahin::package_manager::PackageManifest::from_file(&cwd.join("shahin.toml")) {
+                    Ok(m) => {
+                        println!("الاسم: {}", m.package.name);
+                        println!("الإصدار: {}", m.package.version);
                         std::process::exit(0);
                     }
                     Err(e) => {
@@ -464,23 +495,38 @@ fn real_main() {
                 }
             }
             "build" | "test" => {
+                let manifest_path = cwd.join("shahin.toml");
+                let manifest = match shahin::package_manager::PackageManifest::from_file(&manifest_path) {
+                    Ok(m) => m,
+                    Err(e) => {
+                        eprintln!("فشل قراءة shahin.toml: {e}");
+                        std::process::exit(1);
+                    }
+                };
+                let route_flag: Option<String> = raw_args
+                    .iter()
+                    .skip(idx + 2)
+                    .find(|a| a.as_str() == "--arena" || a.as_str() == "--legacy")
+                    .cloned();
                 let exe = std::env::current_exe().expect("current_exe");
                 if sub == "build" {
-                    let entry = shahin::package_manager::PackageManifest::from_file(
-                        &cwd.join("shahin.toml"),
-                    )
-                    .ok()
-                    .and_then(|m| m.shahin)
-                    .and_then(|s| s.binary)
-                    .and_then(|b| b.path)
-                    .map(|p| cwd.join(p))
-                    .unwrap_or_else(|| cwd.join("src").join("main.sha"));
+                    let entry = manifest
+                        .shahin
+                        .and_then(|s| s.binary)
+                        .and_then(|b| b.path)
+                        .map(|p| cwd.join(p))
+                        .unwrap_or_else(|| cwd.join("src").join("main.sha"));
                     if !entry.exists() {
                         eprintln!("ملف الدخول غير موجود: {}", entry.display());
                         std::process::exit(1);
                     }
-                    let status = std::process::Command::new(&exe)
+                    let mut cmd = std::process::Command::new(&exe);
+                    if let Some(flag) = route_flag.as_deref() {
+                        cmd.arg(flag);
+                    }
+                    let status = cmd
                         .arg(&entry)
+                        .current_dir(&cwd)
                         .status()
                         .expect("run shahin on entry");
                     std::process::exit(status.code().unwrap_or(1));
@@ -501,8 +547,13 @@ fn real_main() {
                     let mut passed = 0usize;
                     let mut failed = 0usize;
                     for test_file in &files {
-                        let status = std::process::Command::new(&exe)
+                        let mut cmd = std::process::Command::new(&exe);
+                        if let Some(flag) = route_flag.as_deref() {
+                            cmd.arg(flag);
+                        }
+                        let status = cmd
                             .arg(test_file)
+                            .current_dir(&cwd)
                             .status()
                             .expect("run shahin on test file");
                         if status.success() {

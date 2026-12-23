@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <limits.h>
+#include <errno.h>
 #include <time.h>
 #include <math.h>
 
@@ -4075,7 +4076,7 @@ int64_t shahin_json_get_type(void* node) {
 int64_t shahin_json_get_number(void* node) {
     ShahinJsonNode* n = (ShahinJsonNode*)node;
     if (!n) return 0;
-    if (n->kind == SHAHIN_JSON_NUMBER || n->kind == SHAHIN_JSON_BOOL) return n->int_val;
+    if (n->kind == SHAHIN_JSON_NUMBER) return n->int_val;
     return 0;
 }
 
@@ -4148,8 +4149,12 @@ static void json_write_node(ShahinJsonBuf* b, const ShahinJsonNode* n, int depth
         else jbuf_append_mem(b, "false", 5);
     } else if (n->kind == SHAHIN_JSON_NUMBER) {
         char tmp[64];
-        if (n->is_float) snprintf(tmp, sizeof(tmp), "%.15g", n->float_val);
-        else snprintf(tmp, sizeof(tmp), "%lld", (long long)n->int_val);
+        if (n->is_float) {
+            if (!isfinite(n->float_val)) { b->failed = 1; return; }
+            snprintf(tmp, sizeof(tmp), "%.15g", n->float_val);
+        } else {
+            snprintf(tmp, sizeof(tmp), "%lld", (long long)n->int_val);
+        }
         jbuf_append_mem(b, tmp, strlen(tmp));
     } else if (n->kind == SHAHIN_JSON_STRING) {
         jbuf_append_json_str(b, n->str_val);
@@ -4231,12 +4236,56 @@ static void jbuf_append_utf8(ShahinJsonBuf* b, uint32_t cp) {
     }
 }
 
+static int json_utf8_valid(const char* s) {
+    const unsigned char* p = (const unsigned char*)s;
+    while (*p) {
+        unsigned char c = *p;
+        if (c < 0x80) { p++; continue; }
+        if (c >= 0xC2 && c <= 0xDF) {
+            if ((p[1] & 0xC0) != 0x80) return 0;
+            p += 2;
+        } else if (c >= 0xE0 && c <= 0xEF) {
+            unsigned char c1 = p[1];
+            if (c1 == 0) return 0;
+            if (c == 0xE0) {
+                if (c1 < 0xA0 || c1 > 0xBF) return 0;
+            } else if (c == 0xED) {
+                if (c1 < 0x80 || c1 > 0x9F) return 0;
+            } else if ((c1 & 0xC0) != 0x80) {
+                return 0;
+            }
+            unsigned char c2 = p[2];
+            if (c2 == 0 || (c2 & 0xC0) != 0x80) return 0;
+            p += 3;
+        } else if (c >= 0xF0 && c <= 0xF4) {
+            unsigned char c1 = p[1];
+            if (c1 == 0) return 0;
+            if (c == 0xF0) {
+                if (c1 < 0x90 || c1 > 0xBF) return 0;
+            } else if (c == 0xF4) {
+                if (c1 < 0x80 || c1 > 0x8F) return 0;
+            } else if ((c1 & 0xC0) != 0x80) {
+                return 0;
+            }
+            unsigned char c2 = p[2];
+            if (c2 == 0 || (c2 & 0xC0) != 0x80) return 0;
+            unsigned char c3 = p[3];
+            if (c3 == 0 || (c3 & 0xC0) != 0x80) return 0;
+            p += 4;
+        } else {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static char* json_parse_raw_string(const char** p) {
     if (**p != '"') return NULL;
     (*p)++;
     ShahinJsonBuf b = {NULL, 0, 0, 0};
     jbuf_ensure(&b, 16);
     while (**p && **p != '"') {
+        if ((unsigned char)**p < 0x20) { free(b.data); return NULL; }
         if (**p == '\\') {
             (*p)++;
             char esc = **p;
@@ -4254,15 +4303,17 @@ static char* json_parse_raw_string(const char** p) {
                 case 'u': {
                     uint32_t cp = 0;
                     if (!json_parse_hex4(p, &cp)) { free(b.data); return NULL; }
-                    if (cp >= 0xD800 && cp <= 0xDBFF && (*p)[0] == '\\' && (*p)[1] == 'u') {
-                        const char* saved = *p;
+                    if (cp == 0) { free(b.data); return NULL; }
+                    if (cp >= 0xD800 && cp <= 0xDBFF) {
+                        if ((*p)[0] != '\\' || (*p)[1] != 'u') { free(b.data); return NULL; }
                         *p += 2;
                         uint32_t low = 0;
-                        if (json_parse_hex4(p, &low) && low >= 0xDC00 && low <= 0xDFFF) {
-                            cp = 0x10000 + (((cp - 0xD800) << 10) | (low - 0xDC00));
-                        } else {
-                            *p = saved;
-                        }
+                        if (!json_parse_hex4(p, &low)) { free(b.data); return NULL; }
+                        if (low < 0xDC00 || low > 0xDFFF) { free(b.data); return NULL; }
+                        cp = 0x10000 + (((cp - 0xD800) << 10) | (low - 0xDC00));
+                    } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
+                        free(b.data);
+                        return NULL;
                     }
                     jbuf_append_utf8(&b, cp);
                     break;
@@ -4351,8 +4402,14 @@ static ShahinJsonNode* json_parse_value(const char** p, int depth) {
         const char* start = *p;
         int is_float = 0;
         if (**p == '-') (*p)++;
-        if (**p < '0' || **p > '9') return NULL;
-        while (**p >= '0' && **p <= '9') (*p)++;
+        if (**p == '0') {
+            (*p)++;
+            if (**p >= '0' && **p <= '9') return NULL;
+        } else if (**p >= '1' && **p <= '9') {
+            while (**p >= '0' && **p <= '9') (*p)++;
+        } else {
+            return NULL;
+        }
         if (**p == '.') {
             is_float = 1;
             (*p)++;
@@ -4371,8 +4428,19 @@ static ShahinJsonNode* json_parse_value(const char** p, int depth) {
         if (nlen >= sizeof(tmp)) return NULL;
         memcpy(tmp, start, nlen);
         tmp[nlen] = '\0';
-        if (is_float) return (ShahinJsonNode*)shahin_json_double(strtod(tmp, NULL));
-        return (ShahinJsonNode*)shahin_json_number((int64_t)strtoll(tmp, NULL, 10));
+        if (is_float) {
+            char* endptr = NULL;
+            errno = 0;
+            double dv = strtod(tmp, &endptr);
+            if (endptr != tmp + nlen || errno == ERANGE || !isfinite(dv)) return NULL;
+            return (ShahinJsonNode*)shahin_json_double(dv);
+        } else {
+            char* endptr = NULL;
+            errno = 0;
+            long long iv = strtoll(tmp, &endptr, 10);
+            if (endptr != tmp + nlen || errno == ERANGE) return NULL;
+            return (ShahinJsonNode*)shahin_json_number((int64_t)iv);
+        }
     }
     return NULL;
 }
@@ -4380,6 +4448,7 @@ static ShahinJsonNode* json_parse_value(const char** p, int depth) {
 void* shahin_json_parse(void* text) {
     if (text == NULL) return NULL;
     const char* p = (const char*)text;
+    if (!json_utf8_valid(p)) return NULL;
     ShahinJsonNode* root = json_parse_value(&p, 0);
     if (!root) return NULL;
     json_skip_ws(&p);

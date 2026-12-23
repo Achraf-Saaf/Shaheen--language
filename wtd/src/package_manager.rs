@@ -247,27 +247,27 @@ impl PackageManager {
         Ok(())
     }
 
+    pub const PROJECT_TEMPLATE: &'static str = "دالة رئيسية() -> عدد {\n    اطبع_نص(\"مرحبا من شاهين\")\n    رجع 0\n}\n";
+
     pub fn init(&self, name: String, version: String) -> Result<(), PackageError> {
-        let manifest = PackageManifest::new(name, version);
         let manifest_path = self.project_dir.join("shahin.toml");
+        if manifest_path.exists() {
+            return Err(PackageError::ManifestExists(manifest_path));
+        }
 
-        manifest.to_file(&manifest_path)?;
-
-        // Create basic project structure
+        // Create basic project structure before writing the manifest so a
+        // failed directory/file creation never leaves a false-success manifest.
         let src_dir = self.project_dir.join("src");
         fs::create_dir_all(&src_dir).map_err(|e| PackageError::IoError(src_dir.clone(), e))?;
 
         let main_file = src_dir.join("main.sha");
-        fs::write(
-            &main_file,
-            r#"داله رئيسي() {
-    اطبع("مرحباً بالعالم!")
-}
+        if !main_file.exists() {
+            fs::write(&main_file, Self::PROJECT_TEMPLATE)
+                .map_err(|e| PackageError::WriteError(main_file, e))?;
+        }
 
-رئيسي()
-"#,
-        )
-        .map_err(|e| PackageError::WriteError(main_file, e))?;
+        let manifest = PackageManifest::new(name, version);
+        manifest.to_file(&manifest_path)?;
 
         Ok(())
     }
@@ -396,6 +396,7 @@ impl PackageManager {
 #[derive(Debug)]
 pub enum PackageError {
     ManifestNotFound(PathBuf),
+    ManifestExists(PathBuf),
     NoManifest,
     ReadError(PathBuf, std::io::Error),
     WriteError(PathBuf, std::io::Error),
@@ -411,6 +412,9 @@ impl std::fmt::Display for PackageError {
         match self {
             PackageError::ManifestNotFound(path) => {
                 write!(f, "Manifest not found: {}", path.display())
+            }
+            PackageError::ManifestExists(path) => {
+                write!(f, "Manifest already exists: {}", path.display())
             }
             PackageError::NoManifest => {
                 write!(f, "No manifest loaded")
