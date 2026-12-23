@@ -2,7 +2,7 @@
 // / AO-LEGACY-MATCH-BUILTIN-DISCRIMINANT-01 — builtin Option/Result values
 // through the DEFAULT (legacy) route must behave exactly like the arena route.
 //
-// Measured before the repair (2026-11-09, `A:\wtd\wtd\.temp\iflet78`):
+// Measured before the repair (2026-11-09, `a temporary directory`):
 //
 // | witness                                        | legacy            | arena        |
 // | ---------------------------------------------- | ----------------- | ------------ |

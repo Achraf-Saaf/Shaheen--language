@@ -55,8 +55,8 @@ fn run_route(source: &str, name: &str, arena: bool) -> (String, Option<i32>) {
     let out = cmd
         .arg(&path)
         .current_dir(&root)
-        .env("TEMP", "A:\\wtd\\test-tmp")
-        .env("TMP", "A:\\wtd\\test-tmp")
+        .env("TEMP", std::env::temp_dir())
+        .env("TMP", std::env::temp_dir())
         .output()
         .expect("run shahin CLI");
     (

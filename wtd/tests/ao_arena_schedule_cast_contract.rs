@@ -45,8 +45,8 @@ fn compile(fixture: &str, workdir: &Path, args: &[&str]) -> (String, Option<i32>
     }
     cmd.arg(&source);
     cmd.current_dir(workdir);
-    cmd.env("TEMP", "A:\\wtd\\test-tmp");
-    cmd.env("TMP", "A:\\wtd\\test-tmp");
+    cmd.env("TEMP", std::env::temp_dir());
+    cmd.env("TMP", std::env::temp_dir());
     let out = cmd.output().expect("run shahin");
     let text = format!(
         "{}\n{}",

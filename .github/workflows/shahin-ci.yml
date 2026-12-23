@@ -19,6 +19,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4.2.2
 
+      - name: Cache w64devkit archive
+        uses: actions/cache@v4
+        with:
+          path: wtd/w64devkit-x64-2.12.1.7z.exe
+          key: w64devkit-archive-2.12.1-${{ runner.os }}
+
       - name: Prepare w64devkit
         run: |
           set -euo pipefail

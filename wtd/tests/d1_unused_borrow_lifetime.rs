@@ -11,8 +11,8 @@ fn run(src: &str, extra: &[&str]) -> (String, Option<i32>) {
         cmd.arg(a);
     }
     cmd.arg(&path);
-    cmd.env("TEMP", "A:\\wtd\\test-tmp");
-    cmd.env("TMP", "A:\\wtd\\test-tmp");
+    cmd.env("TEMP", std::env::temp_dir());
+    cmd.env("TMP", std::env::temp_dir());
     let out = cmd.output().expect("run");
     let combined = format!(
         "{}\n{}",

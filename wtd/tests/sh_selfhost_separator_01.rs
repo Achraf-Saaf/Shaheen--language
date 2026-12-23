@@ -59,7 +59,7 @@ fn run_source(cell: &str, code: &str, arena: bool) -> Run {
     if arena {
         cmd.arg("--arena");
     }
-    // The machine default TEMP (`A:\Temp`) is not writable; pin it to the cell.
+    // The machine default TEMP (`the system temp dir`) is not writable; pin it to the cell.
     let output = cmd
         .current_dir(&dir)
         .env("TEMP", &dir)

@@ -21,8 +21,8 @@ fn run(extra: &[&str]) -> (String, Option<i32>) {
     }
     let out = cmd
         .arg(&path)
-        .env("TEMP", "A:\\wtd\\test-tmp")
-        .env("TMP", "A:\\wtd\\test-tmp")
+        .env("TEMP", std::env::temp_dir())
+        .env("TMP", std::env::temp_dir())
         .output()
         .expect("run");
     let combined = format!(

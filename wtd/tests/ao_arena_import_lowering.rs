@@ -60,8 +60,8 @@ fn lowered_functions(dir: &Path, arena: bool) -> (Vec<String>, usize) {
         .arg(&dump)
         .arg("main.sha")
         .current_dir(dir)
-        .env("TEMP", "A:\\wtd\\test-tmp")
-        .env("TMP", "A:\\wtd\\test-tmp");
+        .env("TEMP", std::env::temp_dir())
+        .env("TMP", std::env::temp_dir());
     let out = cmd.output().expect("spawn compiler");
     let text = format!(
         "{}\n{}",

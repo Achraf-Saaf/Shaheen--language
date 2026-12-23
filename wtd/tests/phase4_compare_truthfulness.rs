@@ -43,8 +43,8 @@ fn compare(fixture: &str) -> (Option<i32>, String) {
         .arg("--compare")
         .arg(&path)
         .current_dir(manifest_dir())
-        .env("TEMP", "A:\\wtd\\test-tmp")
-        .env("TMP", "A:\\wtd\\test-tmp")
+        .env("TEMP", std::env::temp_dir())
+        .env("TMP", std::env::temp_dir())
         .output()
         .expect("run shahin --compare");
     let text = format!(
@@ -227,8 +227,8 @@ fn ownership_controls_stay_both_failed_at_semantic_semantic() {
             .arg("--compare")
             .arg(&path)
             .current_dir(manifest_dir())
-            .env("TEMP", "A:\\wtd\\test-tmp")
-            .env("TMP", "A:\\wtd\\test-tmp")
+            .env("TEMP", std::env::temp_dir())
+            .env("TMP", std::env::temp_dir())
             .output()
             .expect("run shahin --compare");
         let code = out.status.code();
@@ -297,8 +297,8 @@ fn compare_path(rel: &str) -> (Option<i32>, String) {
         .arg("--compare")
         .arg(&path)
         .current_dir(manifest_dir())
-        .env("TEMP", "A:\\wtd\\test-tmp")
-        .env("TMP", "A:\\wtd\\test-tmp")
+        .env("TEMP", std::env::temp_dir())
+        .env("TMP", std::env::temp_dir())
         .output()
         .expect("run shahin --compare");
     let text = format!(

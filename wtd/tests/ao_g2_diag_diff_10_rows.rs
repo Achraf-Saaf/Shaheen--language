@@ -54,8 +54,8 @@ fn run_compare(rel: &str) -> (String, Option<i32>) {
         .arg("--compare")
         .arg(&source)
         .current_dir(&root)
-        .env("TEMP", "A:\\wtd\\test-tmp")
-        .env("TMP", "A:\\wtd\\test-tmp")
+        .env("TEMP", std::env::temp_dir())
+        .env("TMP", std::env::temp_dir())
         .output()
         .expect("run shahin --compare");
     (

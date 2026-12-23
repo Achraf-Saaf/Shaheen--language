@@ -74,8 +74,8 @@ fn compile(
     cmd.arg(&source);
     cmd.current_dir(workdir);
     // Keep the toolchain's temporary files off the sandbox-denied ambient TEMP.
-    cmd.env("TEMP", "A:\\wtd\\test-tmp");
-    cmd.env("TMP", "A:\\wtd\\test-tmp");
+    cmd.env("TEMP", std::env::temp_dir());
+    cmd.env("TMP", std::env::temp_dir());
     let out = cmd.output().expect("run shahin");
     // The child prints Windows line endings, and it prints its program output
     // through the same stream as the toolchain banners. Normalizing to `\n` keeps

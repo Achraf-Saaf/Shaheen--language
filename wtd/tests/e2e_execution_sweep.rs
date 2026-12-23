@@ -25,7 +25,7 @@
 //! * One directory per file: the compiler writes `output.exe`, `output.exe.ll` and
 //!   `output.exe_runtime.obj` into its CWD, so two runs in one directory corrupt
 //!   each other.
-//! * `TMP`/`TEMP` are pointed inside the workspace: `A:\Temp` and
+//! * `TMP`/`TEMP` are pointed inside the workspace: `the system temp dir` and
 //!   `%LOCALAPPDATA%\Temp` are both denied to `gcc`, which surfaces as
 //!   `Runtime compilation failed: Cannot create temporary file` and looks like a
 //!   compiler defect.

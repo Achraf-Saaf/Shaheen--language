@@ -49,7 +49,7 @@ fn run(cell: &str, code: &str, arena: bool) -> Run {
         cmd.arg("--arena");
     }
     // The compiler writes its temporary artifacts under TEMP/TMP. The machine
-    // default (`A:\Temp`) is not writable for this user, which made every cell
+    // default (`the system temp dir`) is not writable for this user, which made every cell
     // fail with "Cannot create temporary file" instead of the behaviour under
     // test (measured 2026-11-06). Pin both to the cell's own directory.
     let output = cmd

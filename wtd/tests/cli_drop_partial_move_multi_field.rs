@@ -40,7 +40,7 @@
 //!
 //! The sources are Arabic Script, embedded as `\u{...}` escapes so this file
 //! stays ASCII-only. They are byte-identical to the probes in the audit
-//! (`A:\opencode_tmp\mc\probe2\`).
+//! (`an audit probe directory`).
 
 use std::path::Path;
 use std::process::Command;

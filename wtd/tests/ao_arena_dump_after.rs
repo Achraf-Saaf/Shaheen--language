@@ -45,8 +45,8 @@ fn run(
     cmd.arg(dump_flag).arg(dump_path);
     cmd.arg(&path);
     // Keep the toolchain's temporary files off the sandbox-denied ambient TEMP.
-    cmd.env("TEMP", "A:\\wtd\\test-tmp");
-    cmd.env("TMP", "A:\\wtd\\test-tmp");
+    cmd.env("TEMP", std::env::temp_dir());
+    cmd.env("TMP", std::env::temp_dir());
     let out = cmd.output().expect("run shahin");
     let combined = format!(
         "{}\n{}",
@@ -185,8 +185,8 @@ fn arena_before_and_after_are_both_written_in_one_run() {
         .arg("--stop-after")
         .arg("mir")
         .arg(&path)
-        .env("TEMP", "A:\\wtd\\test-tmp")
-        .env("TMP", "A:\\wtd\\test-tmp");
+        .env("TEMP", std::env::temp_dir())
+        .env("TMP", std::env::temp_dir());
     let out = cmd.output().expect("run shahin");
     let text = format!(
         "{}\n{}",

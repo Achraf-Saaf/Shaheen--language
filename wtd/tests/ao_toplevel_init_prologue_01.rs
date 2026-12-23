@@ -1,7 +1,7 @@
 // AO-TOPLEVEL-INIT-NOT-EXECUTED-01 (#176) — program-level statements must run
 // before a declared entry, in the entry's own scope.
 //
-// Measured before the repair (2026-11-09, `A:\wtd\test-tmp\p0176`):
+// Measured before the repair (2026-11-09, `a temporary directory`):
 //
 // | fixture                                        | legacy        | arena          |
 // | ---------------------------------------------- | ------------- | -------------- |

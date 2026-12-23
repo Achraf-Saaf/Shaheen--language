@@ -1,7 +1,7 @@
 // AO-LEGACY-MATCH-EXHAUSTIVE-FALLTHROUGH-01 (#179) / AO-NESTED-BUILTIN-ENUM-
 // INSTANCE-01 (#181) / AO-ARENA-UNANNOTATED-RETURN-VOID-01 (#182).
 //
-// Measured before the repairs (2026-11-09, `A:\wtd\wtd\.temp\regress`):
+// Measured before the repairs (2026-11-09, `a temporary directory`):
 //
 // | witness              | legacy before                    | both routes after |
 // | -------------------- | -------------------------------- | ----------------- |

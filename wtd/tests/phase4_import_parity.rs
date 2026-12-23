@@ -48,8 +48,8 @@ fn compile(cwd: &Path, source_arg: &Path, extra: &[&str]) -> (Option<i32>, Strin
     cmd.args(extra)
         .arg(source_arg)
         .current_dir(cwd)
-        .env("TEMP", "A:\\wtd\\test-tmp")
-        .env("TMP", "A:\\wtd\\test-tmp");
+        .env("TEMP", std::env::temp_dir())
+        .env("TMP", std::env::temp_dir());
     let out = cmd.output().expect("spawn compiler");
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&out.stderr));
