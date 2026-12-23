@@ -253,7 +253,7 @@
 - [~] 2026-12-14: reran full B25B chain after independent review pass on accessibility/evidence: build passes (7 warnings), b25b_numeric_move_append_controls 18/18 pass, p1_t5_type_inference_controls 13/13 pass, cargo test --lib 2068/0/7 pass. No specific review-findings document was located in the repo, so no code changes were applied from it; B25B remains tracked (not claimed closed); P1 stays open.
 - [~] 2026-12-15: reran full chain after generic struct literal inference + legacy TypeId fix: cargo build passes (10 warnings), cargo test --lib 2068/0/7 pass, b25b_numeric_move_append_controls 18/18 pass, p1_t5 19/19 pass, e18 10/10 pass. Name-based layout fallback removed from mir_to_ir (TypeId-keyed layouts now resolve instantiated structs). No review-findings document located in repo; B25B remains tracked (not claimed closed); P1 stays open.
 
-### P2 — S1 (المجموعات `متجه`/`خريطة`/`طابور`) — مغلقة قياسًا في debug، release قيد التشغيل
+### P2 — S1 (المجموعات `متجه`/`خريطة`/`طابور`) — مغلقة قياسًا في debug وrelease
 - [x] `AO-P2-S1-COLLECTIONS-PREREG-01.md` مجمّد قبل الكود؛ الضوابط تستخدم assignment proxies بحكم §2 note (نداءات stdlib الحقيقية محجوبة ببوابة الملكية)
 - [x] اشتقاق Copy من نوع العنصر `T` في Legacy (`src/semantic/mod.rs`: `is_copy_field_inner`) وArena (`src/semantic_arena.rs`: `type_properties_for_kind`)؛ `Unknown`/`TypeVar` fail-closed إلى Move
 - [x] fail-closed لنوع العنصر المجهول: `ShahinType::has_unknown_collection_param` + فحص في `analyze_var_statement` (Legacy) وفحص `Unknown` في `visit_type_annotation`/بناء نوع المجموعة (Arena)
@@ -262,6 +262,19 @@
 - [x] السلسلة الكاملة debug: `306` أهداف، **4916 ناجحًا، 0 فاشل، 51 متجاهَلًا** (`%TEMP%\full_chain_debug_p2_s1.log`)
 - [x] السلسلة الكاملة release: `309` أهداف، **4930 ناجحًا، 2 فاشل، 51 متجاهَلًا** (`%TEMP%\full_chain_release_p2_s1.log`)؛ الفشلان في `cli_drop_loss_injection` المحروس `debug_assertions` (ينجح في debug) ولا علاقة لهما بـS1؛ ضوابط S1 **28/28** والاختبارات المثبِّتة خضراء في release
 - [x] `docs/compiler/RESULTS_P2_S1_COLLECTIONS.md` + `MILESTONE_P2_S1.md` + تجميد `%TEMP%\shahin_snap_live10_20261217` و`%TEMP%\snap_live10_hashes.txt` (**571/571** ملف `.rs`، `diff_count=0`)
+
+### P2 — S2 (النصوص: UTF-8، تنسيق، glob) — مغلقة قياسًا في debug وrelease
+- [x] `docs/compiler/AO-P2-S2-TEXT-PREREG-01.md` مجمّد كتسجيل إغلاق (يذكر بصدق أن تنفيذ S2 سبق التسجيل؛ 13 ضابطًا مخططًا صار 14 بعد ضابط العيب)
+- [x] عيب حقيقي مكتشف ومسجَّل قبل الإصلاح: `docs/compiler/AO-P2-S2-TEXT-DEFECT-01-LITERAL-CONCAT.md` — `"a" + "b"` كان ينهار بـ`0xC0000005` على المسارين؛ أُصلح السببان في `src/mir_to_ir.rs` (تحميل معامل الدمج حسب شكل المعامل لا شكل اسم `%N`) و`src/ast_to_mir.rs` (نوع ناتج `Add` النصي = `نص`)
+- [x] `tests/p2_s2_text_controls.rs` **14/14** في debug وrelease (تُترجم وتنفّذ عبر `shahin` و`runtime.c` على Legacy وArena، تقارن stdout وتتحقق من غياب `MEMORY LEAK DETECTED`)؛ الضابط 14 يغطي ربط النصوص الحرفية
+- [x] بوّابة الطفرات: `tools/mutations/p2-s2-text-2026-12-22.json` — **killed 9/9، restored 9/9** بايت-مطابق (7 في `src/qamar/runtime.c` + 2 في مساري الربط)؛ التقرير `target/mutation_gate/report-p2-s2-text.json`
+- [x] السلسلة الكاملة debug: `311` أهداف، **4951 ناجحًا، 0 فاشل، 51 متجاهَلًا** (`%TEMP%\full_chain_debug_p2_s2.log`، 1899.4s)
+- [x] السلسلة الكاملة release: `311` أهداف، **4944 ناجحًا، 2 فاشل، 51 متجاهَلًا** (`%TEMP%\full_chain_release_p2_s2.log`، 5605.6s)؛ الفشلان الوحيدان في `cli_drop_loss_injection` المحروس `debug_assertions` (يمرّان في debug) ولا علاقة لهما بـS2
+- [x] فحص حواف إضافي غير مسجَّل كضابط (`s2_edge_probe.py`/`s2_edge_probe2.py`): لا اختلاف Legacy/Arena ولا انهيار في ~25 حالة حدّية موثّقة في `RESULTS_P2_S2_TEXT.md` §5.1
+- [x] حدود معلنة: كاشف التسريب غير مُفعَّل في الملفات المولَّدة وبعض دوال S2 تستخدم `malloc/free` غير المتتبَّع؛ `مصفوفة_احصل` على `نص_تقسيم` مرفوض بـ`E20004` (يُقرأ عبر `مصفوفة_مرجع`)؛ `shahin_str_merge` يملك معامله الأول (هشاشة ملكية مسجَّلة)
+- [x] `docs/compiler/RESULTS_P2_S2_TEXT.md` + `MILESTONE_P2_S2.md` + تجميد `%TEMP%\shahin_snap_live11_20261223` و`%TEMP%\snap_live11_hashes.txt` (**572/572** ملف `.rs`، `diff_count=0`)
+
+### P2 — S3/S4 وP3 — ادعاءات غير مغلقة
 
 ### مستقل (لا يُدمج في Option B)
 - [ ] شكل 1 المتداخل بالعمق 3+ · بقايا شكل 3 (الطفرات المُزاحة، `element_handle`، `free_with_drop`، `drop_elements`)
