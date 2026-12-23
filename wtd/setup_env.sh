@@ -130,7 +130,12 @@ if [ -d "$_dummy_unix" ] && ! ls "$_dummy_unix"/*.lib >/dev/null 2>&1; then
     if [ -x "$_llvm_lib" ]; then
         for _def in "$_dummy_unix"/*.def; do
             [ -f "$_def" ] || continue
-            "$_llvm_lib" "/def:$_def" /machine:x64 "/out:${_def%.def}.lib"
+            # Git Bash rewrites a "/def:D:/..." argument into a Windows path
+            # list ("C:/Program Files/Git/def;D:\..."), and llvm-lib.exe is a
+            # native program that cannot open a "/d/..." path. Pass Windows
+            # paths and turn argument conversion off for this call only.
+            _def_win="$(cd "$(dirname "$_def")" && pwd -W)/$(basename "$_def")"
+            MSYS2_ARG_CONV_EXCL='*' "$_llvm_lib" "/def:$_def_win" /machine:x64 "/out:${_def_win%.def}.lib"
         done
     fi
 fi
