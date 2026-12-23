@@ -30,6 +30,7 @@ jobs:
         run: |
           set -euo pipefail
           root="$SHAHIN_LLVM_PREFIX"
+          test -n "$root"
           rm -rf "$root"
           mkdir -p "$root/bin" "$root/lib" "$root/include/llvm-c"
 
@@ -42,10 +43,10 @@ jobs:
           ln -s "$mc"  "$root/bin/llvm-mc.exe"
           ln -s "$lib" "$root/bin/llvm-lib.exe"
 
-          if [ -f /usr/lib/llvm-18/include/llvm-c/Core.h ]; then
+          if [ -f /usr/include/llvm-c-18/llvm-c/Core.h ]; then
+            ln -s /usr/include/llvm-c-18/llvm-c/Core.h "$root/include/llvm-c/Core.h"
+          elif [ -f /usr/lib/llvm-18/include/llvm-c/Core.h ]; then
             ln -s /usr/lib/llvm-18/include/llvm-c/Core.h "$root/include/llvm-c/Core.h"
-          elif [ -f /usr/include/llvm-18/llvm-c/Core.h ]; then
-            ln -s /usr/include/llvm-18/llvm-c/Core.h "$root/include/llvm-c/Core.h"
           elif [ -f /usr/include/llvm-c/Core.h ]; then
             ln -s /usr/include/llvm-c/Core.h "$root/include/llvm-c/Core.h"
           fi
