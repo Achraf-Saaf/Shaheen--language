@@ -4,6 +4,8 @@
 //!
 //! CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY remains in force.
 
+mod common;
+
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
@@ -19,8 +21,8 @@ fn run_sha(name: &str, source: &str) -> (i32, String, String) {
     let output = Command::new(shahin_bin())
         .arg(&src_path)
         .current_dir(dir.path())
-        .env("SHAHIN_LLVM_PREFIX", std::env::var("SHAHIN_LLVM_PREFIX").unwrap_or_else(|_| format!("{}\\clang+llvm-18.1.0-x86_64-pc-windows-msvc", env!("CARGO_MANIFEST_DIR"))))
-        .env("SHAHIN_W64DEVKIT", std::env::var("SHAHIN_W64DEVKIT").unwrap_or_else(|_| format!("{}\\w64devkit", env!("CARGO_MANIFEST_DIR"))))
+        .env("SHAHIN_LLVM_PREFIX", common::toolchain::llvm_prefix())
+        .env("SHAHIN_W64DEVKIT", common::toolchain::w64devkit())
         .output()
         .expect("run shahin");
     (
@@ -144,8 +146,8 @@ fn p4_fmt_cli_and_p2_pkg_build_test() {
     let build = Command::new(shahin_bin())
         .args(["--pkg", "build"])
         .current_dir(&pkg_dir)
-        .env("SHAHIN_LLVM_PREFIX", std::env::var("SHAHIN_LLVM_PREFIX").unwrap_or_else(|_| format!("{}\\clang+llvm-18.1.0-x86_64-pc-windows-msvc", env!("CARGO_MANIFEST_DIR"))))
-        .env("SHAHIN_W64DEVKIT", std::env::var("SHAHIN_W64DEVKIT").unwrap_or_else(|_| format!("{}\\w64devkit", env!("CARGO_MANIFEST_DIR"))))
+        .env("SHAHIN_LLVM_PREFIX", common::toolchain::llvm_prefix())
+        .env("SHAHIN_W64DEVKIT", common::toolchain::w64devkit())
         .output()
         .expect("pkg build");
     assert_eq!(
@@ -168,8 +170,8 @@ fn p4_fmt_cli_and_p2_pkg_build_test() {
     let pkg_test = Command::new(shahin_bin())
         .args(["--pkg", "test"])
         .current_dir(&pkg_dir)
-        .env("SHAHIN_LLVM_PREFIX", std::env::var("SHAHIN_LLVM_PREFIX").unwrap_or_else(|_| format!("{}\\clang+llvm-18.1.0-x86_64-pc-windows-msvc", env!("CARGO_MANIFEST_DIR"))))
-        .env("SHAHIN_W64DEVKIT", std::env::var("SHAHIN_W64DEVKIT").unwrap_or_else(|_| format!("{}\\w64devkit", env!("CARGO_MANIFEST_DIR"))))
+        .env("SHAHIN_LLVM_PREFIX", common::toolchain::llvm_prefix())
+        .env("SHAHIN_W64DEVKIT", common::toolchain::w64devkit())
         .output()
         .expect("pkg test");
     assert_eq!(

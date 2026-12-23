@@ -15,6 +15,8 @@
 //! AO-P2-S4-JSON-PKG-DEFECT-05-PKG-TRAILING-ARGS-IGNORED.
 //! CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY remains in force.
 
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -26,14 +28,8 @@ fn shahin_bin() -> PathBuf {
 }
 
 fn set_compile_env(cmd: &mut Command) {
-    let llvm_prefix = std::env::var("SHAHIN_LLVM_PREFIX").unwrap_or_else(|_| {
-        format!("{}\\clang+llvm-18.1.0-x86_64-pc-windows-msvc", env!("CARGO_MANIFEST_DIR"))
-    });
-    let w64devkit = std::env::var("SHAHIN_W64DEVKIT").unwrap_or_else(|_| {
-        format!("{}\\w64devkit", env!("CARGO_MANIFEST_DIR"))
-    });
-    cmd.env("SHAHIN_LLVM_PREFIX", llvm_prefix);
-    cmd.env("SHAHIN_W64DEVKIT", w64devkit);
+    cmd.env("SHAHIN_LLVM_PREFIX", common::toolchain::llvm_prefix());
+    cmd.env("SHAHIN_W64DEVKIT", common::toolchain::w64devkit());
 }
 
 /// Encode a runtime string as a Shahin double-quoted literal, so tests can
