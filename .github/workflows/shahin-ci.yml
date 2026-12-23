@@ -19,6 +19,23 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4.2.2
 
+      - name: Prepare w64devkit
+        run: |
+          set -euo pipefail
+          if [ ! -x w64devkit/bin/gcc.exe ]; then
+            if [ ! -f w64devkit-x64-2.12.1.7z.exe ]; then
+              curl -L -o w64devkit-x64-2.12.1.7z.exe https://github.com/skeeto/w64devkit/releases/download/v2.12.1/w64devkit-x64-2.12.1.7z.exe
+            fi
+            if command -v 7z >/dev/null 2>&1; then
+              7z x -y w64devkit-x64-2.12.1.7z.exe
+            elif [ -x "/c/Program Files/7-Zip/7z.exe" ]; then
+              "/c/Program Files/7-Zip/7z.exe" x -y w64devkit-x64-2.12.1.7z.exe
+            else
+              ./w64devkit-x64-2.12.1.7z.exe /S
+            fi
+          fi
+          test -x w64devkit/bin/gcc.exe
+
       - name: Install Rust
         uses: dtolnay/rust-toolchain@1.100.1
 
