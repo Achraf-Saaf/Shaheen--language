@@ -259,6 +259,12 @@ pub struct ArenaToMir {
     /// Locals whose scope-exit Drop is already materialized in MIR.
     scoped_drop_locals: std::collections::HashSet<LocalId>,
 
+    /// Anonymous owned temporaries whose value was copied into a binding
+    /// (`Assign Local0 = Use(Copy(Local1))`): the binding is the single owner,
+    /// so the temp is not dropped by scope/function sweeps (mirrors Legacy
+    /// `consume_anonymous_owned_temp`). `AO-P2-S3-FILES-OS-DEFECT-02-CONCAT-DROP`.
+    consumed_owned_temps: std::collections::HashSet<LocalId>,
+
     /// Maps variable names to their TypeId (for type-aware MIR generation)
     var_type_map: HashMap<SymbolId, TypeId>,
 
@@ -538,6 +544,8 @@ impl ArenaToMir {
             scope_local_stack: vec![Vec::new()],
 
             scoped_drop_locals: std::collections::HashSet::new(),
+
+            consumed_owned_temps: std::collections::HashSet::new(),
 
             var_type_map: HashMap::new(),
 
@@ -1116,7 +1124,11 @@ impl ArenaToMir {
                 })
             });
 
-            if needs_drop && !already_dropped_here && !is_whole_return {
+            if needs_drop
+                && !already_dropped_here
+                && !is_whole_return
+                && !self.consumed_owned_temps.contains(&local_id)
+            {
                 let destructions: Vec<(Place, TypeId)> = match sibling_plan {
                     Some(plan) => plan,
                     None => vec![(Place::local_only(local_id), ty)],
@@ -1492,6 +1504,14 @@ impl ArenaToMir {
                     is_excluded = true;
                 }
 
+                // P2/S3 defect 02: an anonymous owned temp whose value was
+                // copied into a binding was consumed by that binding; the
+                // exit sweep must not destroy it a second time. `StorageDead`
+                // below still closes the slot.
+                if self.consumed_owned_temps.contains(&local_id) {
+                    is_excluded = true;
+                }
+
                 // A runtime element-handle call returns a borrowed view into
                 // storage owned by its array container (nested descriptor or
                 // boxed aggregate). The early Arena sweep runs before NLL's
@@ -1570,6 +1590,46 @@ impl ArenaToMir {
 
             }
         }
+    }
+
+    /// P2/S3 / `AO-P2-S3-FILES-OS-DEFECT-02-CONCAT-DROP`: mirror Legacy
+    /// `consume_anonymous_owned_temp` (`ast_to_mir.rs`). An empty-projection
+    /// `Copy` of an unnamed owning temp created during this binding's
+    /// initializer means the binding is that temp's single consumer; retire
+    /// the temp from scope/exit drop sweeps while keeping its `StorageDead`.
+    fn consume_anonymous_owned_temp(
+        &mut self,
+        operand: &Operand,
+        dest_local: LocalId,
+        first_temp_local: LocalId,
+        mir: &MirFunction,
+    ) {
+        let Operand::Copy(_, src_place) = operand else {
+            return;
+        };
+        if !src_place.projection().is_empty() {
+            return;
+        }
+        let src_local = src_place.local();
+        if src_local < first_temp_local
+            || src_local >= mir.locals.len()
+            || dest_local >= mir.locals.len()
+        {
+            return;
+        }
+        if mir.locals[src_local].name.is_some() {
+            return;
+        }
+        let source_owns = mir
+            .locals
+            .get(src_local)
+            .map_or(false, |decl| {
+                self.semantic().type_properties_of(decl.ty).is_drop
+            });
+        if !source_owns {
+            return;
+        }
+        self.consumed_owned_temps.insert(src_local);
     }
 
     /// AO-CAPABILITY-AT-LOWERING-01 (#88): record that this producer stops at
@@ -4905,6 +4965,8 @@ impl ArenaToMir {
 
         self.scoped_drop_locals.clear();
 
+        self.consumed_owned_temps.clear();
+
         self.function_counter += 1;
         self.current_function_id = self.function_counter;
         self.scope_id_counter += 1;
@@ -5068,6 +5130,8 @@ impl ArenaToMir {
         self.scope_local_stack = vec![Vec::new()];
 
         self.scoped_drop_locals.clear();
+
+        self.consumed_owned_temps.clear();
 
         self.function_counter += 1;
         self.current_function_id = self.function_counter;
@@ -5789,6 +5853,10 @@ impl ArenaToMir {
                         arena, mir, semantic, *value, rhs, block, stmt_idx, false,
                     ),
                 };
+
+                // The binding owns the value even when the transfer stayed a
+                // `Copy` of an anonymous owned temp (e.g. text concatenation).
+                self.consume_anonymous_owned_temp(&rhs, local_id, first_temp_local, mir);
 
                 let b = mir.block_mut(block);
 
@@ -10153,6 +10221,10 @@ impl ArenaToMir {
 
                 let saved_next_local_id = self.next_local_id;
 
+                // Closure lowering restarts local ids at 0; outer consumed-temp
+                // exclusions must not leak into the closure's own local table.
+                let saved_consumed_owned_temps = std::mem::take(&mut self.consumed_owned_temps);
+
                 self.next_local_id = 0;
 
                 for (cap_name, _cap_mode, cap_type_id) in &captures {
@@ -10288,6 +10360,8 @@ impl ArenaToMir {
                 self.scope_id_stack = saved_scope_id_stack;
 
                 self.next_local_id = saved_next_local_id;
+
+                self.consumed_owned_temps = saved_consumed_owned_temps;
 
                 (
                     Operand::Constant(self.number_type(), Constant::String(closure_name)),

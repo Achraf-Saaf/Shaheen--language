@@ -4072,6 +4072,24 @@ impl SemanticArena {
                     .unwrap_or(ArenaTypeKind::Unknown);
                 self.types_compatible(&a_inner, &b_inner)
             }
+            // P2/S3: raw pointer annotations resolve to `Pointer(Byte)` while
+            // builtin pointer results use `Pointer(Unknown)` (see
+            // `resolve_pointer_annotation` / `builtin_return_type_id`). Recurse
+            // into the pointee: `Unknown` stays compatible with everything
+            // (Arena `AO-P2-S3-FILES-OS-DEFECT-01-POINTER-ANNOTATION`).
+            (ArenaTypeKind::Pointer(a), ArenaTypeKind::Pointer(b)) => {
+                let a_inner = self
+                    .types
+                    .get(a.0)
+                    .cloned()
+                    .unwrap_or(ArenaTypeKind::Unknown);
+                let b_inner = self
+                    .types
+                    .get(b.0)
+                    .cloned()
+                    .unwrap_or(ArenaTypeKind::Unknown);
+                self.types_compatible(&a_inner, &b_inner)
+            }
             // G9 (F04): Array structural compatibility (recursive element matching & size semantics)
             (ArenaTypeKind::Array(a_elem, a_size), ArenaTypeKind::Array(b_elem, b_size)) => {
                 let a_inner = self
@@ -8458,6 +8476,7 @@ impl SemanticArena {
             ArenaTypeKind::Char => "حرف".to_string(),
             ArenaTypeKind::Byte => "بايت".to_string(),
             ArenaTypeKind::Str => "نص".to_string(),
+            ArenaTypeKind::Pointer(_) => "مؤشر".to_string(),
             ArenaTypeKind::Void => "خلاء".to_string(),
             ArenaTypeKind::Struct(sym, _) => self.pool_str(*sym).to_string(),
             ArenaTypeKind::Enum(sym, _) => self.pool_str(*sym).to_string(),

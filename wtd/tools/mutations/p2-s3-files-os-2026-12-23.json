@@ -1,0 +1,180 @@
+{
+  "schema": 1,
+  "slice": "p2-s3-files-os-2026-12-23",
+  "comment": "P2/S3: files/paths/Windows OS controls. Mutations target shahin_file_open modes, append mode, read_line newline stripping, nested shahin_dir_create, shahin_file_size byte count, shahin_argv indexing, shahin_env_get missing-key empty text in runtime.c, Arena pointer-pointer compatibility in semantic_arena.rs (AO-P2-S3-FILES-OS-DEFECT-01), and consumed anonymous temp drop exclusion in arena_to_mir.rs (AO-P2-S3-FILES-OS-DEFECT-02). Each mutation is killed by registered S3 controls; restores must be byte-identical.",
+  "mutations": [
+    {
+      "name": "p2s3-file-open-mode-one-read",
+      "file": "src/qamar/runtime.c",
+      "find": "        case 1: m = \"wb\"; break;",
+      "replace": "        case 1: m = \"rb\"; break;",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s3_files_os_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s3_file_handles_lifecycle_modes_and_token_semantics"
+      ],
+      "note": "Opens write mode 1 as read-only; handle lifecycle control fails writing."
+    },
+    {
+      "name": "p2s3-file-open-append-truncates",
+      "file": "src/qamar/runtime.c",
+      "find": "        case 2: m = \"ab\"; break;",
+      "replace": "        case 2: m = \"wb\"; break;",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s3_files_os_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s3_file_handles_lifecycle_modes_and_token_semantics"
+      ],
+      "note": "Opens append mode 2 as truncating write; lifecycle control loses earlier lines."
+    },
+    {
+      "name": "p2s3-read-line-keeps-newline",
+      "file": "src/qamar/runtime.c",
+      "find": "        if (c == '\\n') break;\r\n        if (len + 1 >= cap) {",
+      "replace": "        if (c == '\\n') { if (len + 1 < cap) buf[len++] = (char)c; break; }\r\n        if (len + 1 >= cap) {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s3_files_os_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s3_roundtrip_utf8_arabic_dirs_files_both_routes"
+      ],
+      "note": "Retains the newline in read_line; roundtrip line control fails."
+    },
+    {
+      "name": "p2s3-dir-create-shallow",
+      "file": "src/qamar/runtime.c",
+      "find": "        if ((*s == '/' || *s == '\\\\') && s[-1] != ':') {",
+      "replace": "        if (0 && (*s == '/' || *s == '\\\\') && s[-1] != ':') {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s3_files_os_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s3_roundtrip_utf8_arabic_dirs_files_both_routes"
+      ],
+      "note": "Skips creating intermediate directory components; nested dir create fails."
+    },
+    {
+      "name": "p2s3-file-size-wrong-count",
+      "file": "src/qamar/runtime.c",
+      "find": "    return (size >= 0) ? size : -1;",
+      "replace": "    return (size >= 0) ? size - 1 : -1;",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s3_files_os_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s3_roundtrip_utf8_arabic_dirs_files_both_routes",
+        "p2_s3_file_size_bytes_vs_text_length_codepoints"
+      ],
+      "note": "Reports one byte fewer in shahin_file_size; byte-size controls fail."
+    },
+    {
+      "name": "p2s3-argv-off-by-one",
+      "file": "src/qamar/runtime.c",
+      "find": "    char* out = (index < (int64_t)argc) ? shahin_wide_to_utf8_alloc(argv[index]) : shahin_strdup(\"\");",
+      "replace": "    char* out = (index < (int64_t)argc) ? shahin_wide_to_utf8_alloc(argv[index > 0 ? index - 1 : 0]) : shahin_strdup(\"\");",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s3_files_os_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s3_args_utf8_argv_and_argc"
+      ],
+      "note": "Returns the previous argument for positive indices; argv control fails."
+    },
+    {
+      "name": "p2s3-env-get-missing-nonempty",
+      "file": "src/qamar/runtime.c",
+      "find": "        return shahin_strdup(\"\");\r\n    }\r\n    wchar_t* wval = (wchar_t*)malloc((size_t)needed * sizeof(wchar_t));",
+      "replace": "        return shahin_strdup(\"x\");\r\n    }\r\n    wchar_t* wval = (wchar_t*)malloc((size_t)needed * sizeof(wchar_t));",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s3_files_os_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s3_env_utf8_get_set_remove"
+      ],
+      "note": "Missing environment variables return non-empty text instead of empty; env control fails."
+    },
+    {
+      "name": "p2s3-pointer-annotation-compat-reverted",
+      "file": "src/semantic_arena.rs",
+      "find": "            (ArenaTypeKind::Pointer(a), ArenaTypeKind::Pointer(b)) => {\r\n                let a_inner = self\r\n                    .types\r\n                    .get(a.0)\r\n                    .cloned()\r\n                    .unwrap_or(ArenaTypeKind::Unknown);\r\n                let b_inner = self\r\n                    .types\r\n                    .get(b.0)\r\n                    .cloned()\r\n                    .unwrap_or(ArenaTypeKind::Unknown);\r\n                self.types_compatible(&a_inner, &b_inner)\r\n            }\r\n",
+      "replace": "            (ArenaTypeKind::Pointer(a), ArenaTypeKind::Pointer(b)) => {\r\n                let _ = (a, b);\r\n                false\r\n            }\r\n",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s3_files_os_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s3_pointer_annotation_with_file_apis"
+      ],
+      "note": "Reverts pointer-pointer compatibility (defect 01); typed pointer annotation compile fails on Arena."
+    },
+    {
+      "name": "p2s3-temp-drop-exclusion-reverted",
+      "file": "src/arena_to_mir.rs",
+      "find": "        self.consumed_owned_temps.insert(src_local);",
+      "replace": "        let _ = src_local;",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s3_files_os_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s3_concat_bound_text_local_survives_scope_sweep",
+        "p2_s3_arena_temp_ownership_mir_drop_evidence"
+      ],
+      "note": "Reverts consumed anonymous temp drop exclusion (defect 02); concat binding double-drop crash returns."
+    }
+  ]
+}
