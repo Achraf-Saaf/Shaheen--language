@@ -66,3 +66,33 @@ fn rejected_types_fail_single_diagnostic_on_both_routes() {
         }
     }
 }
+
+#[test]
+fn unsupported_type_produces_diagnostic_and_no_executable() {
+    let source = "خارجي \"sym\" دالة ف(أ: منطقي) -> عدد\n";
+    for arena in [false, true] {
+        let dir = tempfile::tempdir().expect("workspace");
+        let source_path = dir.path().join("main.sha");
+        std::fs::write(&source_path, source).expect("write source");
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_shahin"));
+        cmd.arg(&source_path).current_dir(dir.path());
+        if arena {
+            cmd.arg("--arena");
+        }
+        let out = cmd.output().expect("run shahin");
+        assert_ne!(out.status.code(), Some(0), "must fail (arena={arena})");
+        assert!(
+            !dir.path().join("output.exe").exists(),
+            "no executable (arena={arena})"
+        );
+        let combined = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            combined.contains("غير مدعوم"),
+            "diagnostic expected (arena={arena}):\n{combined}"
+        );
+    }
+}
