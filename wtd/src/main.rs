@@ -128,7 +128,7 @@ use mir_to_ir::generate_ir_from_mir;
 
 use parser::Parser;
 
-use qamar::{compile_to_exe, run_exe};
+use qamar::{compile_to_exe, compile_to_exe_with_links, run_exe};
 
 use semantic::SemanticAnalyzer;
 
@@ -260,12 +260,29 @@ fn validate_pkg_tail(sub: &str, tail: &[String]) -> Result<(), String> {
         }
         "build" | "test" => {
             let mut route: Option<&String> = None;
-            for token in tail {
-                if token.as_str() == "--arena" || token.as_str() == "--legacy" {
+            let mut i = 0;
+            while i < tail.len() {
+                let token = tail[i].as_str();
+                if token == "--arena" || token == "--legacy" {
                     if route.is_some() {
                         return Err(format!("multiple route flags for --pkg {sub}"));
                     }
-                    route = Some(token);
+                    route = Some(&tail[i]);
+                    i += 1;
+                } else if token == "--link-lib" || token == "--link-dir" {
+                    if i + 1 >= tail.len() {
+                        return Err(format!("{token} requires a value"));
+                    }
+                    let val = &tail[i + 1];
+                    if val.is_empty() || val.starts_with('-') {
+                        return Err(format!("invalid {token} value '{val}'"));
+                    }
+                    if token == "--link-lib"
+                        && (val.contains(char::is_whitespace))
+                    {
+                        return Err(format!("invalid {token} value '{val}'"));
+                    }
+                    i += 2;
                 } else {
                     return Err(format!("unknown argument '{token}' for --pkg {sub}"));
                 }
@@ -372,6 +389,20 @@ fn validate_cli_args(args: &[String]) -> Result<(), String> {
                 let _ = required_cli_value(args, index, flag)?;
                 index += 2;
             }
+            "--link-lib" => {
+                let raw = required_cli_value(args, index, flag)?;
+                if raw.is_empty() || raw.starts_with('-') || raw.contains(char::is_whitespace) {
+                    return Err(format!("invalid --link-lib value '{raw}'"));
+                }
+                index += 2;
+            }
+            "--link-dir" => {
+                let raw = required_cli_value(args, index, flag)?;
+                if raw.is_empty() || raw.starts_with('-') {
+                    return Err(format!("invalid --link-dir value '{raw}'"));
+                }
+                index += 2;
+            }
             "--iterations" | "--corpus" => {
                 let raw = required_cli_value(args, index, flag)?;
                 let count = raw
@@ -420,6 +451,55 @@ fn real_main() {
         eprintln!("error: {error}");
         eprintln!("Try 'shahin --help' for usage.");
         std::process::exit(2);
+    }
+
+    // Collect link options (F1 1.4) early so they can be propagated.
+    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let mut link_libs: Vec<String> = Vec::new();
+    let mut link_dirs: Vec<String> = Vec::new();
+    {
+        let mut i = 1usize;
+        while i < raw_args.len() {
+            match raw_args[i].as_str() {
+                "--link-lib" => {
+                    if i + 1 < raw_args.len() {
+                        link_libs.push(raw_args[i + 1].clone());
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
+                "--link-dir" => {
+                    if i + 1 < raw_args.len() {
+                        let val = &raw_args[i + 1];
+                        let resolved = if std::path::Path::new(val).is_absolute() {
+                            val.clone()
+                        } else {
+                            cwd.join(val).to_string_lossy().to_string()
+                        };
+                        link_dirs.push(resolved);
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
+                _ => i += 1,
+            }
+        }
+    }
+    // Resolve relative file-path link libs to absolute.
+    for lib in link_libs.iter_mut() {
+        let lower = lib.to_lowercase();
+        let is_file = lib.contains('/')
+            || lib.contains('\\')
+            || lower.ends_with(".a")
+            || lower.ends_with(".lib")
+            || lower.ends_with(".o")
+            || lower.ends_with(".dll")
+            || lower.ends_with(".def");
+        if is_file && !std::path::Path::new(lib).is_absolute() {
+            *lib = cwd.join(&*lib).to_string_lossy().to_string();
+        }
     }
 
     // Handle --pkg subcommand (P2/S4 local package manager)
@@ -524,6 +604,12 @@ fn real_main() {
                     if let Some(flag) = route_flag.as_deref() {
                         cmd.arg(flag);
                     }
+                    for dir in &link_dirs {
+                        cmd.arg("--link-dir").arg(dir);
+                    }
+                    for lib in &link_libs {
+                        cmd.arg("--link-lib").arg(lib);
+                    }
                     let status = cmd
                         .arg(&entry)
                         .current_dir(&cwd)
@@ -550,6 +636,12 @@ fn real_main() {
                         let mut cmd = std::process::Command::new(&exe);
                         if let Some(flag) = route_flag.as_deref() {
                             cmd.arg(flag);
+                        }
+                        for dir in &link_dirs {
+                            cmd.arg("--link-dir").arg(dir);
+                        }
+                        for lib in &link_libs {
+                            cmd.arg("--link-lib").arg(lib);
                         }
                         let status = cmd
                             .arg(test_file)
@@ -2689,7 +2781,7 @@ fn real_main() {
 
         let compile_sw = Stopwatch::start();
 
-        match compile_to_exe(&ir_code, exe_path, true) {
+        match compile_to_exe_with_links(&ir_code, exe_path, true, &link_libs, &link_dirs) {
             Ok(_) => {
                 metrics.timers.llvm_compile_ms = compile_sw.elapsed_ms();
 
@@ -3423,7 +3515,7 @@ fn real_main() {
 
     let compile_sw = Stopwatch::start();
 
-    match compile_to_exe(&ir_code, exe_path, true) {
+    match compile_to_exe_with_links(&ir_code, exe_path, true, &link_libs, &link_dirs) {
         Ok(_) => {
             metrics.timers.llvm_compile_ms = compile_sw.elapsed_ms();
 

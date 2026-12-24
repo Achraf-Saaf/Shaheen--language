@@ -506,6 +506,16 @@ pub fn format_undefined_report(findings: &[UndefinedRef]) -> String {
 ///
 /// This uses Clang for compiling LLVM IR and MinGW for linking
 pub fn compile_to_exe(ir_code: &str, output_path: &str, optimize: bool) -> Result<(), String> {
+    compile_to_exe_with_links(ir_code, output_path, optimize, &[], &[])
+}
+
+pub fn compile_to_exe_with_links(
+    ir_code: &str,
+    output_path: &str,
+    optimize: bool,
+    link_libs: &[String],
+    link_dirs: &[String],
+) -> Result<(), String> {
     // On Windows the executable must carry the .exe extension; on Linux it must
     // not. Callers may pass either "output" or "output.exe"; normalize here so
     // the produced file name matches the platform.
@@ -676,6 +686,26 @@ pub fn compile_to_exe(ir_code: &str, output_path: &str, optimize: bool) -> Resul
         .arg("-luser32")
         .arg("-lshell32")
         .arg("-lws2_32");
+
+    // User link inputs (F1 1.4): search dirs first, then libs, in order.
+    for dir in link_dirs {
+        link_cmd.arg("-L").arg(dir);
+    }
+    for lib in link_libs {
+        let lower = lib.to_lowercase();
+        let is_file = lib.contains('/')
+            || lib.contains('\\')
+            || lower.ends_with(".a")
+            || lower.ends_with(".lib")
+            || lower.ends_with(".o")
+            || lower.ends_with(".dll")
+            || lower.ends_with(".def");
+        if is_file {
+            link_cmd.arg(lib);
+        } else {
+            link_cmd.arg(format!("-l{}", lib));
+        }
+    }
 
     if optimize {
         link_cmd.arg("-O2");

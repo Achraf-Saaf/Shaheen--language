@@ -13,6 +13,7 @@ pub use safety::EscapeAnalyzer;
 pub use utils::NameSanitizer;
 
 pub use compile::compile_to_exe;
+pub use compile::compile_to_exe_with_links;
 pub use compile::run_exe;
 
 // Re-export text-based IR generator
