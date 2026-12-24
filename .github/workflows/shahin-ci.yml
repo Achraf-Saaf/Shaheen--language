@@ -134,8 +134,10 @@ jobs:
           set -o pipefail
           source ./setup_env.sh
           set -euo pipefail
-          other_tests=$(ls tests/*.rs | xargs -n1 basename -s .rs | grep -vxE 'p2_real_programs_e2e|p3_http_concurrency_fmt_e2e|p3_net_sync_e2e|e2e_execution_sweep|ownership_gate_e2e_halt')
-          cargo test --lib --bins $(for t in $other_tests; do printf -- '--test %s ' "$t"; done) --no-fail-fast -- --skip fuzz_ten_million_programs_no_ice 2>&1 | tee test-all.log
+          mapfile -t integration_tests < <(cargo metadata --format-version 1 --no-deps 2>/dev/null | python -c "import json,sys; d=json.load(sys.stdin); e2e={'p2_real_programs_e2e','p3_http_concurrency_fmt_e2e','p3_net_sync_e2e','e2e_execution_sweep','ownership_gate_e2e_halt'}; sys.stdout.buffer.write(('\n'.join(t['name'] for p in d['packages'] if p['name']=='shahin' for t in p['targets'] if t['kind']==['test'] and t['name'] not in e2e)+'\n').encode())")
+          test_args=(--lib --bins)
+          for t in "${integration_tests[@]}"; do test_args+=(--test "$t"); done
+          cargo test "${test_args[@]}" --no-fail-fast -- --skip fuzz_ten_million_programs_no_ice 2>&1 | tee test-all.log
 
       - name: Run ownership/security master gate
         run: |
