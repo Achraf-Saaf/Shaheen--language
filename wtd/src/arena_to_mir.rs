@@ -8610,10 +8610,13 @@ impl ArenaToMir {
                                 if displayable {
                                     Operand::Constant(self.number_type(), Constant::Int(-1))
                                 } else {
-                                                                let runtime_name =
-                                crate::ast_to_mir::builtin_runtime_name_exact(&fn_str)
-                                    .map(|s| s.to_string())
-                                    .unwrap_or_else(|| crate::ast_to_mir::get_c_runtime_name(&fn_str));
+                                                                let runtime_name = if let Some(cs) = semantic.c_symbol_for(*name) {
+                                    semantic.pool().get(cs).to_string()
+                                } else {
+                                    crate::ast_to_mir::builtin_runtime_name_exact(&fn_str)
+                                        .map(|s| s.to_string())
+                                        .unwrap_or_else(|| crate::ast_to_mir::get_c_runtime_name(&fn_str))
+                                };
 
                                     Operand::Constant(
                                         self.number_type(),
@@ -8622,10 +8625,13 @@ impl ArenaToMir {
                                 }
                             }
                         } else {
-                            let runtime_name =
-                                crate::ast_to_mir::builtin_runtime_name_exact(&fn_str)
-                                    .map(|s| s.to_string())
-                                    .unwrap_or_else(|| crate::ast_to_mir::get_c_runtime_name(&fn_str));
+                            let runtime_name = if let Some(cs) = semantic.c_symbol_for(*name) {
+                                    semantic.pool().get(cs).to_string()
+                                } else {
+                                    crate::ast_to_mir::builtin_runtime_name_exact(&fn_str)
+                                        .map(|s| s.to_string())
+                                        .unwrap_or_else(|| crate::ast_to_mir::get_c_runtime_name(&fn_str))
+                                };
 
                             Operand::Constant(self.number_type(), Constant::String(runtime_name))
                         }

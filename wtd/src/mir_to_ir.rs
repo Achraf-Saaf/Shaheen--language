@@ -348,6 +348,9 @@ impl<'a> MirToIr<'a> {
 
         self.add_std_functions();
 
+        // F1: emit `declare` for each referenced C-bound extern symbol.
+        self.add_c_extern_declarations();
+
         self.add_memory_api_declarations(functions);
         self.add_b31_runtime_declarations(functions);
 
@@ -462,6 +465,35 @@ impl<'a> MirToIr<'a> {
         self.local_types.clear();
         self.local_shahin_types.clear();
         self.param_locals.clear();
+    }
+
+    /// F1: emit `declare` for each C-bound extern symbol registered in the
+    /// SemanticArena, using its closed C ABI signature.
+    fn add_c_extern_declarations(&mut self) {
+        let mut decls: Vec<(String, Vec<crate::semantic::ShahinType>, crate::semantic::ShahinType)> =
+            Vec::new();
+        for (sym, sig) in self.type_arena.iter_function_registry() {
+            if let Some(cs) = self.type_arena.c_symbol_for(*sym) {
+                let c_name = self.type_arena.pool().get(cs).to_string();
+                let param_types: Vec<crate::semantic::ShahinType> = sig
+                    .param_types
+                    .iter()
+                    .map(|tid| self.type_arena.type_id_to_shahin_type(*tid))
+                    .collect();
+                let ret_type = self.type_arena.type_id_to_shahin_type(sig.return_type);
+                decls.push((c_name, param_types, ret_type));
+            }
+        }
+        let mut emitted: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for (name, params, ret) in decls {
+            if !emitted.insert(name.clone()) {
+                continue;
+            }
+            let ret_ir = self.shahin_type_to_ir(&ret);
+            let param_ir: Vec<String> = params.iter().map(|p| self.shahin_type_to_ir(p)).collect();
+            self.ir_lines
+                .push(format!("declare {} @{}({})", ret_ir, name, param_ir.join(", ")));
+        }
     }
 
     /// Add standard library function declarations
@@ -7456,6 +7488,9 @@ impl<'a> MirToIr<'a> {
                     } else if fn_name.contains("645x635x641x648x641x647_x627x636x641") {
                         // This is "مصفوفة_اضف" sanitized.
                         "shahin_array_push".to_string()
+                    } else if self.type_arena.is_c_extern_symbol(fn_name) {
+                        // F1: C-bound extern symbol — use verbatim, no sanitization.
+                        fn_name.to_string()
                     } else {
                         // MIR producers may pass a raw Arabic generic instance
                         // name (e.g. جمع__ad_ad). Normalize it at the LLVM

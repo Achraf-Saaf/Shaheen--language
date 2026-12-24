@@ -2381,13 +2381,22 @@ fn real_main() {
             std::collections::HashMap::new();
 
         for (sym, sig) in sema.iter_function_registry() {
-            let name = sema.pool().get(*sym).to_string();
+            let shahin_name = sema.pool().get(*sym).to_string();
 
             let ret_type = sema.type_id_to_shahin_type(sig.return_type);
 
-            arena_fn_ret_types.insert(name.clone(), ret_type.clone());
+            // F1: key return-type/void maps by the C symbol for C-bound externs.
+            let key_name = sema
+                .c_symbol_for(*sym)
+                .map(|cs| sema.pool().get(cs).to_string())
+                .unwrap_or_else(|| shahin_name.clone());
 
-            arena_fn_ret_types.insert(format!("@{}", name), ret_type);
+            arena_fn_ret_types.insert(key_name.clone(), ret_type.clone());
+            arena_fn_ret_types.insert(format!("@{}", key_name), ret_type.clone());
+
+            // Keep a Shahin-name alias for any lookup that still uses it.
+            arena_fn_ret_types.insert(shahin_name.clone(), ret_type.clone());
+            arena_fn_ret_types.insert(format!("@{}", shahin_name), ret_type);
         }
 
         println!();

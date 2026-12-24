@@ -860,6 +860,28 @@ impl SemanticArena {
         &self.pool
     }
 
+    /// F1: register a C-bound extern symbol mapping (Shahin name -> C symbol).
+    pub fn register_c_extern_symbol(&mut self, name: SymbolId, c_symbol: SymbolId) {
+        self.c_extern_symbols.insert(name, c_symbol);
+    }
+
+    /// F1: look up the C symbol for a Shahin function name, if any.
+    pub fn c_symbol_for(&self, name: SymbolId) -> Option<SymbolId> {
+        self.c_extern_symbols.get(&name).copied()
+    }
+
+    /// F1: number of registered C-bound extern symbols.
+    pub fn c_extern_symbols_len(&self) -> usize {
+        self.c_extern_symbols.len()
+    }
+
+    /// F1: is `s` one of the registered C-bound extern symbols?
+    pub fn is_c_extern_symbol(&self, s: &str) -> bool {
+        self.c_extern_symbols
+            .values()
+            .any(|cs| self.pool.get(*cs) == s)
+    }
+
     pub fn pool_mut(&mut self) -> &mut InternPool {
         &mut self.pool
     }

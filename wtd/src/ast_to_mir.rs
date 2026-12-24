@@ -1076,8 +1076,19 @@ impl<'a> AstToMir<'a> {
                     // Defaulting to Number produced `call i64 @shahin_free`
                     // against `declare void @shahin_free`.
                     .unwrap_or(ShahinType::Void);
-                let ir_name = crate::ast_to_mir::get_c_runtime_name(&extern_stmt.name.value);
-                self.function_return_types.insert(ir_name, ret_type);
+                let ir_name = self
+                    .semantic
+                    .pool()
+                    .lookup(&extern_stmt.name.value)
+                    .and_then(|sid| self.semantic.c_symbol_for(sid))
+                    .map(|cs| self.semantic.pool().get(cs).to_string())
+                    .unwrap_or_else(|| crate::ast_to_mir::get_c_runtime_name(&extern_stmt.name.value));
+                self.function_return_types.insert(ir_name.clone(), ret_type.clone());
+                // Keep a Shahin-name alias for any lookup that still uses it.
+                if ir_name != extern_stmt.name.value {
+                    self.function_return_types
+                        .insert(extern_stmt.name.value.clone(), ret_type);
+                }
                 self.known_extern_functions
                     .insert(extern_stmt.name.value.clone());
             } else if any.downcast_ref::<VarStatement>().is_some()
@@ -1542,7 +1553,13 @@ impl<'a> AstToMir<'a> {
         let any = expr.as_any();
         if let Some(call) = any.downcast_ref::<CallExpression>() {
             if let Some(ident) = call.function.as_any().downcast_ref::<Identifier>() {
-                let func_name = get_c_runtime_name(&ident.value);
+                let func_name = self
+                    .semantic
+                    .pool()
+                    .lookup(&ident.value)
+                    .and_then(|sid| self.semantic.c_symbol_for(sid))
+                    .map(|cs| self.semantic.pool().get(cs).to_string())
+                    .unwrap_or_else(|| get_c_runtime_name(&ident.value));
                 if let Some(return_type) = self.function_return_types.get(&func_name) {
                     return !matches!(return_type, ShahinType::Void);
                 }
@@ -10423,7 +10440,13 @@ impl<'a> AstToMir<'a> {
         {
             let name = &ident.value;
             // Map Arabic function names to their C runtime equivalents
-            let ir_name = get_c_runtime_name(name);
+            let ir_name = self
+                .semantic
+                .pool()
+                .lookup(name)
+                .and_then(|sid| self.semantic.c_symbol_for(sid))
+                .map(|cs| self.semantic.pool().get(cs).to_string())
+                .unwrap_or_else(|| get_c_runtime_name(name));
             ir_name
         } else {
             // Fallback: lower the expression and use the result

@@ -6192,8 +6192,16 @@ impl SemanticAnalyzer {
                 return;
             }
             // Register the C symbol for lowering.
+            let c_sym_str = stmt.c_symbol.clone().unwrap();
             self.c_extern_symbols
-                .insert(func_name.clone(), stmt.c_symbol.clone().unwrap());
+                .insert(func_name.clone(), c_sym_str.clone());
+            // Mirror into the SemanticArena so the Arena route and IR backend
+            // see the same mapping.
+            self.with_arena_mut(|arena| {
+                let name_sym = arena.pool_mut().intern(&func_name);
+                let c_sym = arena.pool_mut().intern(&c_sym_str);
+                arena.register_c_extern_symbol(name_sym, c_sym);
+            });
         }
 
         self.verify_extern_runtime_abi(
@@ -6205,6 +6213,10 @@ impl SemanticAnalyzer {
 
         // Store the function return type for MIR-to-IR conversion
         self.add_function_return_type(func_name.clone(), ret_type.clone());
+
+        // Register in the SemanticArena (and pending buffer) so the IR backend
+        // can emit a `declare` for this extern (including C-bound symbols).
+        self.add_function(func_name.clone(), param_types.clone(), ret_type.clone());
 
         let func_type = ShahinType::UnsafeFunction(param_types, Box::new(ret_type));
         let func_type_str = format!("{}", func_type); // Clone for printing
