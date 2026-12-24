@@ -1162,7 +1162,7 @@ fn check_golden(ctx: &CertificationContext) -> CheckResult {
             Category::Golden,
             "golden/certification programs mismatched",
             format!(
-                "{} tests passed; see `cargo test --test certification`",
+                "{} tests passed; see `cargo test --test certification_tests`",
                 passed
             ),
         )

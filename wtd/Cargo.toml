@@ -88,7 +88,7 @@ path = "tests/lang_validation/mod.rs"
 
 
 [[test]]
-name = "certification"
+name = "certification_tests"
 path = "tests/certification_tests.rs"
 
 [[test]]
