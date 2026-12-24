@@ -7,6 +7,7 @@ name: Shahin CI
 # Do not copy this file into wtd/.github/workflows: that copy never runs.
 
 on:
+  workflow_dispatch:
   push:
   pull_request:
   schedule:
