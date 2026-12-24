@@ -1270,12 +1270,13 @@ impl SemanticArena {
                     // F1 (1.2): validate closed C ABI type set for C-bound externs.
                     if let Some(cs) = c_symbol {
                         if !self.validate_c_abi_types(arena, params, *return_type) {
-                            self.error(
+                            self.error_coded(
                                 format!(
                                     "نوع C ABI غير مدعوم في الدالة الخارجية '{}'",
                                     self.pool_str(*name)
                                 ),
                                 Some(stmt),
+                                crate::diagnostic::error_codes::SEM_TYPE_MISMATCH,
                             );
                         } else {
                             self.c_extern_symbols.insert(*name, *cs);
