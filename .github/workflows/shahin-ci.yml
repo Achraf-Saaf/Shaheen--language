@@ -25,7 +25,7 @@ jobs:
         working-directory: ${{ github.workspace }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Reject nested workflow files
         run: |
@@ -41,7 +41,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Setup Shahin toolchain
         uses: ./.github/actions/setup-shahin
@@ -83,7 +83,7 @@ jobs:
 
       - name: Upload failed test logs and artifacts
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: shahin-ci-failed-logs-compiler-quality
           path: |
@@ -107,7 +107,7 @@ jobs:
           - ownership_gate_e2e_halt
     steps:
       - name: Checkout
-        uses: actions/checkout@v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Setup Shahin toolchain
         uses: ./.github/actions/setup-shahin
@@ -123,7 +123,7 @@ jobs:
 
       - name: Upload failed test logs and artifacts
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: shahin-ci-failed-logs-e2e-${{ matrix.target }}
           path: |
@@ -139,7 +139,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Setup Shahin toolchain
         uses: ./.github/actions/setup-shahin
@@ -155,7 +155,7 @@ jobs:
 
       - name: Upload failed test logs and artifacts
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: shahin-ci-failed-logs-million-fuzz
           path: |
@@ -170,7 +170,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Download actionlint 1.7.12
         run: |
