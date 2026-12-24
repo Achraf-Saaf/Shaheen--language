@@ -11390,6 +11390,7 @@ mod tests {
             parameters: params.iter().map(|(p, _)| ident(p)).collect(),
             parameter_types: params.iter().map(|(_, t)| ident(t)).collect(),
             return_type: ret.map(ident),
+            c_symbol: None,
             is_inline: false,
             span: SourceSpan::default(),
         }

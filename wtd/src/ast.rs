@@ -736,6 +736,7 @@ pub struct ExternStatement {
     pub parameters: Vec<Identifier>,
     pub parameter_types: Vec<Identifier>,
     pub return_type: Option<Identifier>,
+    pub c_symbol: Option<String>,
     pub is_inline: bool, // ?????? ??? Inlining
     pub span: SourceSpan,
 }

@@ -346,10 +346,12 @@ fn convert_stmt(
                 span,
             })
         });
+        let c_symbol = s.c_symbol.as_ref().map(|sym| pool.intern(sym));
         arena.alloc(Node::ExternStatement {
             name,
             params,
             return_type,
+            c_symbol,
             span,
         })
     } else if let Some(s) = any.downcast_ref::<StructStatement>() {

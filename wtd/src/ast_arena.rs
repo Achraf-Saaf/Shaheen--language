@@ -144,6 +144,7 @@ pub enum Node {
         name: SymbolId,
         params: Vec<NodeId>,
         return_type: Option<NodeId>,
+        c_symbol: Option<SymbolId>,
         span: SpanId,
     },
 

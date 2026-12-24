@@ -1048,6 +1048,30 @@ impl<'a> Parser<'a> {
     fn parse_extern_statement(&mut self) -> Option<Box<dyn Statement>> {
         let token = self.cur_token.clone();
 
+        // Optional C-bound symbol: خارجي "symbol" ...
+        // binds the Shahin name to an exact C symbol (see F1 contract).
+        let mut c_symbol: Option<String> = None;
+        if let Token::StringLiteral(sym) = &self.peek_token {
+            let sym = sym.clone();
+            // C symbol must be a non-empty ASCII C identifier.
+            let mut chars = sym.chars();
+            let valid = match chars.next() {
+                Some(c) if c.is_ascii_alphabetic() || c == '_' => {
+                    chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+                }
+                _ => false,
+            };
+            if !valid {
+                self.push_error(format!(
+                    "خطأ: رمز C غير صالح في خارجي: {:?}",
+                    sym
+                ));
+                return None;
+            }
+            c_symbol = Some(sym);
+            self.next_token();
+        }
+
         // Optional 'Function' keyword: خارجي دالة اسم(...)
         if self.peek_token_is(Token::Function) {
             self.next_token();
@@ -1114,6 +1138,7 @@ impl<'a> Parser<'a> {
             parameters,
             parameter_types,
             return_type,
+            c_symbol,
             is_inline: false,
         }))
     }
