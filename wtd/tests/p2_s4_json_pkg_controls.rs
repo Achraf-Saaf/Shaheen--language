@@ -67,12 +67,7 @@ fn reject_only_program(inputs: &[&str]) -> String {
     src
 }
 
-fn compile_in_dir(
-    dir: &Path,
-    src_arg: &Path,
-    label: &str,
-    arena: bool,
-) -> Result<(Output, PathBuf), String> {
+fn compile_in_dir(dir: &Path, src_arg: &Path, label: &str, arena: bool) -> Result<PathBuf, String> {
     let mut cmd = Command::new(shahin_bin());
     if arena {
         cmd.arg("--arena");
@@ -82,10 +77,32 @@ fn compile_in_dir(
     let comp = cmd
         .output()
         .map_err(|e| format!("[{label}] invoke shahin compiler failed: {e}"))?;
-    Ok((comp, dir.join("output.exe")))
+    let stdout = String::from_utf8_lossy(&comp.stdout);
+    let stderr = String::from_utf8_lossy(&comp.stderr);
+    let exe = dir.join("output.exe");
+    if !(comp.status.success() && exe.exists()) {
+        return Err(format!(
+            "[{label}] compile failed (status={:?})
+STDOUT:
+{stdout}
+STDERR:
+{stderr}",
+            comp.status.code()
+        ));
+    }
+    if stderr.contains("MEMORY LEAK DETECTED") || stdout.contains("MEMORY LEAK DETECTED") {
+        return Err(format!(
+            "[{label}] leak reporter fired during compile
+STDOUT:
+{stdout}
+STDERR:
+{stderr}"
+        ));
+    }
+    Ok(exe)
 }
 
-fn try_run_compiled_exe(dir: &Path, exe: &Path, label: &str) -> Result<(String, String), String> {
+fn try_run_compiled_exe(dir: &Path, exe: &Path, label: &str) -> Result<String, String> {
     let run = Command::new(exe)
         .current_dir(dir)
         .output()
@@ -111,69 +128,29 @@ STDERR:
 {stderr}"
         ));
     }
-    Ok((stdout, stderr))
-}
-
-fn run_compiled_exe(dir: &Path, exe: &Path, label: &str) -> (String, String) {
-    try_run_compiled_exe(dir, exe, label).unwrap_or_else(|e| panic!("{e}"))
-}
-
-fn try_run_program_in_dir(
-    dir: &Path,
-    name: &str,
-    source: &str,
-    arena: bool,
-) -> Result<String, String> {
-    let src_path = dir.join(format!("{name}.sha"));
-    fs::write(&src_path, source).map_err(|e| format!("write .sha source failed: {e}"))?;
-    let label = format!("{name} arena={arena}");
-    let (comp, exe) = compile_in_dir(dir, &src_path, &label, arena)?;
-    let comp_stdout = String::from_utf8_lossy(&comp.stdout).into_owned();
-    let comp_stderr = String::from_utf8_lossy(&comp.stderr).into_owned();
-    if !(comp.status.success() && exe.exists()) {
-        return Err(format!(
-            "[{label}] compile failed (status={:?})
-STDOUT:
-{comp_stdout}
-STDERR:
-{comp_stderr}",
-            comp.status.code()
-        ));
-    }
-    if comp_stderr.contains("MEMORY LEAK DETECTED") || comp_stdout.contains("MEMORY LEAK DETECTED") {
-        return Err(format!(
-            "[{label}] leak reporter fired during compile
-STDOUT:
-{comp_stdout}
-STDERR:
-{comp_stderr}"
-        ));
-    }
-    let (stdout, _stderr) = try_run_compiled_exe(dir, &exe, &label)?;
-    let _ = fs::remove_file(&exe);
     Ok(stdout)
 }
 
+fn run_compiled_exe(dir: &Path, exe: &Path, label: &str) -> String {
+    try_run_compiled_exe(dir, exe, label).unwrap_or_else(|e| panic!("{e}"))
+}
+
 fn run_program_in_dir(dir: &Path, name: &str, source: &str, arena: bool) -> String {
-    try_run_program_in_dir(dir, name, source, arena).unwrap_or_else(|e| panic!("{e}"))
+    let src_path = dir.join(format!("{name}.sha"));
+    fs::write(&src_path, source).expect("write .sha source");
+    let label = format!("{name} arena={arena}");
+    let exe = compile_in_dir(dir, &src_path, &label, arena)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let stdout = run_compiled_exe(dir, &exe, &label);
+    let _ = fs::remove_file(&exe);
+    stdout
 }
 
 fn compile_and_run_existing(dir: &Path, source_rel: &str, arena: bool) -> String {
     let label = format!("{source_rel} arena={arena}");
-    let (comp, exe) = compile_in_dir(dir, Path::new(source_rel), &label, arena)
+    let exe = compile_in_dir(dir, Path::new(source_rel), &label, arena)
         .unwrap_or_else(|e| panic!("{e}"));
-    let comp_stdout = String::from_utf8_lossy(&comp.stdout).into_owned();
-    let comp_stderr = String::from_utf8_lossy(&comp.stderr).into_owned();
-    assert!(
-        comp.status.success() && exe.exists(),
-        "[{source_rel} arena={arena}] compile failed (status={:?})
-STDOUT:
-{comp_stdout}
-STDERR:
-{comp_stderr}",
-        comp.status.code()
-    );
-    let (stdout, _stderr) = run_compiled_exe(dir, &exe, &label);
+    let stdout = run_compiled_exe(dir, &exe, &label);
     let _ = fs::remove_file(&exe);
     stdout
 }
@@ -620,7 +597,7 @@ fn p2_s4_pkg_init_creates_and_refuses_overwrite_both_routes() {
         }
         let exe = dir.path().join("output.exe");
         assert!(exe.exists(), "output.exe missing for {args:?}");
-        let (run_out, _) = run_compiled_exe(dir.path(), &exe, "pkg init template");
+        let run_out = run_compiled_exe(dir.path(), &exe, "pkg init template");
         assert_eq!(run_out.lines().collect::<Vec<_>>(), vec!["مرحبا من شاهين"]);
         let _ = fs::remove_file(&exe);
     }
@@ -769,7 +746,7 @@ fn p2_s4_pkg_build_multifile_project_one_command_both_routes() {
         }
         let exe = dir.path().join("output.exe");
         assert!(exe.exists(), "output.exe missing after {args:?}");
-        let (run_out, _) = run_compiled_exe(dir.path(), &exe, "pkg multi build");
+        let run_out = run_compiled_exe(dir.path(), &exe, "pkg multi build");
         assert_eq!(
             run_out.lines().collect::<Vec<_>>(),
             vec!["42", "84"],
@@ -844,7 +821,7 @@ fn p2_s4_pkg_build_manifest_and_binary_entry_contract_both_routes() {
         }
         let exe = d3.path().join("output.exe");
         assert!(exe.exists());
-        let (run_out, _) = run_compiled_exe(d3.path(), &exe, "custom entry");
+        let run_out = run_compiled_exe(d3.path(), &exe, "custom entry");
         assert_eq!(run_out.lines().collect::<Vec<_>>(), vec!["CUSTOM_ENTRY"]);
         let _ = fs::remove_file(&exe);
     }
