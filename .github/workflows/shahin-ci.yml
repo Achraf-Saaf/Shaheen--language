@@ -40,86 +40,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4.2.2
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.100.1
-
-      - name: Record Rust toolchain version
-        id: rust-version
-        run: echo "version=$(rustc --version)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache cargo registry and target
-        uses: actions/cache@v4
+      - name: Setup Shahin toolchain
+        uses: ./.github/actions/setup-shahin
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            wtd/target
-          key: ${{ runner.os }}-shahin-cargo-${{ steps.rust-version.outputs.version }}-${{ hashFiles('wtd/Cargo.lock') }}
-
-      - name: Cache LLVM 18.1
-        uses: actions/cache@v4
-        with:
-          path: |
-            wtd/llvm-18.1.0.tar.xz
-            wtd/clang+llvm-18.1.0-x86_64-pc-windows-msvc
-          key: llvm-18.1.0-x86_64-pc-windows-msvc-d128c0f5f7831c77d549296a910fc9972407ff028b720fb628ffa837ed7ff04e
-
-      - name: Prepare LLVM 18.1
-        run: |
-          set -euo pipefail
-          LLVM_ARCHIVE=llvm-18.1.0.tar.xz
-          LLVM_DIR=clang+llvm-18.1.0-x86_64-pc-windows-msvc
-          LLVM_SHA256=d128c0f5f7831c77d549296a910fc9972407ff028b720fb628ffa837ed7ff04e
-          if [ ! -x "$LLVM_DIR/bin/lld-link.exe" ]; then
-            if [ ! -f "$LLVM_ARCHIVE" ]; then
-              curl -fL -o "$LLVM_ARCHIVE" https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.0/clang+llvm-18.1.0-x86_64-pc-windows-msvc.tar.xz
-            fi
-            echo "$LLVM_SHA256  $LLVM_ARCHIVE" | sha256sum -c -
-            rm -rf "$LLVM_DIR"
-            tar -xf "$LLVM_ARCHIVE"
-          fi
-          test -x "$LLVM_DIR/bin/lld-link.exe"
-          test -x "$LLVM_DIR/bin/llvm-mc.exe"
-          test -x "$LLVM_DIR/bin/llvm-lib.exe"
-
-      - name: Cache w64devkit 2.12.1
-        uses: actions/cache@v4
-        with:
-          path: |
-            wtd/w64devkit-x64-2.12.1.7z.exe
-            wtd/w64devkit
-          key: w64devkit-2.12.1-x86_64-pc-windows-4b83a2d99084cd47a63d7845cfcf6cb21423a2b941ef59f7b17d152d82e3333a
-
-      - name: Prepare w64devkit
-        run: |
-          set -euo pipefail
-          W64_ARCHIVE=w64devkit-x64-2.12.1.7z.exe
-          W64_SHA256=4b83a2d99084cd47a63d7845cfcf6cb21423a2b941ef59f7b17d152d82e3333a
-          if [ ! -x w64devkit/bin/gcc.exe ]; then
-            if [ ! -f "$W64_ARCHIVE" ]; then
-              curl -fL -o "$W64_ARCHIVE" https://github.com/skeeto/w64devkit/releases/download/v2.12.1/w64devkit-x64-2.12.1.7z.exe
-            fi
-            echo "$W64_SHA256  $W64_ARCHIVE" | sha256sum -c -
-            SEVEN_ZIP="$(command -v 7z || true)"
-            if [ -z "$SEVEN_ZIP" ] && [ -x "/c/Program Files/7-Zip/7z.exe" ]; then
-              SEVEN_ZIP="/c/Program Files/7-Zip/7z.exe"
-            fi
-            if [ -z "$SEVEN_ZIP" ]; then
-              echo "7-Zip not found, cannot extract $W64_ARCHIVE" >&2
-              exit 1
-            fi
-            rm -rf w64devkit
-            "$SEVEN_ZIP" x -y "$W64_ARCHIVE" >/dev/null
-          fi
-          test -x w64devkit/bin/gcc.exe
-
-      - name: Build debug compiler
-        run: |
-          set -o pipefail
-          test -f ./setup_env.sh
-          source ./setup_env.sh
-          set -euo pipefail
-          cargo build --bin shahin --locked
+          working-directory: wtd
 
       - name: Run fast certification
         run: |
@@ -182,86 +106,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4.2.2
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.100.1
-
-      - name: Record Rust toolchain version
-        id: rust-version
-        run: echo "version=$(rustc --version)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache cargo registry and target
-        uses: actions/cache@v4
+      - name: Setup Shahin toolchain
+        uses: ./.github/actions/setup-shahin
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            wtd/target
-          key: ${{ runner.os }}-shahin-cargo-${{ steps.rust-version.outputs.version }}-${{ hashFiles('wtd/Cargo.lock') }}
-
-      - name: Cache LLVM 18.1
-        uses: actions/cache@v4
-        with:
-          path: |
-            wtd/llvm-18.1.0.tar.xz
-            wtd/clang+llvm-18.1.0-x86_64-pc-windows-msvc
-          key: llvm-18.1.0-x86_64-pc-windows-msvc-d128c0f5f7831c77d549296a910fc9972407ff028b720fb628ffa837ed7ff04e
-
-      - name: Prepare LLVM 18.1
-        run: |
-          set -euo pipefail
-          LLVM_ARCHIVE=llvm-18.1.0.tar.xz
-          LLVM_DIR=clang+llvm-18.1.0-x86_64-pc-windows-msvc
-          LLVM_SHA256=d128c0f5f7831c77d549296a910fc9972407ff028b720fb628ffa837ed7ff04e
-          if [ ! -x "$LLVM_DIR/bin/lld-link.exe" ]; then
-            if [ ! -f "$LLVM_ARCHIVE" ]; then
-              curl -fL -o "$LLVM_ARCHIVE" https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.0/clang+llvm-18.1.0-x86_64-pc-windows-msvc.tar.xz
-            fi
-            echo "$LLVM_SHA256  $LLVM_ARCHIVE" | sha256sum -c -
-            rm -rf "$LLVM_DIR"
-            tar -xf "$LLVM_ARCHIVE"
-          fi
-          test -x "$LLVM_DIR/bin/lld-link.exe"
-          test -x "$LLVM_DIR/bin/llvm-mc.exe"
-          test -x "$LLVM_DIR/bin/llvm-lib.exe"
-
-      - name: Cache w64devkit 2.12.1
-        uses: actions/cache@v4
-        with:
-          path: |
-            wtd/w64devkit-x64-2.12.1.7z.exe
-            wtd/w64devkit
-          key: w64devkit-2.12.1-x86_64-pc-windows-4b83a2d99084cd47a63d7845cfcf6cb21423a2b941ef59f7b17d152d82e3333a
-
-      - name: Prepare w64devkit
-        run: |
-          set -euo pipefail
-          W64_ARCHIVE=w64devkit-x64-2.12.1.7z.exe
-          W64_SHA256=4b83a2d99084cd47a63d7845cfcf6cb21423a2b941ef59f7b17d152d82e3333a
-          if [ ! -x w64devkit/bin/gcc.exe ]; then
-            if [ ! -f "$W64_ARCHIVE" ]; then
-              curl -fL -o "$W64_ARCHIVE" https://github.com/skeeto/w64devkit/releases/download/v2.12.1/w64devkit-x64-2.12.1.7z.exe
-            fi
-            echo "$W64_SHA256  $W64_ARCHIVE" | sha256sum -c -
-            SEVEN_ZIP="$(command -v 7z || true)"
-            if [ -z "$SEVEN_ZIP" ] && [ -x "/c/Program Files/7-Zip/7z.exe" ]; then
-              SEVEN_ZIP="/c/Program Files/7-Zip/7z.exe"
-            fi
-            if [ -z "$SEVEN_ZIP" ]; then
-              echo "7-Zip not found, cannot extract $W64_ARCHIVE" >&2
-              exit 1
-            fi
-            rm -rf w64devkit
-            "$SEVEN_ZIP" x -y "$W64_ARCHIVE" >/dev/null
-          fi
-          test -x w64devkit/bin/gcc.exe
-
-      - name: Build debug compiler
-        run: |
-          set -o pipefail
-          test -f ./setup_env.sh
-          source ./setup_env.sh
-          set -euo pipefail
-          cargo build --bin shahin --locked
+          working-directory: wtd
 
       - name: Run e2e target
         run: |
@@ -290,86 +138,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4.2.2
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.100.1
-
-      - name: Record Rust toolchain version
-        id: rust-version
-        run: echo "version=$(rustc --version)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache cargo registry and target
-        uses: actions/cache@v4
+      - name: Setup Shahin toolchain
+        uses: ./.github/actions/setup-shahin
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            wtd/target
-          key: ${{ runner.os }}-shahin-cargo-${{ steps.rust-version.outputs.version }}-${{ hashFiles('wtd/Cargo.lock') }}
-
-      - name: Cache LLVM 18.1
-        uses: actions/cache@v4
-        with:
-          path: |
-            wtd/llvm-18.1.0.tar.xz
-            wtd/clang+llvm-18.1.0-x86_64-pc-windows-msvc
-          key: llvm-18.1.0-x86_64-pc-windows-msvc-d128c0f5f7831c77d549296a910fc9972407ff028b720fb628ffa837ed7ff04e
-
-      - name: Prepare LLVM 18.1
-        run: |
-          set -euo pipefail
-          LLVM_ARCHIVE=llvm-18.1.0.tar.xz
-          LLVM_DIR=clang+llvm-18.1.0-x86_64-pc-windows-msvc
-          LLVM_SHA256=d128c0f5f7831c77d549296a910fc9972407ff028b720fb628ffa837ed7ff04e
-          if [ ! -x "$LLVM_DIR/bin/lld-link.exe" ]; then
-            if [ ! -f "$LLVM_ARCHIVE" ]; then
-              curl -fL -o "$LLVM_ARCHIVE" https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.0/clang+llvm-18.1.0-x86_64-pc-windows-msvc.tar.xz
-            fi
-            echo "$LLVM_SHA256  $LLVM_ARCHIVE" | sha256sum -c -
-            rm -rf "$LLVM_DIR"
-            tar -xf "$LLVM_ARCHIVE"
-          fi
-          test -x "$LLVM_DIR/bin/lld-link.exe"
-          test -x "$LLVM_DIR/bin/llvm-mc.exe"
-          test -x "$LLVM_DIR/bin/llvm-lib.exe"
-
-      - name: Cache w64devkit 2.12.1
-        uses: actions/cache@v4
-        with:
-          path: |
-            wtd/w64devkit-x64-2.12.1.7z.exe
-            wtd/w64devkit
-          key: w64devkit-2.12.1-x86_64-pc-windows-4b83a2d99084cd47a63d7845cfcf6cb21423a2b941ef59f7b17d152d82e3333a
-
-      - name: Prepare w64devkit
-        run: |
-          set -euo pipefail
-          W64_ARCHIVE=w64devkit-x64-2.12.1.7z.exe
-          W64_SHA256=4b83a2d99084cd47a63d7845cfcf6cb21423a2b941ef59f7b17d152d82e3333a
-          if [ ! -x w64devkit/bin/gcc.exe ]; then
-            if [ ! -f "$W64_ARCHIVE" ]; then
-              curl -fL -o "$W64_ARCHIVE" https://github.com/skeeto/w64devkit/releases/download/v2.12.1/w64devkit-x64-2.12.1.7z.exe
-            fi
-            echo "$W64_SHA256  $W64_ARCHIVE" | sha256sum -c -
-            SEVEN_ZIP="$(command -v 7z || true)"
-            if [ -z "$SEVEN_ZIP" ] && [ -x "/c/Program Files/7-Zip/7z.exe" ]; then
-              SEVEN_ZIP="/c/Program Files/7-Zip/7z.exe"
-            fi
-            if [ -z "$SEVEN_ZIP" ]; then
-              echo "7-Zip not found, cannot extract $W64_ARCHIVE" >&2
-              exit 1
-            fi
-            rm -rf w64devkit
-            "$SEVEN_ZIP" x -y "$W64_ARCHIVE" >/dev/null
-          fi
-          test -x w64devkit/bin/gcc.exe
-
-      - name: Build debug compiler
-        run: |
-          set -o pipefail
-          test -f ./setup_env.sh
-          source ./setup_env.sh
-          set -euo pipefail
-          cargo build --bin shahin --locked
+          working-directory: wtd
 
       - name: Run million-program fuzz test
         run: |
