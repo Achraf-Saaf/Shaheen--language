@@ -80,6 +80,7 @@ jobs:
 
       - name: Runtime C compile smoke test
         run: |
+          set -euo pipefail
           gcc -std=gnu99 -D_GNU_SOURCE -c src/qamar/runtime.c -o /tmp/runtime.o
           printf 'int main(void){return 0;}' > /tmp/smoke_main.c
           gcc /tmp/smoke_main.c /tmp/runtime.o -o output -lpthread -lm
