@@ -35,7 +35,6 @@ Unverified steps:
 - No `cargo xtask certify --fast` run has completed on Linux.
 - No Linux CI job has passed end to end.
 - `src/qamar/runtime.c` and the hello program have not been compiled and linked on Linux.
-- The Linux smoke workflow (`.github/workflows/linux-smoke.yml`) is non-blocking and has not passed.
 
 Do not treat a green Windows job as proof that Linux works.
 
