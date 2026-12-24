@@ -41,6 +41,33 @@ jobs:
             exit 1
           fi
 
+  guard-self-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ github.workspace }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Create a nested workflow file
+        run: |
+          set -euo pipefail
+          mkdir -p wtd/.github/workflows
+          echo 'name: nested-self-test' > wtd/.github/workflows/nested-self-test.yml
+
+      - name: Guard must reject the nested file
+        run: |
+          set +e
+          files="$(find . -type f \( -name '*.yml' -o -name '*.yaml' \) -path '*/.github/workflows/*' ! -path './.github/workflows/*' ! -path './.git/*' ! -path '*/.git/*' ! -path '*/node_modules/*' -print 2>/dev/null)"
+          if [ -n "$files" ]; then
+            echo "Guard correctly detected the nested workflow:"
+            echo "$files"
+            exit 0
+          fi
+          echo "Guard failed to detect the nested workflow file." >&2
+          exit 1
+
   compiler-quality:
     runs-on: windows-latest
     steps:
