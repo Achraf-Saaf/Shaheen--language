@@ -1091,6 +1091,8 @@ pub struct SemanticAnalyzer {
     pub public_symbols: HashSet<String>,
     /// تجميع كل أسماء الدوال المكتشفة للتحقق من الملكية لاحقًا
     pub discovered_functions: Vec<String>,
+    /// F1: C-bound extern declarations: Shahin name -> exact C symbol.
+    pub c_extern_symbols: HashMap<String, String>,
 
     // ==================== نظام الـ Drop (Destructors) ====================
     // I11.0.5 Phase 4.4B.2.3: Removed custom_destructors - now stored in SemanticArena only
@@ -1409,6 +1411,7 @@ impl SemanticAnalyzer {
             imported_programs: Vec::new(),
             public_symbols: HashSet::new(),
             discovered_functions: Vec::new(),
+            c_extern_symbols: HashMap::new(),
         };
 
         // Register ownership signatures for ALL built-in functions
@@ -6160,6 +6163,39 @@ impl SemanticAnalyzer {
             ShahinType::Void
         };
 
+        // F1 (1.2): C-bound externs accept only the closed C ABI type set.
+        if stmt.c_symbol.is_some() {
+            let span = self.span_of(&stmt.span);
+            for (i, ty) in param_types.iter().enumerate() {
+                if !Self::is_c_abi_param_type(ty) {
+                    self.add_ownership_error(
+                        format!(
+                            "نوع C ABI غير مدعوم في المعامل {} للدالة الخارجية '{}'",
+                            i + 1,
+                            func_name
+                        ),
+                        error_codes::SEM_TYPE_MISMATCH,
+                        span,
+                    );
+                    return;
+                }
+            }
+            if !Self::is_c_abi_return_type(&ret_type) {
+                self.add_ownership_error(
+                    format!(
+                        "نوع C ABI غير مدعوم في نوع الإرجاع للدالة الخارجية '{}'",
+                        func_name
+                    ),
+                    error_codes::SEM_TYPE_MISMATCH,
+                    span,
+                );
+                return;
+            }
+            // Register the C symbol for lowering.
+            self.c_extern_symbols
+                .insert(func_name.clone(), stmt.c_symbol.clone().unwrap());
+        }
+
         self.verify_extern_runtime_abi(
             &stmt.name.value,
             &param_types,
@@ -6180,6 +6216,23 @@ impl SemanticAnalyzer {
         // spurious AlreadyDefined error (stdlib externs may be forward-referenced).
         self.current_scope().redefine(func_name.clone(), func_type);
 
+    }
+
+    /// F1 (1.2): closed C ABI type set for C-bound externs.
+    fn is_c_abi_param_type(ty: &ShahinType) -> bool {
+        matches!(
+            ty,
+            ShahinType::Number
+                | ShahinType::Int64
+                | ShahinType::Int32
+                | ShahinType::Float
+                | ShahinType::Float64
+                | ShahinType::Str
+        ) || matches!(ty, ShahinType::Pointer(_))
+    }
+
+    fn is_c_abi_return_type(ty: &ShahinType) -> bool {
+        Self::is_c_abi_param_type(ty) || matches!(ty, ShahinType::Void)
     }
 
     /// The LLVM ABI type a declared extern type promises.

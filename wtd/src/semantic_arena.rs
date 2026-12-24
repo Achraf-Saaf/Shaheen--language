@@ -724,6 +724,8 @@ pub struct SemanticArena {
     /// `UnsafeFunction`, so the only way to call it is through an explicit
     /// `غير_آمن` block (mirrors the legacy analyzer's unsafe boundary).
     unsafe_extern_symbols: HashSet<SymbolId>,
+    /// F1: C-bound extern declarations: Shahin name -> C symbol.
+    c_extern_symbols: HashMap<SymbolId, SymbolId>,
     /// `AO-STDLIB-UNSUPPORTED-BOUNDARY-01`: prelude names this build does not
     /// implement (declared `خارجي` in the loaded stdlib header, absent from
     /// `builtin_registry`). Populated by `set_stdlib_prelude`; a use of one is
@@ -843,6 +845,7 @@ impl SemanticArena {
             match_discriminant_stack: Vec::new(),
             invalid_bindings: HashSet::new(),
             unsafe_extern_symbols: HashSet::new(),
+            c_extern_symbols: HashMap::new(),
             unsupported_stdlib_names: HashSet::new(),
             stdlib_extern_decls: Vec::new(),
             unsafe_depth: 0,
@@ -1233,6 +1236,7 @@ impl SemanticArena {
                     name,
                     params,
                     return_type,
+                    c_symbol,
                     ..
                 } = arena.get(stmt)
                 {
@@ -1241,6 +1245,20 @@ impl SemanticArena {
                     self.unsafe_extern_symbols.insert(*name);
                     self.pre_register_ownership_signature(arena, *name, params);
                     self.declared_function_symbols.push(*name);
+                    // F1 (1.2): validate closed C ABI type set for C-bound externs.
+                    if let Some(cs) = c_symbol {
+                        if !self.validate_c_abi_types(arena, params, *return_type) {
+                            self.error(
+                                format!(
+                                    "نوع C ABI غير مدعوم في الدالة الخارجية '{}'",
+                                    self.pool_str(*name)
+                                ),
+                                Some(stmt),
+                            );
+                        } else {
+                            self.c_extern_symbols.insert(*name, *cs);
+                        }
+                    }
                     self.pre_register_function_signature(arena, *name, params, *return_type);
                 }
             }
@@ -1389,6 +1407,67 @@ impl SemanticArena {
             return_type: ret_tid,
         };
         self.function_registry.insert(name, sig);
+    }
+
+    /// F1 (1.2): validate the closed C ABI type set for a C-bound extern.
+    /// Returns true if all parameter and return types are allowed.
+    fn validate_c_abi_types(
+        &mut self,
+        arena: &Arena<Node>,
+        params: &[NodeId],
+        return_type: Option<NodeId>,
+    ) -> bool {
+        for &p in params {
+            let kind = match arena.get(p) {
+                Node::FunctionParameter {
+                    type_annotation: Some(t),
+                    ..
+                } => {
+                    if let Node::TypeAnnotation { name: tn, .. } = arena.get(*t) {
+                        let name_str = self.pool_str(*tn).to_string();
+                        self.resolve_reference_annotation(&name_str, None)
+                            .or_else(|| self.resolve_pointer_annotation(&name_str))
+                            .unwrap_or_else(|| self.resolve_named_type(*tn, Some(&self.pool)))
+                    } else {
+                        ArenaTypeKind::Unknown
+                    }
+                }
+                _ => ArenaTypeKind::Unknown,
+            };
+            if !Self::is_c_abi_param_kind(&kind) {
+                return false;
+            }
+        }
+        let ret_kind = match return_type {
+            Some(rt) => {
+                if let Node::TypeAnnotation { name: tn, .. } = arena.get(rt) {
+                    let name_str = self.pool_str(*tn).to_string();
+                    self.resolve_reference_annotation(&name_str, None)
+                        .or_else(|| self.resolve_pointer_annotation(&name_str))
+                        .unwrap_or_else(|| self.resolve_named_type(*tn, Some(&self.pool)))
+                } else {
+                    ArenaTypeKind::Void
+                }
+            }
+            None => ArenaTypeKind::Void,
+        };
+        Self::is_c_abi_return_kind(&ret_kind)
+    }
+
+    fn is_c_abi_param_kind(k: &ArenaTypeKind) -> bool {
+        matches!(
+            k,
+            ArenaTypeKind::Number
+                | ArenaTypeKind::Int64
+                | ArenaTypeKind::Int32
+                | ArenaTypeKind::Float
+                | ArenaTypeKind::Float64
+                | ArenaTypeKind::Str
+        ) || matches!(k, ArenaTypeKind::Pointer(_))
+    }
+
+    fn is_c_abi_return_kind(k: &ArenaTypeKind) -> bool {
+        Self::is_c_abi_param_kind(k) || matches!(k, ArenaTypeKind::Void)
     }
 
     // ========================================================================
