@@ -8622,7 +8622,7 @@ impl<'a> MirToIr<'a> {
                                                 && func_return_type == "i64"
                                             {
                                                 self.ir_lines.push(format!(
-                                                    "  %{} = zext i32 %{} to i64",
+                                                    "  %{} = zext i32 {} to i64",
                                                     cast_reg, actual_load_reg
                                                 ));
 
@@ -8631,7 +8631,7 @@ impl<'a> MirToIr<'a> {
                                                 && func_return_type == "i32"
                                             {
                                                 self.ir_lines.push(format!(
-                                                    "  %{} = trunc i64 %{} to i32",
+                                                    "  %{} = trunc i64 {} to i32",
                                                     cast_reg, actual_load_reg
                                                 ));
 
