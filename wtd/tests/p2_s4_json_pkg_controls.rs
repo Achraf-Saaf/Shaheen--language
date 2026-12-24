@@ -20,8 +20,6 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::thread;
-use std::time::Duration;
 
 use shahin::package_manager::{PackageError, PackageManager};
 
@@ -69,67 +67,34 @@ fn reject_only_program(inputs: &[&str]) -> String {
     src
 }
 
-fn run_compiled_exe(dir: &Path, exe: &Path, label: &str) -> (String, String) {
-    let run = Command::new(exe)
-        .current_dir(dir)
-        .output()
-        .unwrap_or_else(|e| panic!("[{label}] run output.exe failed: {e}"));
-    let stdout = String::from_utf8_lossy(&run.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&run.stderr).into_owned();
-    assert_eq!(
-        run.status.code(),
-        Some(0),
-        "[{label}] program exited {:?}\nSTDOUT:\n{stdout}\nSTDERR:\n{stderr}",
-        run.status.code()
-    );
-    assert!(
-        !stderr.contains("MEMORY LEAK DETECTED") && !stdout.contains("MEMORY LEAK DETECTED"),
-        "[{label}] leak reporter fired during run\nSTDOUT:\n{stdout}\nSTDERR:\n{stderr}"
-    );
-    (stdout, stderr)
-}
-
-fn try_run_program_in_dir(dir: &Path, name: &str, source: &str, arena: bool) -> Result<String, String> {
-    let src_path = dir.join(format!("{name}.sha"));
-    fs::write(&src_path, source).map_err(|e| format!("write .sha source failed: {e}"))?;
+fn compile_in_dir(
+    dir: &Path,
+    src_arg: &Path,
+    label: &str,
+    arena: bool,
+) -> Result<(Output, PathBuf), String> {
     let mut cmd = Command::new(shahin_bin());
     if arena {
         cmd.arg("--arena");
     }
-    cmd.arg(&src_path).current_dir(dir);
+    cmd.arg(src_arg).current_dir(dir);
     set_compile_env(&mut cmd);
-    let comp = cmd.output().map_err(|e| format!("invoke shahin compiler failed: {e}"))?;
-    let comp_stdout = String::from_utf8_lossy(&comp.stdout).into_owned();
-    let comp_stderr = String::from_utf8_lossy(&comp.stderr).into_owned();
-    let exe = dir.join("output.exe");
-    if !(comp.status.success() && exe.exists()) {
-        return Err(format!(
-            "[{name} arena={arena}] compile failed (status={:?})
-STDOUT:
-{comp_stdout}
-STDERR:
-{comp_stderr}",
-            comp.status.code()
-        ));
-    }
-    if comp_stderr.contains("MEMORY LEAK DETECTED") || comp_stdout.contains("MEMORY LEAK DETECTED") {
-        return Err(format!(
-            "[{name} arena={arena}] leak reporter fired during compile
-STDOUT:
-{comp_stdout}
-STDERR:
-{comp_stderr}"
-        ));
-    }
-    let run = Command::new(&exe)
+    let comp = cmd
+        .output()
+        .map_err(|e| format!("[{label}] invoke shahin compiler failed: {e}"))?;
+    Ok((comp, dir.join("output.exe")))
+}
+
+fn try_run_compiled_exe(dir: &Path, exe: &Path, label: &str) -> Result<(String, String), String> {
+    let run = Command::new(exe)
         .current_dir(dir)
         .output()
-        .map_err(|e| format!("[{name} arena={arena}] run output.exe failed: {e}"))?;
+        .map_err(|e| format!("[{label}] run output.exe failed: {e}"))?;
     let stdout = String::from_utf8_lossy(&run.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&run.stderr).into_owned();
     if run.status.code() != Some(0) {
         return Err(format!(
-            "[{name} arena={arena}] program exited {:?}
+            "[{label}] program exited {:?}
 STDOUT:
 {stdout}
 STDERR:
@@ -139,13 +104,52 @@ STDERR:
     }
     if stderr.contains("MEMORY LEAK DETECTED") || stdout.contains("MEMORY LEAK DETECTED") {
         return Err(format!(
-            "[{name} arena={arena}] leak reporter fired during run
+            "[{label}] leak reporter fired during run
 STDOUT:
 {stdout}
 STDERR:
 {stderr}"
         ));
     }
+    Ok((stdout, stderr))
+}
+
+fn run_compiled_exe(dir: &Path, exe: &Path, label: &str) -> (String, String) {
+    try_run_compiled_exe(dir, exe, label).unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn try_run_program_in_dir(
+    dir: &Path,
+    name: &str,
+    source: &str,
+    arena: bool,
+) -> Result<String, String> {
+    let src_path = dir.join(format!("{name}.sha"));
+    fs::write(&src_path, source).map_err(|e| format!("write .sha source failed: {e}"))?;
+    let label = format!("{name} arena={arena}");
+    let (comp, exe) = compile_in_dir(dir, &src_path, &label, arena)?;
+    let comp_stdout = String::from_utf8_lossy(&comp.stdout).into_owned();
+    let comp_stderr = String::from_utf8_lossy(&comp.stderr).into_owned();
+    if !(comp.status.success() && exe.exists()) {
+        return Err(format!(
+            "[{label}] compile failed (status={:?})
+STDOUT:
+{comp_stdout}
+STDERR:
+{comp_stderr}",
+            comp.status.code()
+        ));
+    }
+    if comp_stderr.contains("MEMORY LEAK DETECTED") || comp_stdout.contains("MEMORY LEAK DETECTED") {
+        return Err(format!(
+            "[{label}] leak reporter fired during compile
+STDOUT:
+{comp_stdout}
+STDERR:
+{comp_stderr}"
+        ));
+    }
+    let (stdout, _stderr) = try_run_compiled_exe(dir, &exe, &label)?;
     let _ = fs::remove_file(&exe);
     Ok(stdout)
 }
@@ -154,49 +158,22 @@ fn run_program_in_dir(dir: &Path, name: &str, source: &str, arena: bool) -> Stri
     try_run_program_in_dir(dir, name, source, arena).unwrap_or_else(|e| panic!("{e}"))
 }
 
-fn is_windows_file_lock_error(text: &str) -> bool {
-    let lower = text.to_lowercase();
-    lower.contains("os error 32")
-        || lower.contains("os error 33")
-        || (lower.contains("cannot open output file") && lower.contains("permission denied"))
-}
-
-fn run_program_with_lock_retry(name: &str, source: &str, arena: bool) -> String {
-    let mut last_error = None;
-    for _ in 0..5 {
-        let dir = tempfile::tempdir().expect("tempdir");
-        match try_run_program_in_dir(dir.path(), name, source, arena) {
-            Ok(stdout) => return stdout,
-            Err(err) if is_windows_file_lock_error(&err) => {
-                last_error = Some(err);
-                thread::sleep(Duration::from_millis(100));
-            }
-            Err(err) => panic!("{err}"),
-        }
-    }
-    panic!(
-        "compile/run did not succeed after retries: {}",
-        last_error.unwrap_or_else(|| "unknown error".to_string())
-    );
-}
-
 fn compile_and_run_existing(dir: &Path, source_rel: &str, arena: bool) -> String {
-    let mut cmd = Command::new(shahin_bin());
-    if arena {
-        cmd.arg("--arena");
-    }
-    cmd.arg(source_rel).current_dir(dir);
-    set_compile_env(&mut cmd);
-    let comp = cmd.output().expect("invoke shahin compiler");
+    let label = format!("{source_rel} arena={arena}");
+    let (comp, exe) = compile_in_dir(dir, Path::new(source_rel), &label, arena)
+        .unwrap_or_else(|e| panic!("{e}"));
     let comp_stdout = String::from_utf8_lossy(&comp.stdout).into_owned();
     let comp_stderr = String::from_utf8_lossy(&comp.stderr).into_owned();
-    let exe = dir.join("output.exe");
     assert!(
         comp.status.success() && exe.exists(),
-        "[{source_rel} arena={arena}] compile failed (status={:?})\nSTDOUT:\n{comp_stdout}\nSTDERR:\n{comp_stderr}",
+        "[{source_rel} arena={arena}] compile failed (status={:?})
+STDOUT:
+{comp_stdout}
+STDERR:
+{comp_stderr}",
         comp.status.code()
     );
-    let (stdout, _stderr) = run_compiled_exe(dir, &exe, &format!("{source_rel} arena={arena}"));
+    let (stdout, _stderr) = run_compiled_exe(dir, &exe, &label);
     let _ = fs::remove_file(&exe);
     stdout
 }
@@ -466,8 +443,10 @@ fn p2_s4_json_number_range_and_finite_contract_both_routes() {
     expected.push("0".to_string());
     src.push_str("    رجع 0\n}\n");
     let expected = expected.join("\n");
-    let legacy = run_program_with_lock_retry("p2_s4_json_numbers", &src, false);
-    let arena = run_program_with_lock_retry("p2_s4_json_numbers", &src, true);
+    let dir_legacy = tempfile::tempdir().expect("tempdir legacy");
+    let legacy = run_program_in_dir(dir_legacy.path(), "p2_s4_json_numbers", &src, false);
+    let dir_arena = tempfile::tempdir().expect("tempdir arena");
+    let arena = run_program_in_dir(dir_arena.path(), "p2_s4_json_numbers", &src, true);
     let legacy_lines: Vec<&str> = legacy.lines().collect();
     let arena_lines: Vec<&str> = arena.lines().collect();
     assert_eq!(
