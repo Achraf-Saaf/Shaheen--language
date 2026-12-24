@@ -162,3 +162,21 @@ jobs:
             wtd/target/diag_output4.txt
           if-no-files-found: ignore
           retention-days: 7
+
+  actionlint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4.2.2
+
+      - name: Download actionlint 1.7.12
+        run: |
+          set -euo pipefail
+          curl -fL -o actionlint.tar.gz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tar.gz' | sha256sum -c -
+          tar -xf actionlint.tar.gz
+
+      - name: Run actionlint
+        run: |
+          set -euo pipefail
+          ./actionlint .github/workflows/*.yml
