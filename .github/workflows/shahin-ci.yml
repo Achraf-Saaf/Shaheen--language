@@ -32,14 +32,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Reject nested workflow files
-        run: |
-          set -euo pipefail
-          files="$(find . -type f \( -name '*.yml' -o -name '*.yaml' \) -path '*/.github/workflows/*' ! -path './.github/workflows/*' ! -path './.git/*' ! -path '*/.git/*' ! -path '*/node_modules/*' -print 2>/dev/null || true)"
-          if [ -n "$files" ]; then
-            echo "Nested workflow files found. GitHub only reads .github/workflows at the repository root:" >&2
-            echo "$files" >&2
-            exit 1
-          fi
+        run: bash .github/scripts/check-nested-workflows.sh
 
   guard-self-test:
     runs-on: ubuntu-latest
@@ -59,13 +52,13 @@ jobs:
       - name: Guard must reject the nested file
         run: |
           set +e
-          files="$(find . -type f \( -name '*.yml' -o -name '*.yaml' \) -path '*/.github/workflows/*' ! -path './.github/workflows/*' ! -path './.git/*' ! -path '*/.git/*' ! -path '*/node_modules/*' -print 2>/dev/null)"
-          if [ -n "$files" ]; then
-            echo "Guard correctly detected the nested workflow:"
-            echo "$files"
+          bash .github/scripts/check-nested-workflows.sh
+          status=$?
+          if [ "$status" -eq 1 ]; then
+            echo "Guard correctly rejected the nested workflow."
             exit 0
           fi
-          echo "Guard failed to detect the nested workflow file." >&2
+          echo "Guard did not reject the nested workflow (exit $status)." >&2
           exit 1
 
   compiler-quality:
