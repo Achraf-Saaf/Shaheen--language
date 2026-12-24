@@ -2,6 +2,9 @@ name: Shahin CI
 
 # This workflow runs on windows-latest only. The Linux path is unverified.
 # A green Windows job is not proof that Linux works.
+#
+# GitHub only reads workflows from .github/workflows at the repository root.
+# Do not copy this file into wtd/.github/workflows: that copy never runs.
 
 on:
   push:
@@ -19,67 +22,98 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4.2.2
 
-      - name: Cache w64devkit archive
-        uses: actions/cache@v4
-        with:
-          path: wtd/w64devkit-x64-2.12.1.7z.exe
-          key: w64devkit-archive-2.12.1-${{ runner.os }}
-
-      - name: Prepare w64devkit
-        run: |
-          set -euo pipefail
-          if [ ! -x w64devkit/bin/gcc.exe ]; then
-            if [ ! -f w64devkit-x64-2.12.1.7z.exe ]; then
-              curl -L -o w64devkit-x64-2.12.1.7z.exe https://github.com/skeeto/w64devkit/releases/download/v2.12.1/w64devkit-x64-2.12.1.7z.exe
-            fi
-            if command -v 7z >/dev/null 2>&1; then
-              7z x -y w64devkit-x64-2.12.1.7z.exe
-            elif [ -x "/c/Program Files/7-Zip/7z.exe" ]; then
-              "/c/Program Files/7-Zip/7z.exe" x -y w64devkit-x64-2.12.1.7z.exe
-            else
-              ./w64devkit-x64-2.12.1.7z.exe /S
-            fi
-          fi
-          test -x w64devkit/bin/gcc.exe
-
       - name: Install Rust
         uses: dtolnay/rust-toolchain@1.100.1
+
+      - name: Cache LLVM 18.1
+        uses: actions/cache@v4
+        with:
+          path: |
+            wtd/llvm-18.1.0.tar.xz
+            wtd/clang+llvm-18.1.0-x86_64-pc-windows-msvc
+          key: llvm-18.1.0-x86_64-pc-windows-msvc-d128c0f5f7831c77d549296a910fc9972407ff028b720fb628ffa837ed7ff04e
 
       - name: Prepare LLVM 18.1
         run: |
           set -euo pipefail
-          if [ ! -d clang+llvm-18.1.0-x86_64-pc-windows-msvc ]; then
-            if [ ! -f llvm-18.1.0.tar.xz ]; then
-              curl -L -o llvm-18.1.0.tar.xz https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.0/clang+llvm-18.1.0-x86_64-pc-windows-msvc.tar.xz
+          LLVM_ARCHIVE=llvm-18.1.0.tar.xz
+          LLVM_DIR=clang+llvm-18.1.0-x86_64-pc-windows-msvc
+          LLVM_SHA256=d128c0f5f7831c77d549296a910fc9972407ff028b720fb628ffa837ed7ff04e
+          if [ ! -x "$LLVM_DIR/bin/lld-link.exe" ]; then
+            if [ ! -f "$LLVM_ARCHIVE" ]; then
+              curl -fL -o "$LLVM_ARCHIVE" https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.0/clang+llvm-18.1.0-x86_64-pc-windows-msvc.tar.xz
             fi
-            tar -xf llvm-18.1.0.tar.xz
+            echo "$LLVM_SHA256  $LLVM_ARCHIVE" | sha256sum -c -
+            rm -rf "$LLVM_DIR"
+            tar -xf "$LLVM_ARCHIVE"
           fi
-          test -d clang+llvm-18.1.0-x86_64-pc-windows-msvc
-          test -x clang+llvm-18.1.0-x86_64-pc-windows-msvc/bin/lld-link.exe
+          test -x "$LLVM_DIR/bin/lld-link.exe"
+          test -x "$LLVM_DIR/bin/llvm-mc.exe"
+          test -x "$LLVM_DIR/bin/llvm-lib.exe"
 
-      - name: Build debug compiler
+      - name: Cache w64devkit 2.12.1
+        uses: actions/cache@v4
+        with:
+          path: |
+            wtd/w64devkit-x64-2.12.1.7z.exe
+            wtd/w64devkit
+          key: w64devkit-2.12.1-x86_64-pc-windows
+
+      # The e2e test targets need w64devkit/bin/gcc.exe to build and run the
+      # hermetically linked programs. tests/common/toolchain.rs falls back to
+      # wtd/w64devkit, so the tests find it without an env var.
+      - name: Prepare w64devkit
         run: |
           set -euo pipefail
+          W64_ARCHIVE=w64devkit-x64-2.12.1.7z.exe
+          if [ ! -x w64devkit/bin/gcc.exe ]; then
+            if [ ! -f "$W64_ARCHIVE" ]; then
+              curl -fL -o "$W64_ARCHIVE" https://github.com/skeeto/w64devkit/releases/download/v2.12.1/w64devkit-x64-2.12.1.7z.exe
+            fi
+            SEVEN_ZIP="$(command -v 7z || true)"
+            if [ -z "$SEVEN_ZIP" ] && [ -x "/c/Program Files/7-Zip/7z.exe" ]; then
+              SEVEN_ZIP="/c/Program Files/7-Zip/7z.exe"
+            fi
+            if [ -z "$SEVEN_ZIP" ]; then
+              echo "7-Zip not found, cannot extract $W64_ARCHIVE" >&2
+              exit 1
+            fi
+            rm -rf w64devkit
+            "$SEVEN_ZIP" x -y "$W64_ARCHIVE" >/dev/null
+          fi
+          test -x w64devkit/bin/gcc.exe
+
+      # setup_env.sh ends with a bare `[ -n ... ] && export ...` that returns 1
+      # when w64devkit is absent, so source it before enabling `set -e`.
+      - name: Build debug compiler
+        run: |
+          set -o pipefail
           test -f ./setup_env.sh
           source ./setup_env.sh
+          set -euo pipefail
           cargo build --bin shahin --locked
 
       - name: Run fast certification
         run: |
-          set -euo pipefail
+          set -o pipefail
           test -f ./setup_env.sh
           source ./setup_env.sh
-          cargo xtask certify --fast
+          set -euo pipefail
+          cargo xtask certify --fast 2>&1 | tee certify-fast.log
 
       - name: Run the complete test suite
         run: |
+          set -o pipefail
           source ./setup_env.sh
-          cargo test --all --no-fail-fast
+          set -euo pipefail
+          cargo test --all --no-fail-fast 2>&1 | tee test-all.log
 
       - name: Run ownership/security master gate
         run: |
+          set -o pipefail
           source ./setup_env.sh
-          cargo test --test ownership_security_master --no-fail-fast
+          set -euo pipefail
+          cargo test --test ownership_security_master --no-fail-fast 2>&1 | tee ownership-security-master.log
 
       - name: Reject accidental source corruption
         run: |
@@ -88,3 +122,16 @@ jobs:
             echo 'Found replacement characters in language source.'
             exit 1
           fi
+
+      - name: Upload failed test logs and artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shahin-ci-failed-logs
+          path: |
+            wtd/*.log
+            wtd/target/e2e-sweep/record_*.txt
+            wtd/target/e2e-sweep/tmp/*/log.txt
+            wtd/target/diag_output4.txt
+          if-no-files-found: ignore
+          retention-days: 7
