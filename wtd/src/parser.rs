@@ -1066,10 +1066,15 @@ impl<'a> Parser<'a> {
                     "خطأ: رمز C غير صالح في خارجي: {:?}",
                     sym
                 ));
-                return None;
+                // Consume the bad token and keep parsing the rest of the
+                // declaration so a single diagnostic is produced instead of
+                // a cascade of stray-token errors.
+                c_symbol = None;
+                self.next_token();
+            } else {
+                c_symbol = Some(sym);
+                self.next_token();
             }
-            c_symbol = Some(sym);
-            self.next_token();
         }
 
         // Optional 'Function' keyword: خارجي دالة اسم(...)
