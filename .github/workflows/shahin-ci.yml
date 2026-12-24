@@ -57,7 +57,7 @@ jobs:
           path: |
             wtd/w64devkit-x64-2.12.1.7z.exe
             wtd/w64devkit
-          key: w64devkit-2.12.1-x86_64-pc-windows
+          key: w64devkit-2.12.1-x86_64-pc-windows-4b83a2d99084cd47a63d7845cfcf6cb21423a2b941ef59f7b17d152d82e3333a
 
       # The e2e test targets need w64devkit/bin/gcc.exe to build and run the
       # hermetically linked programs. tests/common/toolchain.rs falls back to
@@ -66,10 +66,12 @@ jobs:
         run: |
           set -euo pipefail
           W64_ARCHIVE=w64devkit-x64-2.12.1.7z.exe
+          W64_SHA256=4b83a2d99084cd47a63d7845cfcf6cb21423a2b941ef59f7b17d152d82e3333a
           if [ ! -x w64devkit/bin/gcc.exe ]; then
             if [ ! -f "$W64_ARCHIVE" ]; then
               curl -fL -o "$W64_ARCHIVE" https://github.com/skeeto/w64devkit/releases/download/v2.12.1/w64devkit-x64-2.12.1.7z.exe
             fi
+            echo "$W64_SHA256  $W64_ARCHIVE" | sha256sum -c -
             SEVEN_ZIP="$(command -v 7z || true)"
             if [ -z "$SEVEN_ZIP" ] && [ -x "/c/Program Files/7-Zip/7z.exe" ]; then
               SEVEN_ZIP="/c/Program Files/7-Zip/7z.exe"
