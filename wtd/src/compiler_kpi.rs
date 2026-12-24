@@ -590,17 +590,26 @@ mod tests {
         let report = kpi.generate_report();
         println!("{}", report);
 
+        // Write test outputs to a temporary directory, never to tracked files.
+        let out_dir = std::env::temp_dir().join(format!(
+            "shahin_kpi_test_{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&out_dir).unwrap();
+
         // Save JSON report
-        let json_path = PathBuf::from("compiler_kpi_week1.json");
+        let json_path = out_dir.join("compiler_kpi_week1.json");
         let result = kpi.save(&json_path);
         assert!(result.is_ok());
 
         // Save markdown report
-        let md_path = PathBuf::from("compiler_kpi_week1.md");
+        let md_path = out_dir.join("compiler_kpi_week1.md");
         let result = std::fs::write(&md_path, report);
         assert!(result.is_ok());
 
         println!("\nKPI report saved to: {}", json_path.display());
         println!("Markdown report saved to: {}", md_path.display());
+
+        let _ = std::fs::remove_dir_all(&out_dir);
     }
 }
