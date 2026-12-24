@@ -27,7 +27,7 @@ jobs:
       - name: Reject nested workflow files
         run: |
           set -euo pipefail
-          files="$(find . -type f \( -name '*.yml' -o -name '*.yaml' \) -path '*/.github/workflows/*' ! -path './.github/workflows/*' ! -path './.git/*' ! -path '*/node_modules/*' ! -path './shahin-site/*' -print 2>/dev/null || true)"
+          files="$(find . -type f \( -name '*.yml' -o -name '*.yaml' \) -path '*/.github/workflows/*' ! -path './.github/workflows/*' ! -path './.git/*' ! -path '*/node_modules/*' -print 2>/dev/null || true)"
           if [ -n "$files" ]; then
             echo "Nested workflow files found. GitHub only reads .github/workflows at the repository root:" >&2
             echo "$files" >&2
