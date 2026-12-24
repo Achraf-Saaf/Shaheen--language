@@ -22,14 +22,26 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@1.100.1
 
+      - name: Cache LLVM 18.1
+        id: llvm-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            wtd/llvm-18.1.0.tar.xz
+            wtd/clang+llvm-18.1.0-x86_64-pc-windows-msvc
+          key: llvm-18.1.0-x86_64-pc-windows-msvc-d128c0f5f7831c77d549296a910fc9972407ff028b720fb628ffa837ed7ff04e
+
       - name: Prepare LLVM 18.1
         run: |
           set -euo pipefail
+          LLVM_ARCHIVE=llvm-18.1.0.tar.xz
+          LLVM_SHA256=d128c0f5f7831c77d549296a910fc9972407ff028b720fb628ffa837ed7ff04e
           if [ ! -d clang+llvm-18.1.0-x86_64-pc-windows-msvc ]; then
-            if [ ! -f llvm-18.1.0.tar.xz ]; then
-              curl -L -o llvm-18.1.0.tar.xz https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.0/clang+llvm-18.1.0-x86_64-pc-windows-msvc.tar.xz
+            if [ ! -f "$LLVM_ARCHIVE" ]; then
+              curl -fL -o "$LLVM_ARCHIVE" https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.0/clang+llvm-18.1.0-x86_64-pc-windows-msvc.tar.xz
             fi
-            tar -xf llvm-18.1.0.tar.xz
+            echo "$LLVM_SHA256  $LLVM_ARCHIVE" | sha256sum -c -
+            tar -xf "$LLVM_ARCHIVE"
           fi
           test -d clang+llvm-18.1.0-x86_64-pc-windows-msvc
           test -x clang+llvm-18.1.0-x86_64-pc-windows-msvc/bin/lld-link.exe
@@ -43,20 +55,22 @@ jobs:
 
       - name: Run fast certification
         run: |
-          set -euo pipefail
+          set -eo pipefail
           test -f ./setup_env.sh
           source ./setup_env.sh
-          cargo xtask certify --fast
+          cargo xtask certify --fast 2>&1 | tee certify-fast.log
 
       - name: Run the complete test suite
         run: |
+          set -o pipefail
           source ./setup_env.sh
-          cargo test --all --no-fail-fast
+          cargo test --all --no-fail-fast 2>&1 | tee test-all.log
 
       - name: Run ownership/security master gate
         run: |
+          set -o pipefail
           source ./setup_env.sh
-          cargo test --test ownership_security_master --no-fail-fast
+          cargo test --test ownership_security_master --no-fail-fast 2>&1 | tee ownership-security-master.log
 
       - name: Reject accidental source corruption
         run: |
@@ -65,3 +79,16 @@ jobs:
             echo 'Found replacement characters in language source.'
             exit 1
           fi
+
+      - name: Upload failed test logs and artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shahin-ci-failed-logs
+          path: |
+            wtd/*.log
+            wtd/target/e2e-sweep/record_*.txt
+            wtd/target/e2e-sweep/tmp/*/log.txt
+            wtd/target/diag_output4.txt
+          if-no-files-found: ignore
+          retention-days: 7
