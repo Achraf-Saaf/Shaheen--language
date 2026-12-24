@@ -1103,9 +1103,13 @@ impl SemanticArena {
             "array<number>" => ArenaTypeKind::Array(self.number_type(), None),
             "array<string>" => ArenaTypeKind::Array(self.string_type(), None),
             // Bare `مؤشر`: an opaque raw address (spec 04_ownership.md §3.6).
+            // Use the byte pointee so builtin pointer results match the
+            // `مؤشر` annotation (which resolves to Pointer(Byte)).
             "pointer" => {
-                let unknown = self.intern_type(ArenaTypeKind::Unknown);
-                ArenaTypeKind::Pointer(unknown)
+                let byte = self
+                    .primitive_type_id(ArenaTypeKind::Byte)
+                    .unwrap_or_else(|| self.intern_type(ArenaTypeKind::Byte));
+                ArenaTypeKind::Pointer(byte)
             }
             _ => ArenaTypeKind::Unknown,
         };
