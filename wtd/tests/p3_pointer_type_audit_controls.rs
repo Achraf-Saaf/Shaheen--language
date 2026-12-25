@@ -326,3 +326,55 @@ fn pointer_returning_builtins_emit_i8ptr_both_routes() {
         }
     }
 }
+
+#[test]
+fn struct_field_store_type_check_both_routes() {
+    // Legacy used to skip the type check on a field store (`ص.ح = …`), so a
+    // pointer value was accepted into a `نص`/`عدد` field while the arena
+    // route rejected it. Both routes must now refuse the same stores.
+    let rejected: &[(&str, &str)] = &[
+        (
+            "pointer value into an عدد field",
+            "هيكل ص {\n    ح: عدد\n}\nدالة رئيسية() -> عدد {\n    متغير ص: ص\n    غير_آمن { ص.ح = ذاكرة_احصل(8) }\n    أرجع 0\n}\n",
+        ),
+        (
+            "pointer value into a نص field",
+            "هيكل ص {\n    ح: نص\n}\nدالة رئيسية() -> عدد {\n    متغير ص: ص\n    غير_آمن { ص.ح = ذاكرة_احصل(8) }\n    أرجع 0\n}\n",
+        ),
+        (
+            "text value into an عدد field",
+            "هيكل ص {\n    ح: عدد\n}\nدالة رئيسية() -> عدد {\n    متغير ص: ص\n    ص.ح = \"x\"\n    أرجع 0\n}\n",
+        ),
+    ];
+    for (label, source) in rejected {
+        for arena in [false, true] {
+            let dir = tempfile::tempdir().expect("workspace");
+            let (code, combined) = compile(arena, dir.path(), source, &["--stop-after", "ir"]);
+            assert_ne!(
+                code, 0,
+                "{label} must be rejected (arena={arena}):\n{combined}"
+            );
+            assert!(
+                combined.contains("E20003")
+                    || combined.contains("تضارب في الأنواع")
+                    || combined.contains("عدم تطابق النوع"),
+                "{label} must report a type mismatch (arena={arena}):\n{combined}"
+            );
+            assert!(
+                !dir.path().join("output.exe").exists(),
+                "{label} produced an executable (arena={arena})"
+            );
+        }
+    }
+
+    // Same-type field stores stay accepted: the check must not reject legal code.
+    let accepted = "هيكل ص {\n    ح: عدد\n}\nدالة رئيسية() -> عدد {\n    متغير ص: ص\n    ص.ح = 5\n    ص.ح = ص.ح + 1\n    أرجع 0\n}\n";
+    for arena in [false, true] {
+        let dir = tempfile::tempdir().expect("workspace");
+        let (code, combined) = compile(arena, dir.path(), accepted, &[]);
+        assert_eq!(
+            code, 0,
+            "same-type field store must stay accepted (arena={arena}):\n{combined}"
+        );
+    }
+}
