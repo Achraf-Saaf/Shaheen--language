@@ -340,6 +340,32 @@ impl<'a> MirToIr<'a> {
         Vec::new()
     }
 
+    /// F1: declared LLVM return type for a C-bound extern symbol, keyed by
+    /// the exact C symbol (semantic return-type map, else the `declare` line).
+    fn declared_call_return_ir(&self, name: &str) -> Option<String> {
+        if let Some(ty) = self.function_return_types.get(name) {
+            return Some(self.shahin_type_to_ir(ty));
+        }
+        for line in &self.ir_lines {
+            let trimmed = line.trim();
+            let Some(rest) = trimmed.strip_prefix("declare ") else {
+                continue;
+            };
+            let Some(at) = rest.find('@') else {
+                continue;
+            };
+            let after = &rest[at + 1..];
+            let Some(open) = after.find('(') else {
+                continue;
+            };
+            if &after[..open] != name {
+                continue;
+            }
+            return Some(rest[..at].trim().to_string());
+        }
+        None
+    }
+
     /// Determine if a function that returns a struct should use sret (struct return pointer).
 
     /// On x86-64 Windows (MSVC ABI), structs > 8 bytes use sret.
@@ -537,6 +563,10 @@ impl<'a> MirToIr<'a> {
             }
         }
 
+        // F1: C-bound symbols must have one consistent declaration and no
+        // definition in the same module.
+        self.validate_c_extern_symbols();
+
         // Join all lines
 
         if let Some(err) = self.backend_error.take() {
@@ -554,7 +584,8 @@ impl<'a> MirToIr<'a> {
     }
 
     /// F1: emit `declare` for each C-bound extern symbol registered in the
-    /// SemanticArena, using its closed C ABI signature.
+    /// SemanticArena, using its closed C ABI signature. Identical duplicates
+    /// are deduplicated; a conflicting declaration/definition fails closed.
     fn add_c_extern_declarations(&mut self) {
         let mut decls: Vec<(String, Vec<crate::semantic::ShahinType>, crate::semantic::ShahinType)> =
             Vec::new();
@@ -570,15 +601,117 @@ impl<'a> MirToIr<'a> {
                 decls.push((c_name, param_types, ret_type));
             }
         }
-        let mut emitted: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut seen: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
         for (name, params, ret) in decls {
-            if !emitted.insert(name.clone()) {
-                continue;
-            }
             let ret_ir = self.shahin_type_to_ir(&ret);
             let param_ir: Vec<String> = params.iter().map(|p| self.shahin_type_to_ir(p)).collect();
-            self.ir_lines
-                .push(format!("declare {} @{}({})", ret_ir, name, param_ir.join(", ")));
+            let line = format!(
+                "declare {} @{}({})",
+                ret_ir,
+                name,
+                param_ir.join(", ")
+            );
+            if let Some(prev) = seen.get(&name) {
+                if prev != &line {
+                    self.backend_error = Some(format!(
+                        "تعارض في توقيع رمز C الخارجي '{name}': '{prev}' مقابل '{line}'"
+                    ));
+                    return;
+                }
+                continue;
+            }
+            // Check declarations already emitted by the standard/runtime sections.
+            for existing in &self.ir_lines {
+                let trimmed = existing.trim();
+                let Some(rest) = trimmed
+                    .strip_prefix("declare ")
+                    .or_else(|| trimmed.strip_prefix("define "))
+                else {
+                    continue;
+                };
+                let Some(at) = rest.find('@') else { continue; };
+                let after = &rest[at + 1..];
+                let Some(open) = after.find('(') else { continue; };
+                if &after[..open] != name {
+                    continue;
+                }
+                if trimmed.starts_with("define ") {
+                    self.backend_error = Some(format!(
+                        "تعارض: رمز C الخارجي '{name}' معرف أيضاً داخل الوحدة"
+                    ));
+                    return;
+                }
+                if trimmed != line {
+                    self.backend_error = Some(format!(
+                        "تعارض في إعلان رمز C الخارجي '{name}': '{trimmed}' مقابل '{line}'"
+                    ));
+                    return;
+                }
+            }
+            seen.insert(name, line.clone());
+            if !self.ir_lines.iter().any(|l| l.trim() == line) {
+                self.ir_lines.push(line);
+            }
+        }
+    }
+
+    /// F1 (1.2): final fail-closed check that every C-bound symbol has one
+    /// consistent `declare` and no competing `define` in the module.
+    fn validate_c_extern_symbols(&mut self) {
+        let mut c_names: Vec<String> = Vec::new();
+        for (sym, _sig) in self.type_arena.iter_function_registry() {
+            if let Some(cs) = self.type_arena.c_symbol_for(*sym) {
+                let name = self.type_arena.pool().get(cs).to_string();
+                if !c_names.contains(&name) {
+                    c_names.push(name);
+                }
+            }
+        }
+        for name in c_names {
+            let mut decl_line: Option<String> = None;
+            let mut def_seen = false;
+            for line in &self.ir_lines {
+                let trimmed = line.trim();
+                let Some(rest) = trimmed
+                    .strip_prefix("declare ")
+                    .or_else(|| trimmed.strip_prefix("define "))
+                else {
+                    continue;
+                };
+                let Some(at) = rest.find('@') else { continue; };
+                let after = &rest[at + 1..];
+                let Some(open) = after.find('(') else { continue; };
+                if &after[..open] != name {
+                    continue;
+                }
+                if trimmed.starts_with("define ") {
+                    def_seen = true;
+                    break;
+                }
+                if let Some(prev) = &decl_line {
+                    if prev != trimmed {
+                        self.backend_error = Some(format!(
+                            "تعارض في إعلانات رمز C الخارجي '{name}': '{prev}' مقابل '{trimmed}'"
+                        ));
+                        return;
+                    }
+                } else {
+                    decl_line = Some(trimmed.to_string());
+                }
+            }
+            if def_seen {
+                self.backend_error = Some(format!(
+                    "تعارض: رمز C الخارجي '{name}' معرف أيضاً داخل الوحدة"
+                ));
+                return;
+            }
+            if decl_line.is_none() {
+                self.backend_error = Some(format!(
+                    "رمز C الخارجي '{name}' مستخدم دون إعلان declare"
+                ));
+                return;
+            }
         }
     }
 
@@ -7763,6 +7896,9 @@ impl<'a> MirToIr<'a> {
                     }
                 };
 
+                let callee_name = func_str.trim_start_matches('@').to_string();
+                let c_bound_callee = self.type_arena.is_c_extern_symbol(&callee_name);
+
                 if func_str == "@shahin_array_push_move" {
                     self.generate_numeric_array_push_move_ir(
                         args,
@@ -7806,9 +7942,11 @@ impl<'a> MirToIr<'a> {
                             ptr_var, len, len, global_name
                         ));
 
-                        // These audited file APIs borrow literal inputs for
-                        // the call only; none mutates or retains the global string.
-                        if matches!(
+                        // These audited file APIs and C-bound externs borrow
+                        // literal inputs for the call only; none mutates or
+                        // retains the global string.
+                        if c_bound_callee
+                            || matches!(
                             func_str.as_str(),
                             "@shahin_file_read"
                                 | "@shahin_file_read_all"
@@ -7925,13 +8063,23 @@ impl<'a> MirToIr<'a> {
                     }
                 }
 
-                // Coerce integer arguments to the callee's declared parameter
-                // ABI: عدد32 (i32) -> i64 (sext) and i64 literals/values ->
-                // عدد32 (i32) parameters (trunc). Covers print_i64, runtime
-                // entries, C-bound externs, and Shahin functions.
+                // Coerce argument ABI types to the callee's declared parameters
+                // (`declare` line / MIR signature): integer widths in both
+                // directions (عدد32 <-> عدد64) plus float-width casts. For
+                // C-bound externs any remaining mismatch (pointer<->integer,
+                // aggregate, or a missing declaration) fails closed instead of
+                // emitting a mismatched call.
                 {
                     let name = func_str.trim_start_matches('@');
                     let param_types = self.call_param_ir_types(name, args_str.len());
+                    if c_bound_callee && param_types.len() != args_str.len() {
+                        self.backend_error = Some(format!(
+                            "C ABI call to '{}': توقيع المعاملات المعلن غير متاح (عدد المعاملات {})",
+                            name,
+                            args_str.len()
+                        ));
+                        return;
+                    }
                     if param_types.len() == args_str.len() {
                         for (i, param_ty) in param_types.iter().enumerate() {
                             let Some(arg) = args_str.get_mut(i) else {
@@ -7940,32 +8088,86 @@ impl<'a> MirToIr<'a> {
                             let Some((arg_ty, arg_val)) = arg.split_once(' ') else {
                                 continue;
                             };
-                            let (Some(to), Some(from)) = (
-                                integer_ir_width(param_ty),
-                                integer_ir_width(arg_ty),
-                            ) else {
-                                continue;
-                            };
-                            if to == from {
+                            if arg_ty == param_ty.as_str() {
                                 continue;
                             }
-                            // Signed values widen with `sext` and narrow with
-                            // `trunc`. Any other integer ABI width (an `i1` or
-                            // `i8` parameter) keeps the boolean/byte `zext`.
-                            let op = if to < from {
-                                "trunc"
-                            } else {
-                                integer_widen_op(arg_ty)
+                            let cast = match (
+                                integer_ir_width(param_ty),
+                                integer_ir_width(arg_ty),
+                            ) {
+                                (Some(to), Some(from)) => {
+                                    if to == from {
+                                        None
+                                    } else {
+                                        // Signed values widen with `sext` and
+                                        // narrow with `trunc`; booleans/bytes
+                                        // keep the `zext` widening.
+                                        let op = if to < from {
+                                            "trunc"
+                                        } else {
+                                            integer_widen_op(arg_ty)
+                                        };
+                                        Some(format!(
+                                            "{} {} {} to {}",
+                                            op, arg_ty, arg_val, param_ty
+                                        ))
+                                    }
+                                }
+                                _ => {
+                                    let arg_float =
+                                        matches!(arg_ty, "float" | "double" | "f32" | "f64");
+                                    let param_float = matches!(
+                                        param_ty.as_str(),
+                                        "float" | "double" | "f32" | "f64"
+                                    );
+                                    if arg_float && param_float {
+                                        // C ABI accepts double only; defensive
+                                        // width handling if another spelling appears.
+                                        let from_bits = if arg_ty == "float" || arg_ty == "f32" {
+                                            32
+                                        } else {
+                                            64
+                                        };
+                                        let to_bits = if param_ty == "float" || param_ty == "f32"
+                                        {
+                                            32
+                                        } else {
+                                            64
+                                        };
+                                        if from_bits == to_bits {
+                                            None
+                                        } else if from_bits < to_bits {
+                                            Some(format!(
+                                                "fpext {} {} to {}",
+                                                arg_ty, arg_val, param_ty
+                                            ))
+                                        } else {
+                                            Some(format!(
+                                                "fptrunc {} {} to {}",
+                                                arg_ty, arg_val, param_ty
+                                            ))
+                                        }
+                                    } else if c_bound_callee {
+                                        self.backend_error = Some(format!(
+                                            "C ABI call to '{}': لا يمكن تحويل المعامل {} من '{}' إلى النوع المعلن '{}'",
+                                            name,
+                                            i + 1,
+                                            arg_ty,
+                                            param_ty
+                                        ));
+                                        return;
+                                    } else {
+                                        None
+                                    }
+                                }
                             };
-                            let cast_op = format!("{} {}", op, arg_ty);
-                            let target_ty = param_ty.clone();
+                            let Some(cast_op) = cast else {
+                                continue;
+                            };
                             let cast_reg = self.next_reg;
                             self.next_reg += 1;
-                            self.ir_lines.push(format!(
-                                "  %{} = {} {} to {}",
-                                cast_reg, cast_op, arg_val, target_ty
-                            ));
-                            *arg = format!("{} %{}", target_ty, cast_reg);
+                            self.ir_lines.push(format!("  %{} = {}", cast_reg, cast_op));
+                            *arg = format!("{} %{}", param_ty, cast_reg);
                         }
                     }
                 }
@@ -8517,8 +8719,31 @@ impl<'a> MirToIr<'a> {
                         .as_ref()
                         .and_then(|registry| registry.get(&func_name_for_lookup))
                         .map(|function| function.return_type.as_str());
-                    let normalize_i64_boolean = abi_return_type == Some("i64") && ret_type == "i1";
-                    let call_ret_type = if normalize_i64_boolean {
+                    let normalize_i64_boolean =
+                        !c_bound_callee && abi_return_type == Some("i64") && ret_type == "i1";
+                    let c_declared_ret_ir = if c_bound_callee {
+                        let Some(declared) = self.declared_call_return_ir(&func_name_for_lookup)
+                        else {
+                            self.backend_error = Some(format!(
+                                "C ABI call to '{}': نوع الإرجاع المعلن غير متاح",
+                                func_name_for_lookup
+                            ));
+                            return;
+                        };
+                        if declared == "void" {
+                            self.backend_error = Some(format!(
+                                "C ABI call to '{}': الدالة void لا يجوز استخدام نتيجتها",
+                                func_name_for_lookup
+                            ));
+                            return;
+                        }
+                        Some(declared)
+                    } else {
+                        None
+                    };
+                    let call_ret_type = if let Some(declared) = &c_declared_ret_ir {
+                        declared.as_str()
+                    } else if normalize_i64_boolean {
                         "i64"
                     } else {
                         ret_type.as_str()
@@ -8674,6 +8899,73 @@ impl<'a> MirToIr<'a> {
                                 args_str.join(", ")
                             ));
 
+                            // F1: a C-bound call result is converted from the
+                            // declared C return type to the destination slot by
+                            // explicit legal casts (never a bitcast between
+                            // integer widths). Pointer<->integer/aggregate
+                            // conversions fail closed.
+                            let converted_call_reg = if let Some(declared) = &c_declared_ret_ir {
+                                if declared == &ret_type {
+                                    temp_reg.clone()
+                                } else {
+                                    let cast = match (
+                                        integer_ir_width(declared),
+                                        integer_ir_width(&ret_type),
+                                    ) {
+                                        (Some(from_w), Some(to_w)) if to_w < from_w => {
+                                            Some(format!(
+                                                "trunc {} {} to {}",
+                                                declared, temp_reg, ret_type
+                                            ))
+                                        }
+                                        (Some(from_w), Some(to_w)) if to_w > from_w => {
+                                            let op = if declared == "i1" || declared == "i8" {
+                                                "zext"
+                                            } else {
+                                                "sext"
+                                            };
+                                            Some(format!(
+                                                "{} {} {} to {}",
+                                                op, declared, temp_reg, ret_type
+                                            ))
+                                        }
+                                        (Some(_), Some(_)) => None,
+                                        _ if declared == "double" && ret_type == "float" => {
+                                            Some(format!(
+                                                "fptrunc double {} to float",
+                                                temp_reg
+                                            ))
+                                        }
+                                        _ if declared == "float" && ret_type == "double" => {
+                                            Some(format!(
+                                                "fpext float {} to double",
+                                                temp_reg
+                                            ))
+                                        }
+                                        _ if declared == &ret_type => None,
+                                        _ => {
+                                            self.backend_error = Some(format!(
+                                                "C ABI call to '{}': لا يمكن تحويل نتيجة الإرجاع من '{}' إلى نوع الوجهة '{}'",
+                                                func_name_for_lookup, declared, ret_type
+                                            ));
+                                            return;
+                                        }
+                                    };
+                                    match cast {
+                                        Some(cast_op) => {
+                                            let conv_reg = format!("%tmp_{}", self.next_reg);
+                                            self.next_reg += 1;
+                                            self.ir_lines
+                                                .push(format!("  {} = {}", conv_reg, cast_op));
+                                            conv_reg
+                                        }
+                                        None => temp_reg.clone(),
+                                    }
+                                }
+                            } else {
+                                temp_reg.clone()
+                            };
+
                             // A string ELEMENT read is non-destructive: the array
                             // keeps its element, so the destination owns a fresh
                             // duplicate (the struct field-read convention). Without
@@ -8700,7 +8992,7 @@ impl<'a> MirToIr<'a> {
                                     .push(format!("  {} = icmp ne i64 {}, 0", bool_reg, temp_reg));
                                 bool_reg
                             } else {
-                                temp_reg
+                                converted_call_reg
                             };
 
                             // Store the result to the destination alloca
@@ -8740,11 +9032,37 @@ impl<'a> MirToIr<'a> {
                         return;
                     }
 
-                    self.ir_lines.push(format!(
-                        "  call void {}({})",
-                        func_str,
-                        args_str.join(", ")
-                    ));
+                    let discard_ret = if c_bound_callee {
+                        match self.declared_call_return_ir(&func_name_for_lookup) {
+                            Some(ty) => ty,
+                            None => {
+                                self.backend_error = Some(format!(
+                                    "C ABI call to '{}': نوع الإرجاع المعلن غير متاح",
+                                    func_name_for_lookup
+                                ));
+                                return;
+                            }
+                        }
+                    } else {
+                        "void".to_string()
+                    };
+                    if discard_ret == "void" {
+                        self.ir_lines.push(format!(
+                            "  call void {}({})",
+                            func_str,
+                            args_str.join(", ")
+                        ));
+                    } else {
+                        let discard_reg = self.next_reg;
+                        self.next_reg += 1;
+                        self.ir_lines.push(format!(
+                            "  %{} = call {} {}({})",
+                            discard_reg,
+                            discard_ret,
+                            func_str,
+                            args_str.join(", ")
+                        ));
+                    }
 
                     for place in &moved_args {
                         self.null_moved_place(place);

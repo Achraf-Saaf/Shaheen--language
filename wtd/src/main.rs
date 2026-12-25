@@ -226,6 +226,17 @@ fn required_cli_value<'a>(args: &'a [String], index: usize, flag: &str) -> Resul
         .ok_or_else(|| format!("{flag} requires a value"))
 }
 
+fn is_explicit_link_lib_path(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    value.contains('/')
+        || value.contains('\\')
+        || lower.ends_with(".a")
+        || lower.ends_with(".lib")
+        || lower.ends_with(".o")
+        || lower.ends_with(".dll")
+        || lower.ends_with(".def")
+}
+
 fn validate_pkg_tail(sub: &str, tail: &[String]) -> Result<(), String> {
     match sub {
         "init" => {
@@ -278,7 +289,8 @@ fn validate_pkg_tail(sub: &str, tail: &[String]) -> Result<(), String> {
                         return Err(format!("invalid {token} value '{val}'"));
                     }
                     if token == "--link-lib"
-                        && (val.contains(char::is_whitespace))
+                        && val.contains(char::is_whitespace)
+                        && !is_explicit_link_lib_path(val)
                     {
                         return Err(format!("invalid {token} value '{val}'"));
                     }
@@ -391,7 +403,10 @@ fn validate_cli_args(args: &[String]) -> Result<(), String> {
             }
             "--link-lib" => {
                 let raw = required_cli_value(args, index, flag)?;
-                if raw.is_empty() || raw.starts_with('-') || raw.contains(char::is_whitespace) {
+                if raw.is_empty() || raw.starts_with('-') {
+                    return Err(format!("invalid --link-lib value '{raw}'"));
+                }
+                if raw.contains(char::is_whitespace) && !is_explicit_link_lib_path(raw) {
                     return Err(format!("invalid --link-lib value '{raw}'"));
                 }
                 index += 2;
@@ -489,15 +504,7 @@ fn real_main() {
     }
     // Resolve relative file-path link libs to absolute.
     for lib in link_libs.iter_mut() {
-        let lower = lib.to_lowercase();
-        let is_file = lib.contains('/')
-            || lib.contains('\\')
-            || lower.ends_with(".a")
-            || lower.ends_with(".lib")
-            || lower.ends_with(".o")
-            || lower.ends_with(".dll")
-            || lower.ends_with(".def");
-        if is_file && !std::path::Path::new(lib).is_absolute() {
+        if is_explicit_link_lib_path(lib) && !std::path::Path::new(lib).is_absolute() {
             *lib = cwd.join(&*lib).to_string_lossy().to_string();
         }
     }
@@ -1274,6 +1281,8 @@ fn real_main() {
                 || a == "--dump-observable"
                 || a == "--stop-after"
                 || a == "--iterations"
+                || a == "--link-lib"
+                || a == "--link-dir"
             {
                 skip_next = true;
 
@@ -2961,6 +2970,16 @@ fn real_main() {
         let name = sema_arena.pool().get(*sym).to_string();
 
         let ret_type = sema_arena.type_id_to_shahin_type(sig.return_type);
+
+        // F1: key return-type/void maps by the exact C symbol for C-bound externs.
+        let key_name = sema_arena
+            .c_symbol_for(*sym)
+            .map(|cs| sema_arena.pool().get(cs).to_string())
+            .unwrap_or_else(|| name.clone());
+
+        function_return_types_view.insert(key_name.clone(), ret_type.clone());
+
+        function_return_types_view.insert(format!("@{}", key_name), ret_type.clone());
 
         function_return_types_view.insert(name.clone(), ret_type.clone());
 

@@ -1445,40 +1445,51 @@ impl SemanticArena {
         return_type: Option<NodeId>,
     ) -> bool {
         for &p in params {
-            let kind = match arena.get(p) {
+            let (annotation, kind) = match arena.get(p) {
                 Node::FunctionParameter {
                     type_annotation: Some(t),
                     ..
-                } => {
-                    if let Node::TypeAnnotation { name: tn, .. } = arena.get(*t) {
+                } => match arena.get(*t) {
+                    Node::TypeAnnotation {
+                        name: tn, params, ..
+                    } if params.is_empty() => {
                         let name_str = self.pool_str(*tn).to_string();
-                        self.resolve_reference_annotation(&name_str, None)
+                        let kind = self
+                            .resolve_reference_annotation(&name_str, None)
                             .or_else(|| self.resolve_pointer_annotation(&name_str))
-                            .unwrap_or_else(|| self.resolve_named_type(*tn, Some(&self.pool)))
-                    } else {
-                        ArenaTypeKind::Unknown
+                            .unwrap_or_else(|| self.resolve_named_type(*tn, Some(&self.pool)));
+                        (Some(name_str), kind)
                     }
-                }
-                _ => ArenaTypeKind::Unknown,
+                    _ => (None, ArenaTypeKind::Unknown),
+                },
+                _ => (None, ArenaTypeKind::Unknown),
             };
-            if !Self::is_c_abi_param_kind(&kind) {
+            let annotation_ok = annotation
+                .as_deref()
+                .map_or(false, Self::is_c_abi_param_annotation);
+            if !annotation_ok || !Self::is_c_abi_param_kind(&kind) {
                 return false;
             }
         }
-        let ret_kind = match return_type {
-            Some(rt) => {
-                if let Node::TypeAnnotation { name: tn, .. } = arena.get(rt) {
+        match return_type {
+            Some(rt) => match arena.get(rt) {
+                Node::TypeAnnotation {
+                    name: tn, params, ..
+                } if params.is_empty() => {
                     let name_str = self.pool_str(*tn).to_string();
-                    self.resolve_reference_annotation(&name_str, None)
+                    if !Self::is_c_abi_return_annotation(&name_str) {
+                        return false;
+                    }
+                    let kind = self
+                        .resolve_reference_annotation(&name_str, None)
                         .or_else(|| self.resolve_pointer_annotation(&name_str))
-                        .unwrap_or_else(|| self.resolve_named_type(*tn, Some(&self.pool)))
-                } else {
-                    ArenaTypeKind::Void
+                        .unwrap_or_else(|| self.resolve_named_type(*tn, Some(&self.pool)));
+                    Self::is_c_abi_return_kind(&kind)
                 }
-            }
-            None => ArenaTypeKind::Void,
-        };
-        Self::is_c_abi_return_kind(&ret_kind)
+                _ => false,
+            },
+            None => true,
+        }
     }
 
     fn is_c_abi_param_kind(k: &ArenaTypeKind) -> bool {
@@ -1495,6 +1506,29 @@ impl SemanticArena {
 
     fn is_c_abi_return_kind(k: &ArenaTypeKind) -> bool {
         Self::is_c_abi_param_kind(k) || matches!(k, ArenaTypeKind::Void)
+    }
+
+    /// F1 (1.2): closed C ABI annotation spellings for a C-bound parameter.
+    fn is_c_abi_param_annotation(annotation: &str) -> bool {
+        matches!(
+            annotation.trim(),
+            "عدد"
+                | "عدد64"
+                | "i64"
+                | "عدد32"
+                | "i32"
+                | "عشري"
+                | "عشري64"
+                | "f64"
+                | "نص"
+                | "مؤشر"
+        )
+    }
+
+    /// F1 (1.2): closed C ABI annotation spellings for a C-bound return.
+    fn is_c_abi_return_annotation(annotation: &str) -> bool {
+        Self::is_c_abi_param_annotation(annotation)
+            || matches!(annotation.trim(), "فراغ" | "فارغ" | "void")
     }
 
     // ========================================================================
@@ -8644,7 +8678,7 @@ impl SemanticArena {
             "نص" | "Str" | "String" => ArenaTypeKind::Str,
             "حرف" | "Char" => ArenaTypeKind::Char,
             "بايت" | "Byte" => ArenaTypeKind::Byte,
-            "فارغ" | "فراغ" | "Void" | "()" => ArenaTypeKind::Void,
+            "فارغ" | "فراغ" | "Void" | "void" | "()" => ArenaTypeKind::Void,
             _ => ArenaTypeKind::Unknown,
         }
     }

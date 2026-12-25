@@ -305,10 +305,10 @@
 - [x] `tests/p3_f1_extern_c_abi_controls.rs` **12/12** في debug وrelease (Legacy + Arena؛ SQLite الحقيقي عبر `winsqlite3.dll` + import library مؤقت)
 - [x] بوّابة الطفرات: `tools/mutations/p3-f1-extern-c-abi-2026-12-24.json` — **killed 9/9، restored 9/9** بايت-مطابق؛ `--verify-only` 9/9 anchor=1/1
 - [x] السلسلة الكاملة debug: **324 سطر `test result:`، 5036 ناجحًا، 3 فاشل، 51 متجاهَلًا** (`%TEMP%\full_chain_debug_p3_f1_c.log`)
-- [x] السلسلة الكاملة release: {{TODO_RELEASE}}
+- [x] السلسلة الكاملة release: **325 سطرًا `test result:`، 5030 ناجحًا، 16 فاشلًا، 51 متجاهَلًا** (`%TEMP%\full_chain_release_p3_f1.log`، رمز خروج 101)؛ **لا فشل F1** (الضوابط 12/12 والمرافقة خضراء)؛ الفشل = 2 `cli_drop_loss_injection` (مقيدان بـ`debug_assertions`، release فقط) + 3 فجوة `m5` السابقة + 11 لهدف `p3_f4_rust_cdylib_controls` المتزامن (`dll not produced for f4rust` لأن `cargo build` الداخلي يرث `CARGO_TARGET_DIR` فيُخرج `f4rust.dll` إلى `%TEMP%\shahin_release_check\release\f4rust.dll` بدل مسار الاختبار المتوقع)
 - [x] الفجوة السابقة المقيسة `m5_diagnostic_surface_baseline`: 3 فاشل (34 صفًا/8 حقول مقابل 56/30 في `compiler/lexer.sha`)؛ ثبتت عند `ef7e39a4` النظيف وبـbisect (`e60c0afa`)؛ سُجِّلت ولم تُخفَّف عتبتها ولم يُعدَّل عمل الآخرين (§5 في RESULTS)
 - [x] حدود معلنة: سطح ABI المغلق، لا headers/autolink، الملكية الصريحة عند حد C، `خارجي` العادي بلا تغيير، قياس SQLite على ويندوز مع بديل مكتبة C، خيارات `--pkg` بعد الأمر الفرعي
-- [x] `docs/compiler/RESULTS_P3_F1_EXTERN_C_ABI.md` + `MILESTONE_P3_F1.md` + تجميد `%TEMP%\shahin_snap_live14_20261225` و`%TEMP%\snap_live14_hashes.txt` (**{{TODO_FREEZE}}** ملف `.rs`، `diff_count=0`)
+- [x] `docs/compiler/RESULTS_P3_F1_EXTERN_C_ABI.md` + `MILESTONE_P3_F1.md` + تجميد `%TEMP%\shahin_snap_live14_20261225` و`%TEMP%\snap_live14_hashes.txt` (**587/587** ملف `.rs`، `diff_count=0`) + الالتزام والدفع إلى `origin tmp-linux-check` بعد التجميد (مسارات صريحة فقط)
 - [x] `docs/compiler/RESULTS_P3_F4_RUST_CDYLIB.md` + `MILESTONE_P3_F4.md` + تجميد `%TEMP%\shahin_snap_live15_20261225` و`%TEMP%\snap_live15_hashes.txt` (587 ملف `.rs`، `diff_count=0`)
 
 ### P3 — شرائح غير مغلقة

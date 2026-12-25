@@ -1,8 +1,128 @@
 {
   "schema": 1,
   "slice": "p3-f1-extern-c-abi-2026-12-24",
-  "comment": "P3/F1: C-bound extern ABI. Mutation p3f1-i32-return-double-percent restores the extra '%' in the i64->i32 return cast format (G4 defect); it is killed by control 6 (p3_f1_i32_return_and_arg_abi_casts_both_routes) through malformed IR (llc 'expected value token').",
+  "comment": "P3/F1: C-bound extern ABI. Nine planned mutations from docs/compiler/AO-P3-F1-EXTERN-C-ABI-PREREG-01.md section 3; each is killed by its named F1 control.",
   "mutations": [
+    {
+      "name": "p3f1-parser-drops-c-symbol",
+      "file": "src/parser.rs",
+      "find": "            } else {\r\n                c_symbol = Some(sym);\r\n                self.next_token();\r\n            }",
+      "replace": "            } else {\r\n                c_symbol = None;\r\n                let _ = sym;\r\n                self.next_token();\r\n            }",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f1_extern_c_abi_controls",
+        "p3_f1_c_abi_scalar_pointer_names_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f1_c_abi_scalar_pointer_names_both_routes"
+      ],
+      "note": "Parser consumes the C symbol string but drops it from ExternStatement; C-bound declarations fall back to ordinary extern/w_-prefixed lowering."
+    },
+    {
+      "name": "p3f1-legacy-call-name-not-mapped",
+      "file": "src/ast_to_mir.rs",
+      "find": "                .lookup(name)\r\n                .and_then(|sid| self.semantic.c_symbol_for(sid))",
+      "replace": "                .lookup(name)\r\n                .and_then(|sid| self.semantic.c_symbol_for(sid))\r\n                .filter(|_| false)",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f1_extern_c_abi_controls",
+        "p3_f1_c_abi_scalar_pointer_names_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f1_c_abi_scalar_pointer_names_both_routes"
+      ],
+      "note": "Legacy call lowering ignores the C-bound symbol map and uses get_c_runtime_name (w_-prefixed/undefined symbols)."
+    },
+    {
+      "name": "p3f1-arena-call-name-not-mapped",
+      "file": "src/arena_to_mir.rs",
+      "find": "                        } else {\r\n                            let runtime_name = if let Some(cs) = semantic.c_symbol_for(*name) {",
+      "replace": "                        } else {\r\n                            let runtime_name = if let Some(cs) = semantic.c_symbol_for(*name).filter(|_| false) {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f1_extern_c_abi_controls",
+        "p3_f1_c_abi_scalar_pointer_names_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f1_c_abi_scalar_pointer_names_both_routes"
+      ],
+      "note": "Arena call lowering ignores the C-bound symbol map on the ordinary-call branch and uses get_c_runtime_name."
+    },
+    {
+      "name": "p3f1-no-declare-emitted",
+      "file": "src/mir_to_ir.rs",
+      "find": "            if let Some(cs) = self.type_arena.c_symbol_for(*sym) {\r\n                let c_name = self.type_arena.pool().get(cs).to_string();",
+      "replace": "            if let Some(cs) = self.type_arena.c_symbol_for(*sym).filter(|_| false) {\r\n                let c_name = self.type_arena.pool().get(cs).to_string();",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f1_extern_c_abi_controls",
+        "p3_f1_c_abi_scalar_pointer_names_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f1_c_abi_scalar_pointer_names_both_routes"
+      ],
+      "note": "IR generator emits no declare lines for C-bound externs; final symbol validation fails closed or llc sees undefined values."
+    },
+    {
+      "name": "p3f1-unsupported-c-type-accepted",
+      "file": "src/semantic/mod.rs",
+      "find": "                if !Self::is_c_abi_param_annotation(&annotation.value)\r\n                    || !param_types\r\n                        .get(i)\r\n                        .map_or(false, Self::is_c_abi_param_type)\r\n                {",
+      "replace": "                if !Self::is_c_abi_param_annotation(&annotation.value)\r\n                    && param_types\r\n                        .get(i)\r\n                        .map_or(true, Self::is_c_abi_param_type)\r\n                {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f1_extern_c_abi_controls",
+        "p3_f1_unsupported_c_types_rejected_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f1_unsupported_c_types_rejected_both_routes"
+      ],
+      "note": "Legacy C ABI parameter validation accepts unsupported annotations such as منطقي instead of rejecting them fail-closed."
+    },
+    {
+      "name": "p3f1-link-libs-dropped",
+      "file": "src/qamar/compile.rs",
+      "find": "    for dir in link_dirs {\r\n        link_cmd.arg(\"-L\").arg(dir);\r\n    }\r\n    for lib in link_libs {",
+      "replace": "    for dir in link_dirs.iter().take(0) {\r\n        link_cmd.arg(\"-L\").arg(dir);\r\n    }\r\n    for lib in link_libs.iter().take(0) {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f1_extern_c_abi_controls",
+        "p3_f1_c_abi_scalar_pointer_names_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f1_c_abi_scalar_pointer_names_both_routes"
+      ],
+      "note": "Compile driver appends no user --link-dir/--link-lib arguments to the linker line; C-bound symbols fail to link."
+    },
     {
       "name": "p3f1-i32-return-double-percent",
       "file": "src/mir_to_ir.rs",
@@ -22,6 +142,46 @@
         "p3_f1_i32_return_and_arg_abi_casts_both_routes"
       ],
       "note": "Reintroduces the G4 double-percent return cast format so actual_load_reg (already '%N') renders as '%%N' in 'trunc i64 %%N to i32'; llc rejects the module with 'expected value token'."
+    },
+    {
+      "name": "p3f1-pkg-link-options-dropped",
+      "file": "src/main.rs",
+      "find": "                let exe = std::env::current_exe().expect(\"current_exe\");\r\n                if sub == \"build\" {",
+      "replace": "                let exe = std::env::current_exe().expect(\"current_exe\");\r\n                let link_dirs: Vec<String> = Vec::new();\r\n                let link_libs: Vec<String> = Vec::new();\r\n                if sub == \"build\" {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f1_extern_c_abi_controls",
+        "p3_f1_pkg_build_test_propagate_link_options_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f1_pkg_build_test_propagate_link_options_both_routes"
+      ],
+      "note": "--pkg build|test shadows the collected link options with empty vectors, so nothing is propagated to the child compile."
+    },
+    {
+      "name": "p3f1-invalid-symbol-accepted",
+      "file": "src/parser.rs",
+      "find": "            let mut chars = sym.chars();\r\n            let valid = match chars.next() {\r\n                Some(c) if c.is_ascii_alphabetic() || c == '_' => {\r\n                    chars.all(|c| c.is_ascii_alphanumeric() || c == '_')\r\n                }\r\n                _ => false,\r\n            };",
+      "replace": "            let mut chars = sym.chars();\r\n            let valid = chars.next().is_some();",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f1_extern_c_abi_controls",
+        "p3_f1_invalid_c_symbol_and_syntax_rejected_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f1_invalid_c_symbol_and_syntax_rejected_both_routes"
+      ],
+      "note": "C symbol validator accepts any non-empty string (leading digits, dashes, dots, spaces, non-ASCII) instead of rejecting at parse time."
     }
   ]
 }

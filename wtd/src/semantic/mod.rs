@@ -6196,10 +6196,17 @@ impl SemanticAnalyzer {
         };
 
         // F1 (1.2): C-bound externs accept only the closed C ABI type set.
-        if stmt.c_symbol.is_some() {
+        // The raw annotation spelling is authoritative: `مؤشر<...>` is rejected
+        // even though it resolves to a pointer type.
+        let is_c_bound = stmt.c_symbol.is_some();
+        if is_c_bound {
             let span = self.span_of(&stmt.span);
-            for (i, ty) in param_types.iter().enumerate() {
-                if !Self::is_c_abi_param_type(ty) {
+            for (i, annotation) in stmt.parameter_types.iter().enumerate() {
+                if !Self::is_c_abi_param_annotation(&annotation.value)
+                    || !param_types
+                        .get(i)
+                        .map_or(false, Self::is_c_abi_param_type)
+                {
                     self.add_ownership_error(
                         format!(
                             "نوع C ABI غير مدعوم في المعامل {} للدالة الخارجية '{}'",
@@ -6212,7 +6219,20 @@ impl SemanticAnalyzer {
                     return;
                 }
             }
-            if !Self::is_c_abi_return_type(&ret_type) {
+            if let Some(ref rt) = stmt.return_type {
+                if !Self::is_c_abi_return_annotation(&rt.value) || !Self::is_c_abi_return_type(&ret_type)
+                {
+                    self.add_ownership_error(
+                        format!(
+                            "نوع C ABI غير مدعوم في نوع الإرجاع للدالة الخارجية '{}'",
+                            func_name
+                        ),
+                        error_codes::SEM_TYPE_MISMATCH,
+                        span,
+                    );
+                    return;
+                }
+            } else if !Self::is_c_abi_return_type(&ret_type) {
                 self.add_ownership_error(
                     format!(
                         "نوع C ABI غير مدعوم في نوع الإرجاع للدالة الخارجية '{}'",
@@ -6236,12 +6256,16 @@ impl SemanticAnalyzer {
             });
         }
 
-        self.verify_extern_runtime_abi(
-            &stmt.name.value,
-            &param_types,
-            &ret_type,
-            self.span_of(&stmt.span),
-        );
+        // F1: C-bound symbols are external C names, not runtime builtins; the
+        // runtime ABI registry verifies ordinary externs only.
+        if !is_c_bound {
+            self.verify_extern_runtime_abi(
+                &stmt.name.value,
+                &param_types,
+                &ret_type,
+                self.span_of(&stmt.span),
+            );
+        }
 
         // Store the function return type for MIR-to-IR conversion
         self.add_function_return_type(func_name.clone(), ret_type.clone());
@@ -6277,6 +6301,29 @@ impl SemanticAnalyzer {
 
     fn is_c_abi_return_type(ty: &ShahinType) -> bool {
         Self::is_c_abi_param_type(ty) || matches!(ty, ShahinType::Void)
+    }
+
+    /// F1 (1.2): closed C ABI annotation spellings for a C-bound parameter.
+    fn is_c_abi_param_annotation(annotation: &str) -> bool {
+        matches!(
+            annotation.trim(),
+            "عدد"
+                | "عدد64"
+                | "i64"
+                | "عدد32"
+                | "i32"
+                | "عشري"
+                | "عشري64"
+                | "f64"
+                | "نص"
+                | "مؤشر"
+        )
+    }
+
+    /// F1 (1.2): closed C ABI annotation spellings for a C-bound return.
+    fn is_c_abi_return_annotation(annotation: &str) -> bool {
+        Self::is_c_abi_param_annotation(annotation)
+            || matches!(annotation.trim(), "فراغ" | "فارغ" | "void")
     }
 
     /// The LLVM ABI type a declared extern type promises.
