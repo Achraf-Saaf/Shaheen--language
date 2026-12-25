@@ -1,0 +1,148 @@
+{
+  "schema": 1,
+  "slice": "p3-f4-rust-cdylib-2026-12-25",
+  "comment": "P3/F4: Rust cdylib interop. Seven planned mutations; each killed by its named F4 control. Ownership across FFI is programmer-managed (F1 sec. 5 boundary); no production code auto-releases foreign pointers, so no mutation targets controls 5/11 beyond the extern-call path (covered by p3f4-parser-drops-c-symbol).",
+  "mutations": [
+    {
+      "name": "p3f4-parser-drops-c-symbol",
+      "file": "src/parser.rs",
+      "find": "            } else {\n                c_symbol = Some(sym);\n                self.next_token();\n            }",
+      "replace": "            } else {\n                c_symbol = None;\n                let _ = sym;\n                self.next_token();\n            }",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f4_rust_cdylib_controls",
+        "p3_f4_rust_scalar_roundtrip_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f4_rust_scalar_roundtrip_both_routes"
+      ],
+      "note": "Parser consumes the C symbol string but drops it from ExternStatement."
+    },
+    {
+      "name": "p3f4-legacy-call-name-not-mapped",
+      "file": "src/ast_to_mir.rs",
+      "find": "                .lookup(name)\n                .and_then(|sid| self.semantic.c_symbol_for(sid))",
+      "replace": "                .lookup(name)\n                .and_then(|sid| self.semantic.c_symbol_for(sid))\n                .filter(|_| false)",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f4_rust_cdylib_controls",
+        "p3_f4_rust_scalar_roundtrip_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f4_rust_scalar_roundtrip_both_routes"
+      ],
+      "note": "Legacy call lowering ignores the C-bound symbol map."
+    },
+    {
+      "name": "p3f4-arena-call-name-not-mapped",
+      "file": "src/arena_to_mir.rs",
+      "find": "                        } else {\n                            let runtime_name = if let Some(cs) = semantic.c_symbol_for(*name) {",
+      "replace": "                        } else {\n                            let runtime_name = if let Some(cs) = semantic.c_symbol_for(*name).filter(|_| false) {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f4_rust_cdylib_controls",
+        "p3_f4_rust_scalar_roundtrip_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f4_rust_scalar_roundtrip_both_routes"
+      ],
+      "note": "Arena call lowering ignores the C-bound symbol map."
+    },
+    {
+      "name": "p3f4-no-declare-emitted",
+      "file": "src/mir_to_ir.rs",
+      "find": "            if let Some(cs) = self.type_arena.c_symbol_for(*sym) {\n                let c_name = self.type_arena.pool().get(cs).to_string();",
+      "replace": "            if let Some(cs) = self.type_arena.c_symbol_for(*sym).filter(|_| false) {\n                let c_name = self.type_arena.pool().get(cs).to_string();",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f4_rust_cdylib_controls",
+        "p3_f4_rust_scalar_roundtrip_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f4_rust_scalar_roundtrip_both_routes"
+      ],
+      "note": "IR generator does not emit declare for C-bound externs."
+    },
+    {
+      "name": "p3f4-link-libs-dropped",
+      "file": "src/qamar/compile.rs",
+      "find": "    for dir in link_dirs {\n        link_cmd.arg(\"-L\").arg(dir);\n    }\n    for lib in link_libs {",
+      "replace": "    for dir in link_dirs.iter().take(0) {\n        link_cmd.arg(\"-L\").arg(dir);\n    }\n    for lib in link_libs.iter().take(0) {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f4_rust_cdylib_controls",
+        "p3_f4_rust_scalar_roundtrip_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f4_rust_scalar_roundtrip_both_routes",
+        "p3_f4_rust_missing_symbol_fails_at_link_both_routes"
+      ],
+      "note": "Compile driver ignores user --link-lib/--link-dir arguments."
+    },
+    {
+      "name": "p3f4-unsafe-boundary-bypassed-legacy",
+      "file": "src/semantic/mod.rs",
+      "find": "        if self.extern_functions.contains(&func_name) && self.unsafe_depth == 0 {",
+      "replace": "        if self.extern_functions.contains(&func_name) && false {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f4_rust_cdylib_controls",
+        "p3_f4_rust_unsafe_boundary_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f4_rust_unsafe_boundary_both_routes"
+      ],
+      "note": "Legacy semantic analyzer no longer enforces the unsafe boundary for extern calls."
+    },
+    {
+      "name": "p3f4-unsafe-boundary-bypassed-arena",
+      "file": "src/semantic_arena.rs",
+      "find": "            ArenaTypeKind::UnsafeFunction(params, ret_tid) => {\n                if self.unsafe_depth == 0 {\n                    self.error(\n                        \"Calling an extern function requires an explicit unsafe block\".to_string(),",
+      "replace": "            ArenaTypeKind::UnsafeFunction(params, ret_tid) => {\n                if false {\n                    self.error(\n                        \"Calling an extern function requires an explicit unsafe block\".to_string(),",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f4_rust_cdylib_controls",
+        "p3_f4_rust_unsafe_boundary_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f4_rust_unsafe_boundary_both_routes"
+      ],
+      "note": "Arena semantic analyzer no longer enforces the unsafe boundary for extern calls."
+    }
+  ]
+}

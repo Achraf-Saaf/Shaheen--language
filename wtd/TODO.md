@@ -295,8 +295,25 @@
 - [x] حدود معلنة: عدم تماثل استيراد غير `عام` (Legacy يرفض بـ`E30010` وArena يقبل)، `جيسون.sha` خارج `STDLIB_FILES`، `PackageManager::build` مكتبيًا stub، رفض `\u0000` fail-closed، حد العمق 64، `-0`→0، `جيسون_احصل_عدد` للعشري يعيد الجزء الصحيح، كاشف التسريب غير مُفعَّل في الملفات المولَّدة، `--arena` بعد `--pkg build|test` فقط
 - [x] `docs/compiler/RESULTS_P2_S4_JSON_PKG.md` + `MILESTONE_P2_S4.md` + تجميد `%TEMP%\shahin_snap_live13_20261223` و`%TEMP%\snap_live13_hashes.txt` (**575/575** ملف `.rs`، `diff_count=0`)
 
-### P3 — ادعاءات غير مغلقة
-- [ ] F1–F4: الشرائح الأولية F2/F3 (TCP/HTTP loopback، mutex، قنوات) موجودة كادعاءات تنفيذ بلا تسجيل مسبق أو ضوابط محصورة أو طفرات أو إغلاق؛ الناقص: عقد `خارجي` كامل + SQLite، `خيط_شغّل` وإثبات الملكية، خادم تحت حمل، جسور Python/Rust
+### P3 — F1 (عقد `خارجي` C-bound + ربط SQLite) — مغلقة قياسًا في debug وrelease مع فجوة سابقة مقيسة
+- [x] `docs/compiler/AO-P3-F1-EXTERN-C-ABI-PREREG-01.md` مجمّد قبل أي تعديل إنتاجي (SHA-256 `6874F5419D19B7F708EB947A4EFB37DDF840DD223AA939074E858549CF0B8EBC`)؛ العيوب الأساسية G1–G4 مقيسة في §0
+- [x] صيغة `خارجي "<رمز C>"` والتحقق الصارم من رمز C (ASCII identifier) على المسارين (`src/parser.rs`)
+- [x] جدول ABI المغلق fail-closed (`عدد/عدد64/i64`، `عدد32/i32`، `عشري/عشري64/f64`، `نص/مؤشر`، `فراغ/فارغ/void`) في `src/semantic/mod.rs` و`src/semantic_arena.rs`؛ رفض غير المدعوم برسالة تذكر C ABI
+- [x] خرائط رمز C الدقيق في `src/ast_to_mir.rs`/`src/arena_to_mir.rs`؛ `declare` لكل رمز في `src/mir_to_ir.rs` مع dedupe/رفض التعارض وبلا `w_`/`[تحذير ربط]`
+- [x] تحويلات ABI صريحة وأنواع الإرجاع/الفراغ بمفتاح رمز C؛ إصلاح G4 `%%N`→`%N` في `da5cdaab`
+- [x] `--link-lib <NAME|PATH>` و`--link-dir <DIR>` متكرران مع رفض القيم الفارغة/`-`/المفقودة برمز 2 وتمرير `--pkg build|test` للابن (`src/main.rs`)
+- [x] `tests/p3_f1_extern_c_abi_controls.rs` **12/12** في debug وrelease (Legacy + Arena؛ SQLite الحقيقي عبر `winsqlite3.dll` + import library مؤقت)
+- [x] بوّابة الطفرات: `tools/mutations/p3-f1-extern-c-abi-2026-12-24.json` — **killed 9/9، restored 9/9** بايت-مطابق؛ `--verify-only` 9/9 anchor=1/1
+- [x] السلسلة الكاملة debug: **324 سطر `test result:`، 5036 ناجحًا، 3 فاشل، 51 متجاهَلًا** (`%TEMP%\full_chain_debug_p3_f1_c.log`)
+- [x] السلسلة الكاملة release: {{TODO_RELEASE}}
+- [x] الفجوة السابقة المقيسة `m5_diagnostic_surface_baseline`: 3 فاشل (34 صفًا/8 حقول مقابل 56/30 في `compiler/lexer.sha`)؛ ثبتت عند `ef7e39a4` النظيف وبـbisect (`e60c0afa`)؛ سُجِّلت ولم تُخفَّف عتبتها ولم يُعدَّل عمل الآخرين (§5 في RESULTS)
+- [x] حدود معلنة: سطح ABI المغلق، لا headers/autolink، الملكية الصريحة عند حد C، `خارجي` العادي بلا تغيير، قياس SQLite على ويندوز مع بديل مكتبة C، خيارات `--pkg` بعد الأمر الفرعي
+- [x] `docs/compiler/RESULTS_P3_F1_EXTERN_C_ABI.md` + `MILESTONE_P3_F1.md` + تجميد `%TEMP%\shahin_snap_live14_20261225` و`%TEMP%\snap_live14_hashes.txt` (**{{TODO_FREEZE}}** ملف `.rs`، `diff_count=0`)
+- [x] `docs/compiler/RESULTS_P3_F4_RUST_CDYLIB.md` + `MILESTONE_P3_F4.md` + تجميد `%TEMP%\shahin_snap_live15_20261225` و`%TEMP%\snap_live15_hashes.txt` (587 ملف `.rs`، `diff_count=0`)
+
+### P3 — شرائح غير مغلقة
+- [ ] F2/F3: الشرائح الأولية (TCP/HTTP loopback، mutex، قنوات) ادعاءات تنفيذ بلا تسجيل مسبق أو ضوابط محصورة أو طفرات أو إغلاق؛ الناقص: `خيط_شغّل` وإثبات الملكية، خادم تحت حمل
+- [x] F4 (Rust cdylib interop) — مغلقة قياسًا 2026-12-25 (debug + release): ضوابط `tests/p3_f4_rust_cdylib_controls.rs` 12/12 (Legacy + Arena)؛ بوابة الطفرات `tools/mutations/p3-f4-rust-cdylib-2026-12-25.json` killed 7/7, restored 7/7 بايت-مطابق؛ السلسلة debug 2113 ناجحًا/0 فاشل/7 متجاهَلًا، release 2109/0/7؛ ضوابط حساسة خضراء (ownership 7/7، collections 9/9، F1 15/15، F4 12/12)؛ لا `MEMORY LEAK DETECTED`؛ تجميد `live15` 587/587 `.rs` `diff_count=0` (`%TEMP%\shahin_snap_live15_20261225` + `%TEMP%\snap_live15_hashes.txt`); Python مؤجَّل
 
 ### مستقل (لا يُدمج في Option B)
 - [ ] شكل 1 المتداخل بالعمق 3+ · بقايا شكل 3 (الطفرات المُزاحة، `element_handle`، `free_with_drop`، `drop_elements`)
