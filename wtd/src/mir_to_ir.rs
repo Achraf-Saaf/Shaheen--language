@@ -7976,98 +7976,6 @@ impl<'a> MirToIr<'a> {
                 // argument register, so the slot kept garbage above it
                 // (measured: `م[0] = س` with س = -5 read back as 4294967291).
                 // Widen every integer element value to the word width.
-                let array_word_arg = if matches!(
-                    func_str.as_str(),
-                    "@shahin_array_set" | "@shahin_array_set_owned"
-                ) {
-                    Some(2usize)
-                } else if func_str == "@shahin_array_push" {
-                    Some(1usize)
-                } else {
-                    None
-                };
-                if let Some(index) = array_word_arg {
-                    if let Some(arg) = args_str.get_mut(index) {
-                        if let Some((arg_ty, arg_val)) = arg.clone().split_once(' ') {
-                            if let Some(from) = integer_ir_width(arg_ty) {
-                                if from != 64 {
-                                    let op = if 64 < from {
-                                        "trunc"
-                                    } else {
-                                        integer_widen_op(arg_ty)
-                                    };
-                                    let cast_reg = self.next_reg;
-                                    self.next_reg += 1;
-                                    self.ir_lines.push(format!(
-                                        "  %{} = {} {} {} to i64",
-                                        cast_reg, op, arg_ty, arg_val
-                                    ));
-                                    *arg = format!("i64 %{}", cast_reg);
-                                }
-                            } else if arg_ty.ends_with('*') {
-                                // Pointer element value: pass its word as i64.
-                                let cast_reg = self.next_reg;
-                                self.next_reg += 1;
-                                self.ir_lines.push(format!(
-                                    "  %{} = ptrtoint {} {} to i64",
-                                    cast_reg, arg_ty, arg_val
-                                ));
-                                *arg = format!("i64 %{}", cast_reg);
-                            }
-                        }
-                    }
-                }
-
-                // A boxed element is allocated on first touch. The element
-                // size is a property of the static element type, not of any
-                // operand, so the backend appends it to the MIR call's two
-                // arguments (array, index).
-                if func_str == "@shahin_array_element_box" && args_str.len() == 2 {
-                    let element_ty = match args.first() {
-                        Some(Operand::Copy(ty, _)) | Some(Operand::Move(ty, _)) => {
-                            let container = self.type_arena.type_id_to_shahin_type(*ty);
-                            Self::nested_container_element(&container)
-                        }
-                        _ => None,
-                    };
-                    let Some(element_ty) = element_ty else {
-                        self.backend_error = Some(
-                            "shahin_array_element_box cannot resolve the element type of its array argument"
-                                .to_string(),
-                        );
-                        return;
-                    };
-                    if Self::array_element_needs_boxing(&element_ty) {
-                        if !self.type_deep_cloneable(&element_ty) {
-                            self.backend_error = Some(format!(
-                                "لا يمكن الوصول إلى عنصر من نوع '{}' داخل مصفوفة: النوع يملك بيانات لا يوجد لها نسخ عميق بعد",
-                                element_ty
-                            ));
-                            return;
-                        }
-                        let element_ir = self.shahin_type_to_ir(&element_ty);
-                        let size_ptr = self.next_reg;
-                        self.next_reg += 1;
-                        self.ir_lines.push(format!(
-                            "  %{} = getelementptr {}, {}* null, i32 1",
-                            size_ptr, element_ir, element_ir
-                        ));
-                        let size_reg = self.next_reg;
-                        self.next_reg += 1;
-                        self.ir_lines.push(format!(
-                            "  %{} = ptrtoint {}* %{} to i64",
-                            size_reg, element_ir, size_ptr
-                        ));
-                        args_str.push(format!("i64 %{}", size_reg));
-                    } else {
-                        self.backend_error = Some(format!(
-                            "shahin_array_element_box requested for a non-boxed element type '{}'",
-                            element_ty
-                        ));
-                        return;
-                    }
-                }
-
                 // A container store takes ownership of the element it holds:
                 // the array's drop frees every element, so handing it a
                 // binding's string pointer would make the binding and the array
@@ -8081,6 +7989,11 @@ impl<'a> MirToIr<'a> {
                 // Installing the handle itself would leave one `data` buffer
                 // owned by two descriptors (double free), and `strdup`ing the
                 // descriptor bytes is not a duplicate either.
+                //
+                // NOTE: this store handling (deep clone + slot release) runs
+                // BEFORE the array-word normalization below, so the nested-array
+                // branch still sees the original `i8* %reg` and can clone it.
+                // Normalization (ptrtoint) happens after, on the cloned value.
                 if func_str.contains("shahin_array_set") {
                     let element_kind = match args.get(2) {
                         Some(Operand::Copy(ty, _)) => {
@@ -8218,6 +8131,112 @@ impl<'a> MirToIr<'a> {
                         }
                     }
                 }
+
+                let array_word_arg = if matches!(
+                    func_str.as_str(),
+                    "@shahin_array_set" | "@shahin_array_set_owned"
+                ) {
+                    Some(2usize)
+                } else if func_str == "@shahin_array_push" {
+                    Some(1usize)
+                } else {
+                    None
+                };
+                if let Some(index) = array_word_arg {
+                    if let Some(arg) = args_str.get_mut(index) {
+                        if let Some((arg_ty, arg_val)) = arg.clone().split_once(' ') {
+                            if let Some(from) = integer_ir_width(arg_ty) {
+                                if from != 64 {
+                                    let op = if 64 < from {
+                                        "trunc"
+                                    } else {
+                                        integer_widen_op(arg_ty)
+                                    };
+                                    let cast_reg = self.next_reg;
+                                    self.next_reg += 1;
+                                    self.ir_lines.push(format!(
+                                        "  %{} = {} {} {} to i64",
+                                        cast_reg, op, arg_ty, arg_val
+                                    ));
+                                    *arg = format!("i64 %{}", cast_reg);
+                                }
+                            } else if arg_ty.ends_with('*') {
+                                // Pointer element value: pass its word as i64.
+                                let cast_reg = self.next_reg;
+                                self.next_reg += 1;
+                                self.ir_lines.push(format!(
+                                    "  %{} = ptrtoint {} {} to i64",
+                                    cast_reg, arg_ty, arg_val
+                                ));
+                                *arg = format!("i64 %{}", cast_reg);
+                            }
+                        }
+                    }
+                }
+
+                // A boxed element is allocated on first touch. The element
+                // size is a property of the static element type, not of any
+                // operand, so the backend appends it to the MIR call's two
+                // arguments (array, index).
+                if func_str == "@shahin_array_element_box" && args_str.len() == 2 {
+                    let element_ty = match args.first() {
+                        Some(Operand::Copy(ty, _)) | Some(Operand::Move(ty, _)) => {
+                            let container = self.type_arena.type_id_to_shahin_type(*ty);
+                            Self::nested_container_element(&container)
+                        }
+                        _ => None,
+                    };
+                    let Some(element_ty) = element_ty else {
+                        self.backend_error = Some(
+                            "shahin_array_element_box cannot resolve the element type of its array argument"
+                                .to_string(),
+                        );
+                        return;
+                    };
+                    if Self::array_element_needs_boxing(&element_ty) {
+                        if !self.type_deep_cloneable(&element_ty) {
+                            self.backend_error = Some(format!(
+                                "لا يمكن الوصول إلى عنصر من نوع '{}' داخل مصفوفة: النوع يملك بيانات لا يوجد لها نسخ عميق بعد",
+                                element_ty
+                            ));
+                            return;
+                        }
+                        let element_ir = self.shahin_type_to_ir(&element_ty);
+                        let size_ptr = self.next_reg;
+                        self.next_reg += 1;
+                        self.ir_lines.push(format!(
+                            "  %{} = getelementptr {}, {}* null, i32 1",
+                            size_ptr, element_ir, element_ir
+                        ));
+                        let size_reg = self.next_reg;
+                        self.next_reg += 1;
+                        self.ir_lines.push(format!(
+                            "  %{} = ptrtoint {}* %{} to i64",
+                            size_reg, element_ir, size_ptr
+                        ));
+                        args_str.push(format!("i64 %{}", size_reg));
+                    } else {
+                        self.backend_error = Some(format!(
+                            "shahin_array_element_box requested for a non-boxed element type '{}'",
+                            element_ty
+                        ));
+                        return;
+                    }
+                }
+
+                // A container store takes ownership of the element it holds:
+                // the array's drop frees every element, so handing it a
+                // binding's string pointer would make the binding and the array
+                // two owners of one allocation. A `نص` value read from a place
+                // is therefore duplicated here (literal arguments were already
+                // duplicated above).
+                //
+                // An ARRAY element is an owning runtime handle with no shallow
+                // duplicate: the container receives a deep clone, so it and the
+                // source temporary/binding release independent descriptors.
+                // Installing the handle itself would leave one `data` buffer
+                // owned by two descriptors (double free), and `strdup`ing the
+                // descriptor bytes is not a duplicate either.
 
                 // `مصفوفة_اضف` KEEPS the appended value: push copies the
                 // pointer-sized element into the array buffer, and the array's
