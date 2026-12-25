@@ -360,3 +360,43 @@ fn ctrl_c_extern_i32_result_into_i64_local_keeps_sign_both_routes() {
         assert_no_zext_i32_to_i64(&combined, arena);
     }
 }
+
+#[test]
+fn ctrl_array_value_word_declared_i64_both_routes() {
+    let source = r#"دالة رئيسية() -> عدد {
+    متغير م: مصفوفة<عدد> = مصفوفة_جديدة(2)
+    م[0] = 7
+    مصفوفة_اضف(م, 9)
+    أرجع 0
+}
+"#;
+    for arena in [false, true] {
+        let dir = tempfile::tempdir().expect("workspace");
+        let source_path = dir.path().join("main.sha");
+        std::fs::write(&source_path, source).expect("write source");
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_shahin"));
+        cmd.arg(&source_path).current_dir(dir.path());
+        if arena {
+            cmd.arg("--arena");
+        }
+        cmd.arg("--stop-after").arg("ir");
+        let out = cmd.output().expect("run shahin");
+        let code = out.status.code().unwrap_or(-99);
+        let combined = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let ir = std::fs::read_to_string(dir.path().join("output.exe.ll")).unwrap_or_default();
+        let full = format!("{combined}\n{ir}");
+        assert_eq!(code, 0, "compile (arena={arena}):\n{full}");
+        assert!(
+            full.contains("declare void @shahin_array_set(i8*, i64, i64)"),
+            "shahin_array_set value word must be i64 (arena={arena}):\n{full}"
+        );
+        assert!(
+            full.contains("declare i8* @shahin_array_push(i8*, i64)"),
+            "shahin_array_push value word must be i64 (arena={arena}):\n{full}"
+        );
+    }
+}

@@ -721,7 +721,7 @@ impl<'a> MirToIr<'a> {
             .push("declare i8* @shahin_array_get(i8*, i64)".to_string());
 
         self.ir_lines
-            .push("declare void @shahin_array_set(i8*, i64, i8*)".to_string());
+            .push("declare void @shahin_array_set(i8*, i64, i64)".to_string());
 
         self.ir_lines
             .push("declare void @shahin_array_set_owned(i8*, i64, i8*)".to_string());
@@ -741,7 +741,7 @@ impl<'a> MirToIr<'a> {
             .push("declare void @shahin_array_copy_in(i8*, i64, i8*, i64)".to_string());
 
         self.ir_lines
-            .push("declare i8* @shahin_array_push(i8*, i8*)".to_string());
+            .push("declare i8* @shahin_array_push(i8*, i64)".to_string());
 
         // 2D Array functions
 
@@ -8004,6 +8004,15 @@ impl<'a> MirToIr<'a> {
                                     ));
                                     *arg = format!("i64 %{}", cast_reg);
                                 }
+                            } else if arg_ty.ends_with('*') {
+                                // Pointer element value: pass its word as i64.
+                                let cast_reg = self.next_reg;
+                                self.next_reg += 1;
+                                self.ir_lines.push(format!(
+                                    "  %{} = ptrtoint {} {} to i64",
+                                    cast_reg, arg_ty, arg_val
+                                ));
+                                *arg = format!("i64 %{}", cast_reg);
                             }
                         }
                     }

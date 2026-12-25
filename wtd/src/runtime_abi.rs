@@ -944,7 +944,7 @@ pub fn create_default_registry() -> RuntimeAbiRegistry {
     registry.register(
         RuntimeAbiFunction::new(
             "shahin_array_set",
-            "declare void @shahin_array_set(i8*, i64, i8*)",
+            "declare void @shahin_array_set(i8*, i64, i64)",
         )
         .with_arabic_names(vec!["مصفوفه_عين", "مصفوفة_عين"])
         .with_sanitized_prefixes(vec!["w_x645x635x641x648x641x647_x639x649x646"])
@@ -1050,7 +1050,7 @@ pub fn create_default_registry() -> RuntimeAbiRegistry {
     registry.register(
         RuntimeAbiFunction::new(
             "shahin_array_push",
-            "declare i8* @shahin_array_push(i8*, i8*)",
+            "declare i8* @shahin_array_push(i8*, i64)",
         )
         .with_arabic_names(vec!["مصفوفه_اضف", "مصفوفة_اضف"])
         .with_sanitized_prefixes(vec![
@@ -1795,7 +1795,7 @@ mod tests {
         let verifier = RuntimeAbiVerifier::new(&registry);
         let ir_lines = vec![
             "declare void @print_i64(i64)".to_string(),
-            "declare void @shahin_array_set(i8*, i64, i8*)".to_string(),
+            "declare void @shahin_array_set(i8*, i64, i64)".to_string(),
             "declare void @shahin_array_set_owned(i8*, i64, i8*)".to_string(),
             "declare i8* @shahin_array_new(i64)".to_string(),
             "declare i8* @shahin_array_new_typed(i64, i64)".to_string(),
@@ -1819,7 +1819,7 @@ mod tests {
             "declare i8* @shahin_array_get(i8*, i64)".to_string(),
             "declare i64 @shahin_array_length(i8*)".to_string(),
             "declare i64 @shahin_array_element_size(i8*)".to_string(),
-            "declare i8* @shahin_array_push(i8*, i8*)".to_string(),
+            "declare i8* @shahin_array_push(i8*, i64)".to_string(),
             "declare i8* @shahin_array2d_new(i64, i64)".to_string(),
             "declare i64 @shahin_array2d_get(i8*, i64, i64)".to_string(),
             "declare i64 @shahin_array2d_set(i8*, i64, i64, i64)".to_string(),
