@@ -521,3 +521,176 @@ fn g4_i32_negative_sign_extension_assignment_both_routes() {
         );
     }
 }
+
+#[test]
+fn g4_i64_value_to_i32_shahin_argument_trunc_both_routes() {
+    let source = r#"دالة عبئ32(س: عدد32) -> عدد32 {
+    رجع س
+}
+دالة رئيسية() -> عدد {
+    متغير ن: عدد64 = 123
+    متغير ر: عدد32
+    ر = عبئ32(ن)
+    اطبع_عدد(ر)
+    متغير ص: عدد32
+    ص = عبئ32(ن + 1)
+    اطبع_عدد(ص)
+    متغير ك: عدد32
+    ك = عبئ32(7)
+    اطبع_عدد(ك)
+    أرجع 0
+}
+"#;
+    for arena in [false, true] {
+        let dir = tempfile::tempdir().expect("workspace");
+        let source_path = dir.path().join("main.sha");
+        fs::write(&source_path, source).expect("write source");
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_shahin"));
+        cmd.arg(&source_path).current_dir(dir.path());
+        if arena {
+            cmd.arg("--arena");
+        }
+        let out = cmd.output().expect("run shahin");
+        let combined = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            out.status.code().unwrap_or(-99),
+            0,
+            "compile (arena={arena}):\n{combined}"
+        );
+        let ir = fs::read_to_string(dir.path().join("output.exe.ll")).expect("read IR");
+        let call_lines: Vec<&str> = ir
+            .lines()
+            .map(|l| l.trim())
+            .filter(|l| l.contains(" = call i32 @w_"))
+            .collect();
+        assert_eq!(
+            call_lines.len(),
+            3,
+            "expected three i32 Shahin call sites (arena={arena}):\n{ir}"
+        );
+        for line in &call_lines {
+            assert!(
+                !line.contains("i64"),
+                "i32 parameter receives i64 argument (arena={arena}): {line}\n{ir}"
+            );
+            assert!(
+                line.contains("(i32 %"),
+                "i32 parameter misses i32 argument (arena={arena}): {line}\n{ir}"
+            );
+        }
+        let trunc_count = ir
+            .lines()
+            .filter(|l| l.trim_start().contains("= trunc i64 ") && l.contains(" to i32"))
+            .count();
+        assert!(
+            trunc_count >= 4,
+            "expected explicit i64 to i32 truncs for each argument and return (arena={arena}), found {trunc_count}:\n{ir}"
+        );
+        let run = Command::new(dir.path().join("output.exe"))
+            .current_dir(dir.path())
+            .output()
+            .expect("run exe");
+        let run_out = String::from_utf8_lossy(&run.stdout).to_string();
+        assert_eq!(run.status.code().unwrap_or(-99), 0, "{combined}");
+        let lines: Vec<&str> = run_out.lines().map(|l| l.trim()).collect();
+        assert_eq!(
+            lines,
+            vec!["123", "124", "7"],
+            "expected output 123, 124, 7 (arena={arena}), got: {run_out}\n{combined}"
+        );
+    }
+}
+
+#[test]
+fn g4_i64_value_to_i32_extern_argument_trunc_both_routes() {
+    let source = r#"خارجي "add32" دالة add32(أ: عدد32, ب: عدد32) -> عدد32
+دالة رئيسية() -> عدد {
+    متغير ن: عدد64 = 10
+    متغير ر: عدد32
+    غير_آمن { ر = add32(ن, 2) }
+    اطبع_عدد(ر)
+    متغير ص: عدد32
+    غير_آمن { ص = add32(ن + 1, 3) }
+    اطبع_عدد(ص)
+    متغير ك: عدد32
+    غير_آمن { ك = add32(7, 8) }
+    اطبع_عدد(ك)
+    أرجع 0
+}
+"#;
+    for arena in [false, true] {
+        let dir = tempfile::tempdir().expect("workspace");
+        build_c_int32_lib(dir.path());
+        let source_path = dir.path().join("main.sha");
+        fs::write(&source_path, source).expect("write source");
+        let dir_str = dir.path().to_string_lossy().to_string();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_shahin"));
+        cmd.arg(&source_path).current_dir(dir.path());
+        if arena {
+            cmd.arg("--arena");
+        }
+        cmd.args(["--link-dir", &dir_str, "--link-lib", "add32"]);
+        let out = cmd.output().expect("run shahin");
+        let combined = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            out.status.code().unwrap_or(-99),
+            0,
+            "compile (arena={arena}):\n{combined}"
+        );
+        let ir = fs::read_to_string(dir.path().join("output.exe.ll")).expect("read IR");
+        let call_lines: Vec<&str> = ir
+            .lines()
+            .map(|l| l.trim())
+            .filter(|l| l.contains(" = call i32 @add32("))
+            .collect();
+        assert_eq!(
+            call_lines.len(),
+            3,
+            "expected three i32 extern call sites (arena={arena}):\n{ir}"
+        );
+        for line in &call_lines {
+            let args = line
+                .split_once('(')
+                .map(|(_, rest)| rest.trim_end_matches(')'))
+                .unwrap_or("");
+            assert!(
+                !args.contains("i64"),
+                "C i32 callee receives i64 argument (arena={arena}): {line}\n{ir}"
+            );
+            for arg in args.split(',') {
+                assert!(
+                    arg.trim().starts_with("i32 "),
+                    "C i32 callee argument is not i32 (arena={arena}): {line}\n{ir}"
+                );
+            }
+        }
+        let trunc_count = ir
+            .lines()
+            .filter(|l| l.trim_start().contains("= trunc i64 ") && l.contains(" to i32"))
+            .count();
+        assert!(
+            trunc_count >= 5,
+            "expected explicit i64 to i32 truncs for extern arguments (arena={arena}), found {trunc_count}:\n{ir}"
+        );
+        let run = Command::new(dir.path().join("output.exe"))
+            .current_dir(dir.path())
+            .output()
+            .expect("run exe");
+        let run_out = String::from_utf8_lossy(&run.stdout).to_string();
+        assert_eq!(run.status.code().unwrap_or(-99), 0, "{combined}");
+        let lines: Vec<&str> = run_out.lines().map(|l| l.trim()).collect();
+        assert_eq!(
+            lines,
+            vec!["12", "14", "15"],
+            "expected output 12, 14, 15 (arena={arena}), got: {run_out}\n{combined}"
+        );
+    }
+}
