@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "slice": "p3-f1-extern-c-abi-2026-12-24",
+  "comment": "P3/F1: C-bound extern ABI. Mutation p3f1-i32-return-double-percent restores the extra '%' in the i64->i32 return cast format (G4 defect); it is killed by control 6 (p3_f1_i32_return_and_arg_abi_casts_both_routes) through malformed IR (llc 'expected value token').",
+  "mutations": [
+    {
+      "name": "p3f1-i32-return-double-percent",
+      "file": "src/mir_to_ir.rs",
+      "find": "\"  %{} = trunc i64 {} to i32\"",
+      "replace": "\"  %{} = trunc i64 %{} to i32\"",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f1_extern_c_abi_controls",
+        "p3_f1_i32_return_and_arg_abi_casts_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f1_i32_return_and_arg_abi_casts_both_routes"
+      ],
+      "note": "Reintroduces the G4 double-percent return cast format so actual_load_reg (already '%N') renders as '%%N' in 'trunc i64 %%N to i32'; llc rejects the module with 'expected value token'."
+    }
+  ]
+}
