@@ -414,8 +414,8 @@ fn p3_f1_i32_return_and_arg_abi_casts_both_routes() {
                 "G4 probe IR has %% ({profile}, arena={arena}):\n{ir}"
             );
             assert!(
-                ir.contains(" = zext i32 %") && ir.contains(" = trunc i64 %"),
-                "G4 probe must emit valid zext/trunc casts ({profile}, arena={arena}):\n{ir}"
+                ir.contains(" = sext i32 %") && ir.contains(" = trunc i64 %"),
+                "G4 probe must emit valid sext/trunc casts ({profile}, arena={arena}):\n{ir}"
             );
             let lines: Vec<&str> = run_out.lines().map(|l| l.trim()).collect();
             assert_eq!(
@@ -452,8 +452,8 @@ fn p3_f1_i32_return_and_arg_abi_casts_both_routes() {
                 "missing i32 declare for shahin_scale32 ({profile}, arena={arena}):\n{ir}"
             );
             assert!(
-                ir.contains(" = zext i32 %") && ir.contains(" = trunc i64 %"),
-                "C int32 probe must emit valid zext/trunc casts ({profile}, arena={arena}):\n{ir}"
+                ir.contains(" = sext i32 %") && ir.contains(" = trunc i64 %"),
+                "C int32 probe must emit valid sext/trunc casts ({profile}, arena={arena}):\n{ir}"
             );
             assert!(
                 !combined.to_uppercase().contains("MEMORY LEAK"),

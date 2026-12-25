@@ -14,6 +14,21 @@ fn is_integer_ir_type(ty: &str) -> bool {
     integer_ir_width(ty).is_some()
 }
 
+/// LLVM opcode that widens an integer VALUE of `src` to a wider width.
+///
+/// Shahin integers (`عدد`, `عدد32`, `عدد64`) are signed two's-complement, so a
+/// widening must be `sext`: a `zext` turned `-1` (an `عدد32`) into 4294967295
+/// when it reached an `عدد` slot or met a 64-bit comparison operand. Booleans
+/// (`i1`) and bytes (`i8`) widen with `zext`, as the assignment path already
+/// does.
+fn integer_widen_op(src: &str) -> &'static str {
+    if src == "i1" || src == "i8" {
+        "zext"
+    } else {
+        "sext"
+    }
+}
+
 /// Is `name` the base name of the builtin Result type (`نتيجه` / `result`)?
 ///
 /// `normalize_arabic_name` folds the final haa (U+0647) to taa-marbuta
@@ -5960,9 +5975,9 @@ impl<'a> MirToIr<'a> {
 
                 let op_str = self.binary_op_to_string(op);
 
-                let lhs_type = self.operand_to_type(lhs);
+                let mut lhs_type = self.operand_to_type(lhs);
 
-                let rhs_type = self.operand_to_type(rhs);
+                let mut rhs_type = self.operand_to_type(rhs);
 
                 // Special case: string concatenation via shahin_string_concat
 
@@ -6143,6 +6158,7 @@ impl<'a> MirToIr<'a> {
                             self.ir_lines
                                 .push(format!("  {} = zext i1 {} to i64", cast_reg, lhs_loaded));
                             lhs_loaded = cast_reg;
+                            lhs_type = "i64".to_string();
                             op_type = "i64".to_string();
                             result_type = "i64".to_string();
                         } else if rhs_type == "i1" && wide == "i64" {
@@ -6151,36 +6167,50 @@ impl<'a> MirToIr<'a> {
                             self.ir_lines
                                 .push(format!("  {} = zext i1 {} to i64", cast_reg, rhs_loaded));
                             rhs_loaded = cast_reg;
+                            rhs_type = "i64".to_string();
                             op_type = "i64".to_string();
                             result_type = "i64".to_string();
                         }
                     }
 
-                    // Promote mismatched types in comparisons
-
-                    if is_comparison && lhs_type != rhs_type {
-                        if lhs_type == "i32" && rhs_type == "i64" {
-                            let cast_reg = format!("%{}", self.next_reg);
-
-                            self.next_reg += 1;
-
-                            self.ir_lines
-                                .push(format!("  {} = zext i32 {} to i64", cast_reg, lhs_loaded));
-
-                            lhs_loaded = cast_reg;
-
-                            op_type = "i64".to_string();
-                        } else if rhs_type == "i32" && lhs_type == "i64" {
-                            let cast_reg = format!("%{}", self.next_reg);
-
-                            self.next_reg += 1;
-
-                            self.ir_lines
-                                .push(format!("  {} = zext i32 {} to i64", cast_reg, rhs_loaded));
-
-                            rhs_loaded = cast_reg;
-
-                            op_type = "i64".to_string();
+                    // Promote mismatched integer widths to the WIDER type,
+                    // signed. Previously only the `i32`/`i64` pair matched,
+                    // and it widened with `zext`, so `-1` (عدد32) compared as
+                    // 4294967295 against an `عدد`, and `عدد32 + عدد64`
+                    // emitted `add i32 %a, %b` with an `i64` operand — an
+                    // invalid module that llc refused ("defined with type
+                    // 'i64' but expected 'i32'").
+                    if lhs_type != rhs_type {
+                        if let (Some(lw), Some(rw)) = (
+                            integer_ir_width(&lhs_type),
+                            integer_ir_width(&rhs_type),
+                        ) {
+                            if lw != rw {
+                                let (narrow_ty, narrow_val, wide_ty, narrow_is_lhs) = if lw < rw {
+                                    (lhs_type.clone(), lhs_loaded.clone(), rhs_type.clone(), true)
+                                } else {
+                                    (rhs_type.clone(), rhs_loaded.clone(), lhs_type.clone(), false)
+                                };
+                                let cast_reg = format!("%{}", self.next_reg);
+                                self.next_reg += 1;
+                                self.ir_lines.push(format!(
+                                    "  {} = {} {} {} to {}",
+                                    cast_reg,
+                                    integer_widen_op(&narrow_ty),
+                                    narrow_ty,
+                                    narrow_val,
+                                    wide_ty
+                                ));
+                                if narrow_is_lhs {
+                                    lhs_loaded = cast_reg;
+                                } else {
+                                    rhs_loaded = cast_reg;
+                                }
+                                op_type = wide_ty.clone();
+                                if !is_comparison {
+                                    result_type = wide_ty;
+                                }
+                            }
                         }
                     }
 
@@ -6280,6 +6310,23 @@ impl<'a> MirToIr<'a> {
                             "  {} = ptrtoint {} {} to {}",
                             cast_reg, result_type, result_reg, dest_type
                         ));
+                    } else if let (Some(from), Some(to)) = (
+                        integer_ir_width(&result_type),
+                        integer_ir_width(&dest_type),
+                    ) {
+                        // The arithmetic result keeps its operand width; the
+                        // destination slot decides the conversion. `zext` here
+                        // lost the sign of every negative `عدد32` expression
+                        // stored into an `عدد`.
+                        let op = if to < from {
+                            "trunc"
+                        } else {
+                            integer_widen_op(&result_type)
+                        };
+                        self.ir_lines.push(format!(
+                            "  {} = {} {} {} to {}",
+                            cast_reg, op, result_type, result_reg, dest_type
+                        ));
                     } else {
                         self.ir_lines.push(format!(
                             "  {} = zext {} {} to {}",
@@ -6355,24 +6402,29 @@ impl<'a> MirToIr<'a> {
                     .cloned()
                     .unwrap_or_else(|| "i64".to_string());
 
+                // A unary result of a different integer width must be
+                // converted with `trunc`/`sext`: `zext i32` reported the
+                // negation of 5 as 4294967291 in an `عدد` slot.
                 let store_val = if op_type != dest_type {
-                    if op_type == "i1" && dest_type == "i64" {
-                        let cast_reg = self.next_reg;
-                        self.next_reg += 1;
-                        self.ir_lines
-                            .push(format!("  %{} = zext i1 {} to i64", cast_reg, result_reg));
-                        format!("%{}", cast_reg)
-                    } else if op_type == "i32" && dest_type == "i64" {
-                        let cast_reg = self.next_reg;
-
-                        self.next_reg += 1;
-
-                        self.ir_lines
-                            .push(format!("  %{} = zext i32 {} to i64", cast_reg, result_reg));
-
-                        format!("%{}", cast_reg)
-                    } else {
-                        result_reg.clone()
+                    match (
+                        integer_ir_width(&op_type),
+                        integer_ir_width(&dest_type),
+                    ) {
+                        (Some(from), Some(to)) if from != to => {
+                            let op = if to < from {
+                                "trunc"
+                            } else {
+                                integer_widen_op(&op_type)
+                            };
+                            let cast_reg = self.next_reg;
+                            self.next_reg += 1;
+                            self.ir_lines.push(format!(
+                                "  %{} = {} {} {} to {}",
+                                cast_reg, op, op_type, result_reg, dest_type
+                            ));
+                            format!("%{}", cast_reg)
+                        }
+                        _ => result_reg.clone(),
                     }
                 } else {
                     result_reg.clone()
@@ -7251,6 +7303,27 @@ impl<'a> MirToIr<'a> {
                                 cast_reg, field_val, field_type
                             ));
                             (format!("%{}", cast_reg), field_type.clone())
+                        } else if let (Some(from), Some(to)) = (
+                            integer_ir_width(&field_val_type),
+                            integer_ir_width(&field_type),
+                        ) {
+                            // A field of a different integer width must be
+                            // converted before the store. Storing an `i32`
+                            // value into an `i64*` field wrote 4 bytes and
+                            // left the upper half as garbage (measured:
+                            // 140703128616955 for -5).
+                            let op = if to < from {
+                                "trunc"
+                            } else {
+                                integer_widen_op(&field_val_type)
+                            };
+                            let cast_reg = self.next_reg;
+                            self.next_reg += 1;
+                            self.ir_lines.push(format!(
+                                "  %{} = {} {} {} to {}",
+                                cast_reg, op, field_val_type, field_val, field_type
+                            ));
+                            (format!("%{}", cast_reg), field_type.clone())
                         } else {
                             (field_val.clone(), field_val_type.clone())
                         }
@@ -7867,11 +7940,25 @@ impl<'a> MirToIr<'a> {
                             let Some((arg_ty, arg_val)) = arg.split_once(' ') else {
                                 continue;
                             };
-                            let (cast_op, target_ty) = match (param_ty.as_str(), arg_ty) {
-                                ("i64", "i32") => ("sext i32", "i64"),
-                                ("i32", "i64") => ("trunc i64", "i32"),
-                                _ => continue,
+                            let (Some(to), Some(from)) = (
+                                integer_ir_width(param_ty),
+                                integer_ir_width(arg_ty),
+                            ) else {
+                                continue;
                             };
+                            if to == from {
+                                continue;
+                            }
+                            // Signed values widen with `sext` and narrow with
+                            // `trunc`. Any other integer ABI width (an `i1` or
+                            // `i8` parameter) keeps the boolean/byte `zext`.
+                            let op = if to < from {
+                                "trunc"
+                            } else {
+                                integer_widen_op(arg_ty)
+                            };
+                            let cast_op = format!("{} {}", op, arg_ty);
+                            let target_ty = param_ty.clone();
                             let cast_reg = self.next_reg;
                             self.next_reg += 1;
                             self.ir_lines.push(format!(
@@ -7879,6 +7966,45 @@ impl<'a> MirToIr<'a> {
                                 cast_reg, cast_op, arg_val, target_ty
                             ));
                             *arg = format!("{} %{}", target_ty, cast_reg);
+                        }
+                    }
+                }
+
+                // The runtime stores ONE 8-byte word per numeric array element,
+                // but the value can arrive at a narrower integer width
+                // (`عدد32`). Passing `i32 %v` set only the low half of the
+                // argument register, so the slot kept garbage above it
+                // (measured: `م[0] = س` with س = -5 read back as 4294967291).
+                // Widen every integer element value to the word width.
+                let array_word_arg = if matches!(
+                    func_str.as_str(),
+                    "@shahin_array_set" | "@shahin_array_set_owned"
+                ) {
+                    Some(2usize)
+                } else if func_str == "@shahin_array_push" {
+                    Some(1usize)
+                } else {
+                    None
+                };
+                if let Some(index) = array_word_arg {
+                    if let Some(arg) = args_str.get_mut(index) {
+                        if let Some((arg_ty, arg_val)) = arg.clone().split_once(' ') {
+                            if let Some(from) = integer_ir_width(arg_ty) {
+                                if from != 64 {
+                                    let op = if 64 < from {
+                                        "trunc"
+                                    } else {
+                                        integer_widen_op(arg_ty)
+                                    };
+                                    let cast_reg = self.next_reg;
+                                    self.next_reg += 1;
+                                    self.ir_lines.push(format!(
+                                        "  %{} = {} {} {} to i64",
+                                        cast_reg, op, arg_ty, arg_val
+                                    ));
+                                    *arg = format!("i64 %{}", cast_reg);
+                                }
+                            }
                         }
                     }
                 }
@@ -8835,9 +8961,14 @@ impl<'a> MirToIr<'a> {
                                             if actual_load_type == "i32"
                                                 && func_return_type == "i64"
                                             {
+                                                // A widening `عدد32` -> `عدد`
+                                                // must sign-extend: the value is
+                                                // signed, so `zext` reported
+                                                // -1 as 4294967295.
+                                                let op = integer_widen_op(actual_load_type);
                                                 self.ir_lines.push(format!(
-                                                    "  %{} = zext i32 {} to i64",
-                                                    cast_reg, actual_load_reg
+                                                    "  %{} = {} {} {} to i64",
+                                                    cast_reg, op, actual_load_type, actual_load_reg
                                                 ));
 
                                                 format!("%{}", cast_reg)
@@ -8881,9 +9012,13 @@ impl<'a> MirToIr<'a> {
                                                 // slot is `i64` (a comparison
                                                 // chain's value returned as a
                                                 // boolean) — an integer width
-                                                // change is `trunc`/`zext`, never a
+                                                // change is `trunc`/`sext`, never a
                                                 // raw `ret` of the loaded slot.
-                                                let op = if to < from { "trunc" } else { "zext" };
+                                                let op = if to < from {
+                                                    "trunc"
+                                                } else {
+                                                    integer_widen_op(actual_load_type)
+                                                };
                                                 self.ir_lines.push(format!(
                                                     "  %{} = {} {} {} to {}",
                                                     cast_reg,
@@ -9000,7 +9135,7 @@ impl<'a> MirToIr<'a> {
                                             } else if ret_type == "i32" && func_return_type == "i64"
                                             {
                                                 self.ir_lines.push(format!(
-                                                    "  %{} = zext i32 {} to i64",
+                                                    "  %{} = sext i32 {} to i64",
                                                     cast_reg, val_str
                                                 ));
                                             } else if let (Some(from), Some(to)) = (
@@ -9010,14 +9145,18 @@ impl<'a> MirToIr<'a> {
                                                 // AO-RET-CAST-INT-01: an integer
                                                 // returned at a narrower/wider
                                                 // integer type is a truncation or
-                                                // an extension, never a bitcast —
+                                                // a sign extension, never a bitcast —
                                                 // `bitcast i64 1 to i1` is rejected
                                                 // by `llc` ("invalid cast opcode for
                                                 // cast from 'i64' to 'i1'"), which
                                                 // is how a `-> منطقي` function whose
                                                 // `رجع 1` is a literal failed to
                                                 // build on the arena route.
-                                                let op = if to < from { "trunc" } else { "zext" };
+                                                let op = if to < from {
+                                                    "trunc"
+                                                } else {
+                                                    integer_widen_op(&ret_type)
+                                                };
                                                 self.ir_lines.push(format!(
                                                     "  %{} = {} {} {} to {}",
                                                     cast_reg,
@@ -9069,7 +9208,7 @@ impl<'a> MirToIr<'a> {
                                             ));
                                         } else if ret_type == "i32" && func_return_type == "i64" {
                                             self.ir_lines.push(format!(
-                                                "  %{} = zext i32 {} to i64",
+                                                "  %{} = sext i32 {} to i64",
                                                 cast_reg, val_str
                                             ));
                                         } else if let (Some(from), Some(to)) = (
@@ -9077,10 +9216,14 @@ impl<'a> MirToIr<'a> {
                                             integer_ir_width(&func_return_type),
                                         ) {
                                             // AO-RET-CAST-INT-01: integer
-                                            // narrowing/widening is `trunc`/`zext`;
+                                            // narrowing/widening is `trunc`/`sext`;
                                             // `bitcast` between two integer widths
                                             // is not a legal LLVM cast.
-                                            let op = if to < from { "trunc" } else { "zext" };
+                                            let op = if to < from {
+                                                "trunc"
+                                            } else {
+                                                integer_widen_op(&ret_type)
+                                            };
                                             self.ir_lines.push(format!(
                                                 "  %{} = {} {} {} to {}",
                                                 cast_reg, op, ret_type, val_str, func_return_type
