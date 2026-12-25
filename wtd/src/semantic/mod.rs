@@ -2220,7 +2220,16 @@ impl SemanticAnalyzer {
                 true
             }
             (ShahinType::Array(i1, _), ShahinType::Array(i2, _)) => self.unify(*i1, *i2, span),
-            (ShahinType::Pointer(i1), ShahinType::Pointer(i2)) => self.unify(*i1, *i2, span),
+            (ShahinType::Pointer(i1), ShahinType::Pointer(i2)) => {
+                // Bare `مؤشر` is `Pointer(Byte)`: an opaque raw address that is
+                // compatible with a typed `مؤشر<T>`, while `نص` (Str) stays a
+                // distinct type and is never accepted as a pointer.
+                if matches!(*i1, ShahinType::Byte) || matches!(*i2, ShahinType::Byte) {
+                    true
+                } else {
+                    self.unify(*i1, *i2, span)
+                }
+            }
             (ShahinType::Optional(i1), ShahinType::Optional(i2)) => self.unify(*i1, *i2, span),
             (ShahinType::Ref(i1, m1), ShahinType::Ref(i2, m2)) => {
                 // Mutable and immutable references are distinct types here. A
@@ -2534,7 +2543,12 @@ impl SemanticAnalyzer {
                         if !params.is_empty() {
                             ShahinType::Pointer(Box::new(params[0].clone()))
                         } else {
-                            ShahinType::Pointer(Box::new(ShahinType::Unknown))
+                            // Bare `مؤشر` is `Pointer(Byte)`, matching the arena
+                            // route's canonical identity. `Pointer(Unknown)`
+                            // unified with every type, so legacy accepted a raw
+                            // pointer stored in `نص` or a C extern `نص` result
+                            // stored in `مؤشر` while arena rejected both.
+                            ShahinType::Pointer(Box::new(ShahinType::Byte))
                         }
                     }
                     "منطقة" | "region" | "Region" => {
@@ -2688,7 +2702,8 @@ impl SemanticAnalyzer {
                 ShahinType::Optional(Box::new(ShahinType::Unknown))
             }
             "مؤشر" | "pointer" | "Pointer" => {
-                ShahinType::Pointer(Box::new(ShahinType::Unknown))
+                // Canonical raw pointer identity, shared with the arena route.
+                ShahinType::Pointer(Box::new(ShahinType::Byte))
             }
             "مصفوفة" | "array" | "Array" => {
                 ShahinType::Array(Box::new(ShahinType::Unknown), None)
@@ -8593,7 +8608,7 @@ impl SemanticAnalyzer {
                 "boolean" => ShahinType::Boolean,
                 "array<number>" => ShahinType::Array(Box::new(ShahinType::Number), None),
                 "array<string>" => ShahinType::Array(Box::new(ShahinType::Str), None),
-                "pointer" => ShahinType::Pointer(Box::new(ShahinType::Unknown)),
+                "pointer" => ShahinType::Pointer(Box::new(ShahinType::Byte)),
                 "unknown" => ShahinType::Unknown,
                 _ => ShahinType::Unknown,
             };

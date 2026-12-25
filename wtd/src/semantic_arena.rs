@@ -4178,11 +4178,12 @@ impl SemanticArena {
                     .unwrap_or(ArenaTypeKind::Unknown);
                 self.types_compatible(&a_inner, &b_inner)
             }
-            // P2/S3: raw pointer annotations resolve to `Pointer(Byte)` while
-            // builtin pointer results use `Pointer(Unknown)` (see
-            // `resolve_pointer_annotation` / `builtin_return_type_id`). Recurse
-            // into the pointee: `Unknown` stays compatible with everything
-            // (Arena `AO-P2-S3-FILES-OS-DEFECT-01-POINTER-ANNOTATION`).
+            // Raw pointer annotations and builtin pointer results both use
+            // `Pointer(Byte)` (see `resolve_pointer_annotation` /
+            // `builtin_return_type_id`). Recurse into the pointee so typed
+            // `مؤشر<T>` stays compatible with the bare pointer identity while
+            // `نص` and `مؤشر` remain distinct.
+            // (Arena `AO-P2-S3-FILES-OS-DEFECT-01-POINTER-ANNOTATION`)
             (ArenaTypeKind::Pointer(a), ArenaTypeKind::Pointer(b)) => {
                 let a_inner = self
                     .types

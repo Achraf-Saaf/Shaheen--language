@@ -2347,7 +2347,8 @@ impl<'a> AstToMir<'a> {
             | "Void"
             | "void" => ShahinType::Void,
             "\u{0645}\u{0624}\u{0634}\u{0631}" | "Pointer" | "pointer" => {
-                ShahinType::Pointer(Box::new(ShahinType::Void))
+                // Bare `مؤشر` lowers to Pointer(Byte), the arena identity.
+                ShahinType::Pointer(Box::new(ShahinType::Byte))
             }
             "\u{0645}\u{0635}\u{0641}\u{0648}\u{0641}\u{0629}"
             | "\u{0645}\u{0635}\u{0641}\u{0648}\u{0641}\u{0647}"
@@ -4943,7 +4944,7 @@ impl<'a> AstToMir<'a> {
                         self.intern_type(ShahinType::Array(Box::new(ShahinType::Str), None))
                     }
                     "pointer" => {
-                        self.intern_type(ShahinType::Pointer(Box::new(ShahinType::Unknown)))
+                        self.intern_type(ShahinType::Pointer(Box::new(ShahinType::Byte)))
                     }
                     _ => self.semantic.number_type(),
                 };
@@ -10980,7 +10981,7 @@ impl<'a> AstToMir<'a> {
                             // Allocator entry points (`حجز`): the result is an
                             // opaque raw address (spec 04_ownership.md §3.6),
                             // matching `declare i8* @shahin_malloc(i64)`.
-                            "pointer" => ShahinType::Pointer(Box::new(ShahinType::Unknown)),
+                            "pointer" => ShahinType::Pointer(Box::new(ShahinType::Byte)),
                             _ => ShahinType::Number,
                         }
                     }
