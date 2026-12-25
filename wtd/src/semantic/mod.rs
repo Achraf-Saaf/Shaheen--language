@@ -2230,6 +2230,23 @@ impl SemanticAnalyzer {
                     self.unify(*i1, *i2, span)
                 }
             }
+            // A raw pointer field may hold the address of a borrowed place:
+            // `ح.ع = &ق` stores a reference into a `مؤشر<عدد>` field. Treat a
+            // reference as assignable to a pointer of the same (or byte) pointee.
+            (ShahinType::Pointer(i1), ShahinType::Ref(i2, _)) => {
+                if matches!(*i1, ShahinType::Byte) {
+                    true
+                } else {
+                    self.unify(*i1, *i2, span)
+                }
+            }
+            (ShahinType::Ref(i1, _), ShahinType::Pointer(i2)) => {
+                if matches!(*i2, ShahinType::Byte) {
+                    true
+                } else {
+                    self.unify(*i1, *i2, span)
+                }
+            }
             (ShahinType::Optional(i1), ShahinType::Optional(i2)) => self.unify(*i1, *i2, span),
             (ShahinType::Ref(i1, m1), ShahinType::Ref(i2, m2)) => {
                 // Mutable and immutable references are distinct types here. A
