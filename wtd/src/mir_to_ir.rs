@@ -8132,6 +8132,70 @@ impl<'a> MirToIr<'a> {
                     }
                 }
 
+                if func_str == "@shahin_array_push" {
+                    let element_kind = match args.get(1) {
+                        Some(Operand::Copy(ty, _)) => {
+                            Some(self.type_arena.type_id_to_shahin_type(*ty))
+                        }
+                        Some(Operand::Constant(_, Constant::String(_))) => Some(ShahinType::Str),
+                        _ => None,
+                    };
+                    if let Some(kind) = element_kind {
+                        if Self::array_element_needs_boxing(&kind) {
+                            if !self.type_deep_cloneable(&kind) {
+                                self.backend_error = Some(format!(
+                                    "لا يمكن إضافة قيمة من نوع '{}' إلى مصفوفة: النوع يملك بيانات لا يوجد لها نسخ عميق بعد",
+                                    kind
+                                ));
+                                return;
+                            }
+                            let Some(value_arg) = args_str.get(1).cloned() else {
+                                self.backend_error = Some(
+                                    "array push lost its value argument while boxing the element"
+                                        .to_string(),
+                                );
+                                return;
+                            };
+                            let Some((value_ir, value)) = value_arg.rsplit_once(' ') else {
+                                self.backend_error = Some(format!(
+                                    "array push value for boxed element is not an LLVM value: '{value_arg}'"
+                                ));
+                                return;
+                            };
+                            let box_reg = self.emit_aggregate_box(value, value_ir, &kind);
+                            if let Some(slot) = args_str.get_mut(1) {
+                                *slot = format!("i8* {}", box_reg);
+                            }
+                        } else if let Some(inner) = Self::nested_container_element(&kind) {
+                            if matches!(args.get(1), Some(Operand::Copy(_, _))) {
+                                if let Some(value_arg) = args_str.get_mut(1) {
+                                    if let Some(src) = value_arg.strip_prefix("i8* %") {
+                                        if let Ok(src_reg) = src.trim().parse::<usize>() {
+                                            let fresh =
+                                                self.emit_array_handle_clone(src_reg, &inner);
+                                            *value_arg = format!("i8* {}", fresh);
+                                        }
+                                    }
+                                }
+                            }
+                        } else if matches!(kind, ShahinType::Str)
+                            && matches!(args.get(1), Some(Operand::Copy(_, _)))
+                        {
+                            if let Some(value_arg) = args_str.get_mut(1) {
+                                if let Some(src) = value_arg.strip_prefix("i8* ") {
+                                    let dup_reg = format!("%{}", self.next_reg);
+                                    self.next_reg += 1;
+                                    self.ir_lines.push(format!(
+                                        "  {} = call i8* @shahin_strdup(i8* {})",
+                                        dup_reg, src
+                                    ));
+                                    *value_arg = format!("i8* {}", dup_reg);
+                                }
+                            }
+                        }
+                    }
+                }
+
                 let array_word_arg = if matches!(
                     func_str.as_str(),
                     "@shahin_array_set" | "@shahin_array_set_owned"
@@ -8247,70 +8311,6 @@ impl<'a> MirToIr<'a> {
                 // already duplicated by the generic constant path. An owned
                 // binding that could instead be moved is duplicated too: safe,
                 // at the cost of one copy.
-                if func_str == "@shahin_array_push" {
-                    let element_kind = match args.get(1) {
-                        Some(Operand::Copy(ty, _)) => {
-                            Some(self.type_arena.type_id_to_shahin_type(*ty))
-                        }
-                        Some(Operand::Constant(_, Constant::String(_))) => Some(ShahinType::Str),
-                        _ => None,
-                    };
-                    if let Some(kind) = element_kind {
-                        if Self::array_element_needs_boxing(&kind) {
-                            if !self.type_deep_cloneable(&kind) {
-                                self.backend_error = Some(format!(
-                                    "لا يمكن إضافة قيمة من نوع '{}' إلى مصفوفة: النوع يملك بيانات لا يوجد لها نسخ عميق بعد",
-                                    kind
-                                ));
-                                return;
-                            }
-                            let Some(value_arg) = args_str.get(1).cloned() else {
-                                self.backend_error = Some(
-                                    "array push lost its value argument while boxing the element"
-                                        .to_string(),
-                                );
-                                return;
-                            };
-                            let Some((value_ir, value)) = value_arg.rsplit_once(' ') else {
-                                self.backend_error = Some(format!(
-                                    "array push value for boxed element is not an LLVM value: '{value_arg}'"
-                                ));
-                                return;
-                            };
-                            let box_reg = self.emit_aggregate_box(value, value_ir, &kind);
-                            if let Some(slot) = args_str.get_mut(1) {
-                                *slot = format!("i8* {}", box_reg);
-                            }
-                        } else if let Some(inner) = Self::nested_container_element(&kind) {
-                            if matches!(args.get(1), Some(Operand::Copy(_, _))) {
-                                if let Some(value_arg) = args_str.get_mut(1) {
-                                    if let Some(src) = value_arg.strip_prefix("i8* %") {
-                                        if let Ok(src_reg) = src.trim().parse::<usize>() {
-                                            let fresh =
-                                                self.emit_array_handle_clone(src_reg, &inner);
-                                            *value_arg = format!("i8* {}", fresh);
-                                        }
-                                    }
-                                }
-                            }
-                        } else if matches!(kind, ShahinType::Str)
-                            && matches!(args.get(1), Some(Operand::Copy(_, _)))
-                        {
-                            if let Some(value_arg) = args_str.get_mut(1) {
-                                if let Some(src) = value_arg.strip_prefix("i8* ") {
-                                    let dup_reg = format!("%{}", self.next_reg);
-                                    self.next_reg += 1;
-                                    self.ir_lines.push(format!(
-                                        "  {} = call i8* @shahin_strdup(i8* {})",
-                                        dup_reg, src
-                                    ));
-                                    *value_arg = format!("i8* {}", dup_reg);
-                                }
-                            }
-                        }
-                    }
-                }
-
                 // Check if function returns a value and we have a destination
 
                 let has_destination = destination.is_some();
