@@ -120,6 +120,10 @@ pub struct MirToIr<'a> {
     /// Function return types for external function handling
     function_return_types: HashMap<String, ShahinType>,
 
+    /// Declared LLVM parameter types per sanitized function symbol, used to
+    /// insert explicit casts at call boundaries (e.g. عدد32 -> عدد64).
+    function_param_types: HashMap<String, Vec<String>>,
+
     /// Runtime ABI registry for verification
     runtime_abi_registry: Option<RuntimeAbiRegistry>,
 }
@@ -228,6 +232,8 @@ impl<'a> MirToIr<'a> {
 
             function_return_types: HashMap::new(),
 
+            function_param_types: HashMap::new(),
+
             runtime_abi_registry: Some(crate::runtime_abi::create_default_registry()),
         }
     }
@@ -268,6 +274,55 @@ impl<'a> MirToIr<'a> {
         } else {
             NameSanitizer::sanitize(raw)
         }
+    }
+
+    /// LLVM parameter types for a callee symbol (`name` without `@`).
+    ///
+    /// Checks emitted `declare` lines first (std runtime, builtins, C-bound
+    /// externs), then the MIR function signatures collected for this module.
+    /// Returns an empty vector when the signature cannot be determined, so
+    /// the caller leaves the arguments unchanged.
+    fn call_param_ir_types(&self, name: &str, expected_arity: usize) -> Vec<String> {
+        for line in &self.ir_lines {
+            let trimmed = line.trim();
+            let Some(rest) = trimmed.strip_prefix("declare ") else {
+                continue;
+            };
+            let Some(at) = rest.find('@') else {
+                continue;
+            };
+            let after = &rest[at + 1..];
+            let Some(open) = after.find('(') else {
+                continue;
+            };
+            if &after[..open] != name {
+                continue;
+            }
+            let Some(close) = after.rfind(')') else {
+                continue;
+            };
+            let params = &after[open + 1..close];
+            if params.contains('{') {
+                break;
+            }
+            let types: Vec<String> = if params.trim().is_empty() {
+                Vec::new()
+            } else {
+                params.split(',').map(|p| p.trim().to_string()).collect()
+            };
+            return types;
+        }
+        if let Some(types) = self.function_param_types.get(name) {
+            if types.len() == expected_arity {
+                return types.clone();
+            }
+        }
+        // Internal Arabic print wrapper emitted by add_stdlib_implementations.
+        // It has a `define`, not a `declare`, so it is not seen above.
+        if name == "w_x627x637x628x639_x639x62fx62f" && expected_arity == 1 {
+            return vec!["i64".to_string()];
+        }
+        Vec::new()
     }
 
     /// Determine if a function that returns a struct should use sret (struct return pointer).
@@ -359,6 +414,22 @@ impl<'a> MirToIr<'a> {
         self.add_stdlib_implementations();
 
         // Generate each function (this populates global_strings)
+
+        // Record each MIR function's parameter IR types so call sites can
+        // coerce arguments to the callee's declared ABI (e.g. i32 -> i64).
+        self.function_param_types.clear();
+        for func in functions {
+            if let Some(ref name) = func.name {
+                let params: Vec<String> = func
+                    .locals
+                    .iter()
+                    .take(func.param_count)
+                    .map(|local| self.mir_type_to_ir(local.ty))
+                    .collect();
+                self.function_param_types
+                    .insert(self.sanitize_name(name), params);
+            }
+        }
 
         // When there are duplicate function names, keep the best one:
 
@@ -5612,13 +5683,90 @@ impl<'a> MirToIr<'a> {
 
                     self.next_reg += 1;
 
+                    // Load the source with its OWN slot type. The destination
+                    // width is not the storage width of the source: e.g. an
+                    // `عدد32` call result lives in an `i32` slot, and assigning
+                    // it to an `عدد` local must not emit `load i64, i64*` from
+                    // that `i32` alloca. Convert explicitly after the load.
+                    let source_type = self.operand_to_type(operand);
+
                     self.ir_lines.push(format!(
                         "  {} = load {}, {}* {}",
                         format!("%{}", load_reg),
-                        place_type,
-                        place_type,
+                        source_type,
+                        source_type,
                         src
                     ));
+
+                    let load_reg = if source_type == place_type {
+                        load_reg
+                    } else if source_type.ends_with('*') && place_type.ends_with('*') {
+                        let cast_reg = self.next_reg;
+                        self.next_reg += 1;
+                        self.ir_lines.push(format!(
+                            "  %{} = bitcast {} %{} to {}",
+                            cast_reg, source_type, load_reg, place_type
+                        ));
+                        cast_reg
+                    } else if source_type.ends_with('*') && is_integer_ir_type(&place_type) {
+                        let cast_reg = self.next_reg;
+                        self.next_reg += 1;
+                        self.ir_lines.push(format!(
+                            "  %{} = ptrtoint {} %{} to {}",
+                            cast_reg, source_type, load_reg, place_type
+                        ));
+                        cast_reg
+                    } else if is_integer_ir_type(&source_type) && place_type.ends_with('*') {
+                        let cast_reg = self.next_reg;
+                        self.next_reg += 1;
+                        self.ir_lines.push(format!(
+                            "  %{} = inttoptr {} %{} to {}",
+                            cast_reg, source_type, load_reg, place_type
+                        ));
+                        cast_reg
+                    } else if let (Some(from), Some(to)) = (
+                        integer_ir_width(&source_type),
+                        integer_ir_width(&place_type),
+                    ) {
+                        let op = if to < from {
+                            "trunc"
+                        } else if from <= 8 {
+                            "zext"
+                        } else {
+                            "sext"
+                        };
+                        let cast_reg = self.next_reg;
+                        self.next_reg += 1;
+                        self.ir_lines.push(format!(
+                            "  %{} = {} {} %{} to {}",
+                            cast_reg, op, source_type, load_reg, place_type
+                        ));
+                        cast_reg
+                    } else if is_integer_ir_type(&source_type) && place_type == "double" {
+                        let cast_reg = self.next_reg;
+                        self.next_reg += 1;
+                        let op = if source_type == "i8" { "uitofp" } else { "sitofp" };
+                        self.ir_lines.push(format!(
+                            "  %{} = {} {} %{} to double",
+                            cast_reg, op, source_type, load_reg
+                        ));
+                        cast_reg
+                    } else if source_type == "double" && is_integer_ir_type(&place_type) {
+                        let cast_reg = self.next_reg;
+                        self.next_reg += 1;
+                        let op = if place_type == "i8" { "fptoui" } else { "fptosi" };
+                        self.ir_lines.push(format!(
+                            "  %{} = {} double %{} to {}",
+                            cast_reg, op, load_reg, place_type
+                        ));
+                        cast_reg
+                    } else {
+                        self.backend_error = Some(format!(
+                            "unsupported MIR assignment cast from {} to {}",
+                            source_type, place_type
+                        ));
+                        return;
+                    };
 
                     // A whole parameter (or any borrowed place) is CALLER
                     // memory. Copying a string out of it must duplicate:
@@ -7700,6 +7848,37 @@ impl<'a> MirToIr<'a> {
                             if let Some(place) = move_place {
                                 moved_args.push(place);
                             }
+                        }
+                    }
+                }
+
+                // Coerce integer arguments to the callee's declared parameter
+                // ABI: عدد32 (i32) -> i64 (sext) and i64 literals/values ->
+                // عدد32 (i32) parameters (trunc). Covers print_i64, runtime
+                // entries, C-bound externs, and Shahin functions.
+                {
+                    let name = func_str.trim_start_matches('@');
+                    let param_types = self.call_param_ir_types(name, args_str.len());
+                    if param_types.len() == args_str.len() {
+                        for (i, param_ty) in param_types.iter().enumerate() {
+                            let Some(arg) = args_str.get_mut(i) else {
+                                break;
+                            };
+                            let Some((arg_ty, arg_val)) = arg.split_once(' ') else {
+                                continue;
+                            };
+                            let (cast_op, target_ty) = match (param_ty.as_str(), arg_ty) {
+                                ("i64", "i32") => ("sext i32", "i64"),
+                                ("i32", "i64") => ("trunc i64", "i32"),
+                                _ => continue,
+                            };
+                            let cast_reg = self.next_reg;
+                            self.next_reg += 1;
+                            self.ir_lines.push(format!(
+                                "  %{} = {} {} to {}",
+                                cast_reg, cast_op, arg_val, target_ty
+                            ));
+                            *arg = format!("{} %{}", target_ty, cast_reg);
                         }
                     }
                 }
