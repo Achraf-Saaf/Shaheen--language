@@ -289,3 +289,296 @@ fn ctrl_link_without_library_fails() {
         }
     }
 }
+
+fn build_c_int32_lib(dir: &std::path::Path) {
+    let c_path = dir.join("int32_abi.c");
+    fs::write(
+        &c_path,
+        "#include <stdint.h>\nint32_t shahin_add32(int32_t a, int32_t b) { return a + b; }\nint32_t shahin_scale32(int32_t a, int32_t b) { return a * b + 1; }\nint64_t shahin_echo64(int64_t x) { return x; }\n",
+    )
+    .expect("write C");
+    let w64 = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("w64devkit");
+    let status = Command::new(w64.join("bin").join("gcc.exe"))
+        .args(["-c", "int32_abi.c", "-o", "int32_abi.o"])
+        .current_dir(dir)
+        .status()
+        .expect("gcc");
+    assert!(status.success(), "gcc failed to build int32 C library");
+    let status = Command::new(w64.join("bin").join("ar.exe"))
+        .args(["rcs", "libshahin_i32_abi.a", "int32_abi.o"])
+        .current_dir(dir)
+        .status()
+        .expect("ar");
+    assert!(status.success(), "ar failed to build libshahin_i32_abi.a");
+}
+
+fn compile_and_run(
+    profile: &str,
+    arena: bool,
+    dir: &std::path::Path,
+    source: &str,
+    extra_args: &[&str],
+) -> (i32, String, String, String) {
+    let source_path = dir.join("main.sha");
+    fs::write(&source_path, source).expect("write source");
+    let mut cmd = Command::new(bin_path(profile));
+    cmd.arg(&source_path).current_dir(dir);
+    if arena {
+        cmd.arg("--arena");
+    }
+    for a in extra_args {
+        cmd.arg(*a);
+    }
+    let out = cmd.output().expect("run shahin");
+    let code = out.status.code().unwrap_or(-99);
+    let combined = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    if code != 0 {
+        return (code, combined, String::new(), String::new());
+    }
+    let ir = fs::read_to_string(dir.join("output.exe.ll")).unwrap_or_default();
+    let run = Command::new(dir.join("output.exe"))
+        .current_dir(dir)
+        .output();
+    match run {
+        Ok(r) => {
+            let run_code = r.status.code().unwrap_or(-99);
+            let run_out = String::from_utf8_lossy(&r.stdout).to_string();
+            let run_err = String::from_utf8_lossy(&r.stderr).to_string();
+            (run_code, format!("{combined}\n{}", run_err), run_out, ir)
+        }
+        Err(e) => (-99, format!("{combined}\nrun failed: {e}"), String::new(), ir),
+    }
+}
+
+#[test]
+fn p3_f1_i32_return_and_arg_abi_casts_both_routes() {
+    let g4_probe = r#"دالة جمع32(أ: عدد32, ب: عدد32) -> عدد32 {
+    رجع أ + ب
+}
+دالة رئيسية() -> عدد {
+    متغير س: عدد32
+    س = جمع32(2, 3)
+    اطبع_عدد(س)
+    أرجع 0
+}
+"#;
+    let c_probe = r#"خارجي "shahin_add32" دالة add32(أ: عدد32, ب: عدد32) -> عدد32
+خارجي "shahin_scale32" دالة scale32(أ: عدد32, ب: عدد32) -> عدد32
+دالة جمع32(أ: عدد32, ب: عدد32) -> عدد32 {
+    رجع أ + ب
+}
+دالة رئيسية() -> عدد {
+    متغير أ: عدد32
+    أ = 10
+    متغير ب: عدد32
+    ب = 20
+    متغير ر: عدد32
+    غير_آمن { ر = add32(أ, ب) }
+    اطبع_عدد(ر)
+    متغير ل: عدد32
+    غير_آمن { ل = add32(2, 3) }
+    اطبع_عدد(ل)
+    متغير ع: عدد32
+    ع = جمع32(أ, ب)
+    اذا (ر == ع) {
+        اطبع_عدد(1)
+    } والا {
+        اطبع_عدد(0)
+    }
+    متغير ك: عدد32
+    غير_آمن { ك = scale32(ر, 2) }
+    اطبع_عدد(ك)
+    أرجع 0
+}
+"#;
+    for profile in ["debug", "release"] {
+        for arena in [false, true] {
+            // G4 probe: Shahin عدد32 return cast must be valid IR and print 5.
+            let dir = tempfile::tempdir().expect("workspace");
+            let (code, combined, run_out, ir) =
+                compile_and_run(profile, arena, dir.path(), g4_probe, &[]);
+            assert!(
+                !combined.contains("%%"),
+                "G4 probe has malformed %% IR ({profile}, arena={arena}):\n{combined}"
+            );
+            assert_eq!(
+                code, 0,
+                "G4 probe run failed ({profile}, arena={arena}):\n{combined}"
+            );
+            assert!(
+                !ir.contains("%%"),
+                "G4 probe IR has %% ({profile}, arena={arena}):\n{ir}"
+            );
+            assert!(
+                ir.contains(" = zext i32 %") && ir.contains(" = trunc i64 %"),
+                "G4 probe must emit valid zext/trunc casts ({profile}, arena={arena}):\n{ir}"
+            );
+            let lines: Vec<&str> = run_out.lines().map(|l| l.trim()).collect();
+            assert_eq!(
+                lines,
+                vec!["5"],
+                "G4 probe must print 5 ({profile}, arena={arena})\n{combined}"
+            );
+
+            // C int32_t externs: عدد32 args and returns across the C boundary.
+            let dir = tempfile::tempdir().expect("workspace");
+            build_c_int32_lib(dir.path());
+            let dir_str = dir.path().to_string_lossy().to_string();
+            let (code, combined, run_out, ir) = compile_and_run(
+                profile,
+                arena,
+                dir.path(),
+                c_probe,
+                &["--link-dir", &dir_str, "--link-lib", "shahin_i32_abi"],
+            );
+            assert_eq!(
+                code, 0,
+                "C int32 probe failed ({profile}, arena={arena}):\n{combined}\n{ir}"
+            );
+            assert!(
+                !combined.contains("%%") && !ir.contains("%%"),
+                "C int32 probe IR has %% ({profile}, arena={arena}):\n{ir}"
+            );
+            assert!(
+                ir.contains("declare i32 @shahin_add32(i32, i32)"),
+                "missing i32 declare for shahin_add32 ({profile}, arena={arena}):\n{ir}"
+            );
+            assert!(
+                ir.contains("declare i32 @shahin_scale32(i32, i32)"),
+                "missing i32 declare for shahin_scale32 ({profile}, arena={arena}):\n{ir}"
+            );
+            assert!(
+                ir.contains(" = zext i32 %") && ir.contains(" = trunc i64 %"),
+                "C int32 probe must emit valid zext/trunc casts ({profile}, arena={arena}):\n{ir}"
+            );
+            assert!(
+                !combined.to_uppercase().contains("MEMORY LEAK"),
+                "unexpected leak line ({profile}, arena={arena}):\n{combined}"
+            );
+            let lines: Vec<&str> = run_out.lines().map(|l| l.trim()).collect();
+            assert_eq!(
+                lines,
+                vec!["30", "5", "1", "61"],
+                "C int32 probe output mismatch ({profile}, arena={arena}):\n{run_out}\n{combined}"
+            );
+        }
+    }
+}
+
+#[test]
+fn ctrl6_c_bound_call_signatures_match_declared_abi() {
+    let source = r#"خارجي "shahin_add32" دالة add32(أ: عدد32, ب: عدد32) -> عدد32
+خارجي "shahin_scale32" دالة scale32(أ: عدد32, ب: عدد32) -> عدد32
+خارجي "shahin_echo64" دالة echo64(ق: عدد64) -> عدد64
+دالة رئيسية() -> عدد {
+    متغير أ: عدد32
+    أ = 10
+    متغير ب: عدد32
+    ب = 20
+    متغير ر: عدد32
+    غير_آمن { ر = add32(أ, ب) }
+    متغير ل: عدد32
+    غير_آمن { ل = add32(2, 3) }
+    متغير ك: عدد32
+    غير_آمن { ك = scale32(ر, 2) }
+    اطبع_عدد(ك)
+    متغير ن: عدد64
+    غير_آمن { ن = echo64(ك) }
+    اطبع_عدد(ن)
+    أرجع 0
+}
+"#;
+    for profile in ["debug", "release"] {
+        for arena in [false, true] {
+            let dir = tempfile::tempdir().expect("workspace");
+            build_c_int32_lib(dir.path());
+            let dir_str = dir.path().to_string_lossy().to_string();
+            let (code, combined, run_out, ir) = compile_and_run(
+                profile,
+                arena,
+                dir.path(),
+                source,
+                &["--link-dir", &dir_str, "--link-lib", "shahin_i32_abi"],
+            );
+            assert_eq!(
+                code, 0,
+                "compile failed ({profile}, arena={arena}):\n{combined}\n{ir}"
+            );
+            assert!(ir.contains("declare i32 @shahin_add32(i32, i32)"), "{ir}");
+            assert!(ir.contains("declare i32 @shahin_scale32(i32, i32)"), "{ir}");
+            assert!(ir.contains("declare i64 @shahin_echo64(i64)"), "{ir}");
+            let mut checked_i32_calls = 0usize;
+            let mut checked_i64_calls = 0usize;
+            for line in ir.lines().map(|l| l.trim()) {
+                if line.contains("call i32 @shahin_add32(") || line.contains("call i32 @shahin_scale32(") {
+                    let args = line
+                        .split_once('(')
+                        .map(|(_, rest)| rest.trim_end_matches(')'))
+                        .unwrap_or("");
+                    assert!(
+                        !args.contains("i64"),
+                        "C i32 callee receives i64 argument ({profile}, arena={arena}): {line}\n{ir}"
+                    );
+                    for arg in args.split(',') {
+                        assert!(
+                            arg.trim().starts_with("i32 "),
+                            "C i32 callee argument is not i32 ({profile}, arena={arena}): {line}\n{ir}"
+                        );
+                    }
+                    checked_i32_calls += 1;
+                }
+                if line.contains("call i64 @shahin_echo64(") {
+                    let args = line
+                        .split_once('(')
+                        .map(|(_, rest)| rest.trim_end_matches(')'))
+                        .unwrap_or("");
+                    assert!(
+                        !args.contains("i32"),
+                        "C i64 callee receives i32 argument ({profile}, arena={arena}): {line}\n{ir}"
+                    );
+                    for arg in args.split(',') {
+                        assert!(
+                            arg.trim().starts_with("i64 "),
+                            "C i64 callee argument is not i64 ({profile}, arena={arena}): {line}\n{ir}"
+                        );
+                    }
+                    checked_i64_calls += 1;
+                }
+            }
+            assert_eq!(
+                checked_i32_calls, 3,
+                "expected three C i32 call sites ({profile}, arena={arena}):\n{ir}"
+            );
+            assert_eq!(
+                checked_i64_calls, 1,
+                "expected one C i64 call site ({profile}, arena={arena}):\n{ir}"
+            );
+            assert!(
+                ir.contains(" = trunc i64 "),
+                "expected i64 to i32 trunc for C i32 params ({profile}, arena={arena}):\n{ir}"
+            );
+            assert!(
+                ir.contains(" = sext i32 "),
+                "expected i32 to i64 sext for C i64 params ({profile}, arena={arena}):\n{ir}"
+            );
+            assert!(
+                !ir.contains("%%"),
+                "malformed IR ({profile}, arena={arena}):\n{ir}"
+            );
+            assert!(
+                !combined.to_uppercase().contains("MEMORY LEAK"),
+                "unexpected leak line ({profile}, arena={arena}):\n{combined}"
+            );
+            let lines: Vec<&str> = run_out.lines().map(|l| l.trim()).collect();
+            assert_eq!(
+                lines,
+                vec!["61", "61"],
+                "C call signature probe output mismatch ({profile}, arena={arena}):\n{run_out}\n{combined}"
+            );
+        }
+    }
+}
