@@ -7426,44 +7426,34 @@ impl SemanticAnalyzer {
                     }
                 }
 
-                // A plain reassignment keeps the binding's DECLARED type.
-                // The arena route checks the RHS against the LHS type
-                // (`semantic_arena.rs`, `visit_infix_expression`, `"="`), but
-                // this route replaced the type with the RHS type instead. That
-                // accepted `س = <pointer>` for `متغير س: نص` and made every
-                // later read of `س` a pointer, so the two routes disagreed.
-                // Only an unresolved binding (a bare `متغير س` still waiting
-                // for inference) adopts the RHS type.
+                // A plain reassignment keeps the binding's DECLARED type and
+                // checks the RHS against it (arena: check_type_compatible).
+                // The old code replaced the type with the RHS, so `س = <pointer>`
+                // was accepted for `متغير س: نص`. Only an unresolved binding
+                // (bare `متغير س`) adopts the RHS type.
                 if self.current_scope().contains(var_name) {
-                    let declared_raw = self.current_scope().get(var_name);
-                    let declared = declared_raw.map(|ty| self.resolve_type(ty));
-                    let unresolved = match &declared {
-                        Some(ty) => matches!(
-                            ty,
-                            ShahinType::Unknown | ShahinType::TypeVar(_) | ShahinType::Void
-                        ),
-                        None => true,
-                    };
+                    let declared = self
+                        .current_scope()
+                        .get(var_name)
+                        .map(|ty| self.resolve_type(ty));
+                    let unresolved = declared
+                        .as_ref()
+                        .map(|ty| {
+                            matches!(ty, ShahinType::Unknown | ShahinType::TypeVar(_) | ShahinType::Void)
+                        })
+                        .unwrap_or(true);
+                    // Unresolved binding (bare `متغير س`): adopt RHS type.
+                    // Resolved binding: keep declared type and check RHS.
                     let effective = if unresolved {
                         right_type.clone()
                     } else {
-                        let declared_ty = declared.clone().unwrap_or(ShahinType::Unknown);
+                        let declared_ty = declared.unwrap();
                         let resolved_right = self.resolve_type(right_type.clone());
-                        // `unify` reports the mismatch (E20003 family) at the
-                        // assignment span, so the refusal carries a real site.
-                        if self.unify(
-                            declared_ty.clone(),
-                            resolved_right.clone(),
-                            self.span_of(&expr.span),
-                        ) {
-                            resolved_right
-                        } else {
-                            declared_ty
-                        }
+                        self.unify(declared_ty.clone(), resolved_right, self.span_of(&expr.span));
+                        declared_ty
                     };
                     self.var_type_overrides
                         .insert(var_name.clone(), effective.clone());
-                    // I11.0.5 Phase 4.4A.2: Also update canonical map by LocalId
                     let local_id = self.get_or_create_local_id(var_name);
                     self.var_type_overrides_by_id
                         .insert(local_id, effective.clone());
