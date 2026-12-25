@@ -378,3 +378,44 @@ fn struct_field_store_type_check_both_routes() {
         );
     }
 }
+
+
+#[test]
+fn deref_store_type_check_both_routes() {
+    let rejected: &[(&str, &str)] = &[
+        (
+            "pointer value into a byte slot",
+            "دالة رئيسية() -> عدد {\n    متغير p: مؤشر\n    غير_آمن { p = ذاكرة_احصل(8) }\n    غير_آمن { *p = مؤشر_من(0) }\n    أرجع 0\n}\n",
+        ),
+    ];
+    for (label, source) in rejected {
+        for arena in [false, true] {
+            let dir = tempfile::tempdir().expect("workspace");
+            let (code, combined) = compile(arena, dir.path(), source, &["--stop-after", "ir"]);
+            assert_ne!(
+                code, 0,
+                "{label} must be rejected (arena={arena}):\n{combined}"
+            );
+            assert!(
+                combined.contains("E20003")
+                    || combined.contains("تضارب في الأنواع")
+                    || combined.contains("عدم تطابق النوع"),
+                "{label} must report a type mismatch (arena={arena}):\n{combined}"
+            );
+            assert!(
+                !dir.path().join("output.exe").exists(),
+                "{label} produced an executable (arena={arena})"
+            );
+        }
+    }
+
+    let accepted = "دالة رئيسية() -> عدد {\n    متغير س = 0\n    متغير م = &متحرك س\n    *م = 7\n    أرجع 0\n}\n";
+    for arena in [false, true] {
+        let dir = tempfile::tempdir().expect("workspace");
+        let (code, combined) = compile(arena, dir.path(), accepted, &[]);
+        assert_eq!(
+            code, 0,
+            "same-type deref store must stay accepted (arena={arena}):\n{combined}"
+        );
+    }
+}

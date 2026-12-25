@@ -7329,7 +7329,7 @@ impl SemanticAnalyzer {
         let operator = &expr.operator;
 
         let right_type: ShahinType;
-        let mut lhs_field_type: Option<ShahinType> = None;
+        let mut lhs_store_type: Option<ShahinType> = None;
 
         // Assignment - need to mark as moved BEFORE analyzing right side
         //println!("    📝 معالجة infix: operator='{}'", operator);
@@ -7379,7 +7379,11 @@ impl SemanticAnalyzer {
             if expr.left.as_any().downcast_ref::<Identifier>().is_none() {
                 let lt = self.analyze_expression(expr.left.as_ref());
                 if expr.left.as_any().downcast_ref::<FieldAccess>().is_some() {
-                    lhs_field_type = Some(self.resolve_type(lt));
+                    lhs_store_type = Some(self.resolve_type(lt));
+                } else if let Some(prefix) = expr.left.as_any().downcast_ref::<PrefixExpression>() {
+                    if prefix.operator == "*" {
+                        lhs_store_type = Some(self.resolve_type(lt));
+                    }
                 }
             }
 
@@ -7592,22 +7596,23 @@ impl SemanticAnalyzer {
                     let struct_local = self.get_or_create_local_id(&obj_ident.value);
                     self.ownership.clear_partial_move_field(struct_local, &field_access.field.value);
                 }
-                // Type-check the store against the field's declared type, mirroring
-                // the arena route. A bare `ص.ح = <pointer>` into a `نص`/`عدد`
-                // field must be rejected on both routes.
-                if let Some(declared_ty) = &lhs_field_type {
-                    let unresolved = matches!(
-                        declared_ty,
-                        ShahinType::Unknown | ShahinType::TypeVar(_) | ShahinType::Void
+            }
+
+            // Type-check the store against the LHS place's type (field or
+            // deref target), mirroring the arena route. A bare store of a
+            // pointer into a `نص`/`عدد`/byte slot must be rejected on both.
+            if let Some(declared_ty) = &lhs_store_type {
+                let unresolved = matches!(
+                    declared_ty,
+                    ShahinType::Unknown | ShahinType::TypeVar(_) | ShahinType::Void
+                );
+                if !unresolved {
+                    let resolved_right = self.resolve_type(right_type.clone());
+                    self.unify(
+                        declared_ty.clone(),
+                        resolved_right,
+                        self.span_of(&expr.span),
                     );
-                    if !unresolved {
-                        let resolved_right = self.resolve_type(right_type.clone());
-                        self.unify(
-                            declared_ty.clone(),
-                            resolved_right,
-                            self.span_of(&expr.span),
-                        );
-                    }
                 }
             }
 
