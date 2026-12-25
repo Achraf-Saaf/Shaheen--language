@@ -101,6 +101,63 @@ fn pointer_builtin_and_extern_abi_both_routes() {
 }
 
 #[test]
+fn plain_reassignment_keeps_declared_type_both_routes() {
+    // Legacy used to REPLACE the binding's type with the RHS type on a plain
+    // `=` store, so `س = <pointer>` was accepted for `متغير س: نص` and every
+    // later read of `س` became a pointer. The arena route checks the RHS
+    // against the LHS type; both routes must now refuse the same stores.
+    let rejected: &[(&str, &str)] = &[
+        (
+            "pointer value into a نص binding",
+            "دالة رئيسية() -> عدد {\n    متغير س: نص = \"x\"\n    غير_آمن {\n        س = مؤشر_من(0)\n    }\n    أرجع 0\n}\n",
+        ),
+        (
+            "text value into a مؤشر binding",
+            "دالة رئيسية() -> عدد {\n    متغير ع: مؤشر\n    غير_آمن { ع = ذاكرة_احصل(8) }\n    ع = \"x\"\n    أرجع 0\n}\n",
+        ),
+        (
+            "text value into an عدد binding",
+            "دالة رئيسية() -> عدد {\n    متغير ن: عدد = 1\n    ن = \"x\"\n    أرجع 0\n}\n",
+        ),
+        (
+            "pointer value into an عدد binding",
+            "دالة رئيسية() -> عدد {\n    متغير ن: عدد = 1\n    غير_آمن { ن = مؤشر_من(0) }\n    أرجع 0\n}\n",
+        ),
+    ];
+    for (label, source) in rejected {
+        for arena in [false, true] {
+            let dir = tempfile::tempdir().expect("workspace");
+            let (code, combined) = compile(arena, dir.path(), source, &["--stop-after", "ir"]);
+            assert_ne!(
+                code, 0,
+                "{label} must be rejected (arena={arena}):\n{combined}"
+            );
+            assert!(
+                combined.contains("E20003")
+                    || combined.contains("تضارب في الأنواع")
+                    || combined.contains("عدم تطابق النوع"),
+                "{label} must report a type mismatch (arena={arena}):\n{combined}"
+            );
+            assert!(
+                !dir.path().join("output.exe").exists(),
+                "{label} produced an executable (arena={arena})"
+            );
+        }
+    }
+
+    // Same-type stores stay accepted: the check must not reject legal code.
+    let accepted = "دالة رئيسية() -> عدد {\n    متغير ن: عدد = 1\n    ن = ن + 1\n    متغير س: نص = \"a\"\n    س = \"b\"\n    متغير ف: عدد32 = 3\n    ف = 4\n    متغير ع: مؤشر\n    غير_آمن { ع = ذاكرة_احصل(8) }\n    غير_آمن { ع = مؤشر_من(0) }\n    غير_آمن { ذاكرة_أرجع(ع) }\n    أرجع 0\n}\n";
+    for arena in [false, true] {
+        let dir = tempfile::tempdir().expect("workspace");
+        let (code, combined) = compile(arena, dir.path(), accepted, &[]);
+        assert_eq!(
+            code, 0,
+            "same-type reassignment must stay accepted (arena={arena}):\n{combined}"
+        );
+    }
+}
+
+#[test]
 fn pointer_builtins_and_extern_roundtrip_both_routes() {
     let source = r#"خارجي "echo_ptr" دالة echo_ptr(p: مؤشر) -> مؤشر
 خارجي "is_nonnull" دالة is_nonnull(p: مؤشر) -> عدد
