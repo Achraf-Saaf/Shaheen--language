@@ -2,8 +2,9 @@
 
 **Date:** 2026-12-25 (live15 refresh 2026-12-26) · **Slice:** P3 / F4 (Rust half;
 Python half is a separate slice) ·
-**Status:** measured in debug and release; **F4/P3/P5 are NOT closed**. No
-threshold relaxed, no test skipped.
+**Status:** measured in debug and release; **F4 and P3 closed by measurement
+2026-12-26** (see `RESULTS_P3_F4_PYTHON_CDYLIB.md` §8); **P5 is NOT closed**.
+No threshold relaxed, no test skipped.
 **`CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force** (this
 slice is not P5).
 
@@ -115,6 +116,9 @@ slice is not P5).
 
 - Commits `7dd7b792` and `0751a3a9` contain the F4 Rust slice and the live15
   refresh (local, not pushed).
-- **No closure claim:** F4, P3, and P5 are not closed by this document. No
+- **Closure decision (2026-12-26):** F4 is closed by measurement together with
+  the Python half; P3 is closed by measurement (F1–F4 all closed; F2
+  real-server gate satisfied). P5 is not closed and `CAUTION` remains. No
   threshold was relaxed; the pre-existing `m5` gap and release-only
-  `cli_drop_loss_injection` behavior are recorded, not hidden.
+  `cli_drop_loss_injection` behavior are recorded, not hidden. See
+  `docs/compiler/RESULTS_P3_F4_PYTHON_CDYLIB.md` §8.

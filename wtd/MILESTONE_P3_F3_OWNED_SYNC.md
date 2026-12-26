@@ -1,7 +1,8 @@
 # MILESTONE — P3/F3: owned-sync (ownership-guarded mutable cell)
 
 **Date:** 2026-12-26 · **Status:** closed by measurement in debug and release;
-**P3/P5 are not closed** · **CAUTION remains until P5.**
+**P3 closed by measurement 2026-12-26; P5 is not closed** ·
+**CAUTION remains until P5.**
 
 ## What was measured
 
@@ -17,8 +18,9 @@
 
 - Ownership across the cell stays programmer-managed.
 - No production code auto-releases foreign handles.
-- Not a P3/P5 closure claim: F3 is closed by measurement; P3/P5 are not closed;
-  CAUTION remains until P5.
+- Closure: F3 is closed by measurement; P3 was closed by measurement on
+  2026-12-26 once F4 (Rust + Python halves) also closed; P5 is not closed and
+  CAUTION remains until P5 re-certification.
 
 ## Evidence
 

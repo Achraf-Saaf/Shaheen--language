@@ -1,8 +1,9 @@
 # MILESTONE — P3/F4 deferred Python half: Python interop through a C-ABI shim
 
-**Date:** 2026-12-26 · **Status:** measured slice in debug and release; no
-P3/P5 closure claimed · **`CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY`
-remains in force** (this slice is not P5).
+**Date:** 2026-12-26 · **Status:** closed by measurement in debug and release
+(F4 closed with the Rust half; P3 closed by measurement); P5 not closed ·
+**`CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force** (this
+slice is not P5).
 
 ## What was measured
 
@@ -13,13 +14,13 @@ remains in force** (this slice is not P5).
 | Unsafe boundary enforced on both routes | Measured | `p3_f4_python_unsafe_boundary_both_routes` |
 | Missing symbol fails at link (fail-closed) | Measured | `p3_f4_python_missing_symbol_fails_at_link_both_routes` |
 | Ownership O1 borrowed views (slot/array/string/increment) | Measured | controls 2, 3, 4, 7 |
-| Ownership O2 shim-allocated box and string freed once | Measured | controls 5, 11, 13 |
+| Ownership O2 shim-allocated box and string freed once | Measured | controls 5, 12 |
 | Ownership O3 Shahin-allocated slot written by shim, freed once | Measured | control 6 |
 | ABI casts (i32) explicit; no `%%` IR | Measured | control 10 |
 | Verbatim C symbol + `declare` emitted | Measured | control 1 (`declare i64 @py_add(i64, i64)`, no `@w_py_add`) |
 | Ordinary extern unaffected | Measured | control 12 |
-| 12 controls debug (both routes) | 12/12 passed | 16.66s standalone |
-| 12 controls release (both routes) | 12/12 passed | 16.22s standalone |
+| 12 controls debug (both routes) | 12/12 passed | 20.09s re-verified on committed tree (16.66s pre-refactor) |
+| 12 controls release (both routes) | 12/12 passed | 26.29s re-verified on committed tree (16.22s pre-refactor) |
 | Mutation gate | 7/7 killed, 7/7 restored byte-identical | `tools/mutations/p3-f4-python-cdylib-2026-12-26.json` |
 | Sensitive controls | Green | ownership 7/7, e10 9/9, F1 12/12, Rust F4 12/12, Python 12/12 |
 | Full debug chain (post-review, clean tree) | 328 result lines, 5084 passed, 3 failed (pre-existing `m5` gap), 51 ignored | `%TEMP%\full_chain_debug_python_final.log` |
@@ -38,10 +39,12 @@ remains in force** (this slice is not P5).
   tracker; controls assert exact-once explicit release and no
   `MEMORY LEAK DETECTED`.
 - No production code change: this slice reuses the F1 pipeline.
-- **Not a closure claim:** the deferred Python half of F4 is measured only;
-  F4/P3/P5 closure and lifting CAUTION are not claimed. The pre-existing `m5`
-  diagnostic-surface gap and release-only `cli_drop_loss_injection` behavior
-  remain recorded, not hidden.
+- **Closure:** F4 is closed by measurement together with the Rust half, and
+  P3 is closed by measurement (F1–F4 all closed; F2 real-server gate
+  satisfied). P5 is not closed; `CAUTION` remains until P5 re-certification.
+  The pre-existing `m5` diagnostic-surface gap and release-only
+  `cli_drop_loss_injection` behavior remain recorded, not hidden. See
+  `docs/compiler/RESULTS_P3_F4_PYTHON_CDYLIB.md` §8.
 
 ## Evidence
 

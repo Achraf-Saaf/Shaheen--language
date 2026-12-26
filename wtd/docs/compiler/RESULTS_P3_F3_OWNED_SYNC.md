@@ -1,7 +1,8 @@
 # RESULTS — P3/F3: owned-sync (ownership-guarded mutable cell)
 
 **Date:** 2026-12-26 · **Slice:** P3 / F3 · **Status:** closed by measurement in
-debug and release on both routes; **P3/P5 are NOT closed**. No threshold relaxed,
+debug and release on both routes; **P3 closed by measurement 2026-12-26 once F4
+closed; P5 is NOT closed**. No threshold relaxed,
 no test skipped. **`CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in
 force**.
 
@@ -39,4 +40,6 @@ force**.
 
 - Snapshot: `%TEMP%\shahin_snap_live17_20261226` + hashes
   `%TEMP%\snap_live17_hashes_20261226.txt` — 590/590 `.rs`, `diff_count=0`.
-- CAUTION remains until P5. No closure claimed.
+- CAUTION remains until P5. P3 closure was decided separately on 2026-12-26
+  once F4 (Rust + Python halves) closed by measurement; see
+  `RESULTS_P3_F4_PYTHON_CDYLIB.md` §8. P5 is not closed.

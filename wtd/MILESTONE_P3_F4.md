@@ -1,9 +1,10 @@
 # MILESTONE — P3/F4: Rust cdylib interop (Shahin calls Rust `cdylib`)
 
-**Date:** 2026-12-25 (live15 refresh 2026-12-26) · **Status:** measured slice in
-debug and release; **F4/P3/P5 are not closed** ·
-**`CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force** (this
-slice is not P5).
+**Date:** 2026-12-25 (live15 refresh 2026-12-26; F4/P3 closure decision
+2026-12-26) · **Status:** closed by measurement in debug and release (F4
+closed together with the Python half; P3 closed by measurement); **P5 is not
+closed** · **`CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in
+force** (this slice is not P5).
 
 ## What was measured
 
@@ -35,9 +36,13 @@ slice is not P5).
 - The live15 refresh snapshots the current working tree; it also contains
   uncommitted P3/F2 and P3/F4-Python work, so it is a tree freeze, not evidence
   that those slices are closed.
-- **Not a closure claim:** F4, P3, and P5 are not closed; `CAUTION` remains
-  until P5. The pre-existing `m5` gap and release-only `cli_drop_loss_injection`
-  behavior remain recorded, not hidden.
+- **Closure:** F4 is closed by measurement together with the Python half
+  (both halves 12/12 on both routes in debug and release, mutation gates
+  7/7 + 7/7 killed/restored byte-identical), and P3 is closed by measurement
+  (F1–F4 all closed; the F2 real-server gate is satisfied). P5 is not closed;
+  `CAUTION` remains until P5 re-certification. The pre-existing `m5` gap and
+  release-only `cli_drop_loss_injection` behavior remain recorded, not hidden.
+  See `docs/compiler/RESULTS_P3_F4_PYTHON_CDYLIB.md` §8.
 
 ## Evidence
 

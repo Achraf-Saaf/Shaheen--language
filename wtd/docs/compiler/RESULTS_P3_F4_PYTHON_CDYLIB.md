@@ -1,10 +1,11 @@
 # RESULTS — P3/F4 deferred Python half: Python interop through a C-ABI shim
 
-**Date:** 2026-12-26 · **Slice:** P3 / F4 (deferred Python half; measured slice,
-not a P3/P5 closure claim) ·
+**Date:** 2026-12-26 · **Slice:** P3 / F4 (deferred Python half; **closed by
+measurement** 2026-12-26 together with the Rust half — see §8) ·
 **Status:** measured in debug and release; no threshold relaxed, no test skipped.
 **`CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force** (this
-slice is not P5 and does not claim F4/P3 closure).
+slice is not P5; F4/P3 closure is recorded in §8, P5 re-certification is still
+pending).
 
 ## 0. Frozen preregistration
 
@@ -50,7 +51,7 @@ slice is not P5 and does not claim F4/P3 closure).
 - **ABI casts (both routes):** `i32` arguments/returns are converted with
   explicit casts; compiled IR contains no `%%`.
 
-## 2. The 13 controls (`tests/p3_f4_python_cdylib_controls.rs`)
+## 2. The 12 controls (`tests/p3_f4_python_cdylib_controls.rs`)
 
 - **SHA-256 of file:** `00C8B0EC97F939AE04B4ADF9087768D930E9CAEBE11C6CC499C820ECCB54E835`
   (762 lines; 12 tests; Control 11 was removed as a duplicate of Control 5.)
@@ -59,10 +60,14 @@ slice is not P5 and does not claim F4/P3 closure).
   rejecting `MEMORY LEAK DETECTED`. The Python shim is built once per control
   per route in a unique temp directory; no shim/Python artifact is added to the
   repository.
-- **Debug result:** `test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured;
-  0 filtered out; finished in 16.66s` (standalone target run).
-- **Release result:** `test result: ok. 13 passed; 0 failed; 0 ignored; 0
-  measured; 0 filtered out; finished in 16.22s` (standalone release target run).
+- **Debug result:** `test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured;
+  0 filtered out; finished in 20.09s` (re-verified 2026-12-26 on the committed
+  tree; the earlier standalone run recorded 16.66s before the duplicate-control
+  refactor `0b2f9749`).
+- **Release result:** `test result: ok. 12 passed; 0 failed; 0 ignored; 0
+  measured; 0 filtered out; finished in 26.29s` (re-verified 2026-12-26 on the
+  committed tree; the earlier standalone run recorded 16.22s before the same
+  refactor).
 
 | # | Control | What it measures (Legacy + Arena) |
 |---|---|---|
@@ -142,7 +147,36 @@ slice is not P5 and does not claim F4/P3 closure).
   allocations plus exact-once explicit release.
 - Ownership across the FFI boundary stays programmer-managed (F1 §5 boundary);
   Shahin never auto-releases foreign pointers.
-- **No closure claim:** this slice measures the deferred Python half of F4 only.
-  It does not close F4/P3/P5 and does not lift CAUTION. No threshold was
-  relaxed; the pre-existing `m5` gap and release-only `cli_drop_loss_injection`
-  behavior are recorded as measured, not hidden.
+- **Slice non-closure (historical):** when this document was written the slice
+  measured the deferred Python half of F4 only and claimed no closure. The
+  closure decision is recorded separately in §8.
+
+## 8. F4/P3 closure decision (2026-12-26)
+
+- **F4 closed by measurement:** both halves are measured on the committed tree
+  — Rust cdylib (`p3_f4_rust_cdylib_controls` **12/12** debug 21.87s / release
+  28.33s) and Python-via-shim (`p3_f4_python_cdylib_controls` **12/12** debug
+  20.09s / release 26.29s), each on Legacy and `--arena`, with mutation gates
+  **7/7 killed, 7/7 restored byte-identical** per half
+  (`target/mutation_gate/p3_f4_rust_report.json`,
+  `target/mutation_gate/p3_f4_python_report.json`; `--verify-only` anchors
+  14/14 OK on 2026-12-26).
+- **P3 closed by measurement:** F1–F4 are all closed by measurement; the P3
+  gate (real server + client measured, no UB) is satisfied by the F2
+  controls (`p3_f2_os_threads_net_controls` 12/12, HTTP server under 32
+  concurrent clients, both routes, debug + release).
+- **Freeze of record:** the live `.rs` tree was re-hashed on 2026-12-26 and is
+  **identical 590/590** to `%TEMP%\snap_live17_hashes_20261226.txt`
+  (`diff_count=0`); the snapshot of record is
+  `%TEMP%\shahin_snap_live17_20261226`. Note:
+  `%TEMP%\shahin_snap_live18_20261226` / `snap_live18_hashes.txt` (17:45)
+  predate refactor `0b2f9749` and are **not** the closure freeze.
+- **Full chains of record:** debug 5084/3/51, release 5077/5/51 (F3 record);
+  the only failures are the pre-existing `m5_diagnostic_surface_baseline` gap
+  and the release-only `debug_assertions`-gated `cli_drop_loss_injection`
+  pair. No F4 test failed in either profile.
+- **`CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force**;
+  P5 re-certification after the P2/P3 changes has not been run. Linux remains
+  unverified. Declared limits above (programmer-managed FFI ownership, no
+  compiler-side Python integration, closed C ABI type set, Windows-measured)
+  stand unchanged.
