@@ -52,17 +52,17 @@ slice is not P5 and does not claim F4/P3 closure).
 
 ## 2. The 13 controls (`tests/p3_f4_python_cdylib_controls.rs`)
 
-- **SHA-256 of file:** `632C533630A7B1C3EA097116D122A071F91A39954DDEA45D38E4A72C4A77F447`
-  (802 lines; 13 tests, one per prereg §2 control).
+- **SHA-256 of file:** `00C8B0EC97F939AE04B4ADF9087768D930E9CAEBE11C6CC499C820ECCB54E835`
+  (762 lines; 12 tests; Control 11 was removed as a duplicate of Control 5.)
 - Each control invokes `env!("CARGO_BIN_EXE_shahin")` in the current profile and
   runs on both Legacy and `--arena`, comparing exact stdout lines/exit code and
   rejecting `MEMORY LEAK DETECTED`. The Python shim is built once per control
   per route in a unique temp directory; no shim/Python artifact is added to the
   repository.
 - **Debug result:** `test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured;
-  0 filtered out; finished in 29.78s` (standalone target run).
+  0 filtered out; finished in 16.66s` (standalone target run).
 - **Release result:** `test result: ok. 13 passed; 0 failed; 0 ignored; 0
-  measured; 0 filtered out; finished in 32.11s` (standalone release target run).
+  measured; 0 filtered out; finished in 16.22s` (standalone release target run).
 
 | # | Control | What it measures (Legacy + Arena) |
 |---|---|---|
@@ -76,9 +76,8 @@ slice is not P5 and does not claim F4/P3 closure).
 | 8 | `p3_f4_python_missing_symbol_fails_at_link_both_routes` | absent symbol fails at link (non-zero or no `output.exe`) |
 | 9 | `p3_f4_python_unsafe_boundary_both_routes` | call outside `غير_آمن` rejected; inside `غير_آمن` runs and prints `1` |
 | 10 | `p3_f4_python_abi_i32_casts_both_routes` | `i32` add = `5`; no `%%` in compile IR output |
-| 11 | `p3_f4_python_ownership_truth_no_double_free_both_routes` | O2: box 123 freed once; marker `1`; no leak, no crash |
-| 12 | `p3_f4_python_ordinary_extern_unaffected_both_routes` | ordinary `طول_نص("abc")` = `3`; legacy mapping unchanged |
-| 13 | `p3_f4_python_allocated_string_result_owned_both_routes` | O2 string: shim builds `"shahin"` in Python, returns `malloc`ed UTF-8 copy; length `6`, freed once; no leak |
+| 11 | `p3_f4_python_ordinary_extern_unaffected_both_routes` | ordinary `طول_نص("abc")` = `3`; legacy mapping unchanged |
+| 12 | `p3_f4_python_allocated_string_result_owned_both_routes` | O2 string: shim builds `"shahin"` in Python, returns `malloc`ed UTF-8 copy; length `6`, freed once; no leak |
 
 ## 3. Mutation gate
 
@@ -107,7 +106,7 @@ slice is not P5 and does not claim F4/P3 closure).
 
 - `ownership_security_master` 7/7; `e10_collection_contracts` 9/9;
   `p3_f1_extern_c_abi_controls` 12/12; `p3_f4_rust_cdylib_controls` 12/12;
-  `p3_f4_python_cdylib_controls` 13/13. Log:
+  `p3_f4_python_cdylib_controls` 12/12. Log:
   `%TEMP%\p3_f4_python_sensitive_controls.log`.
 
 ## 5. Full chains

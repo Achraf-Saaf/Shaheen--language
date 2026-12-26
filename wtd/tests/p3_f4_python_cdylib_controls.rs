@@ -80,20 +80,14 @@ fn set_toolchain_env(cmd: &mut Command) {
     cmd.env("SHAHIN_W64DEVKIT", common::toolchain::w64devkit());
 }
 
-fn c_tool(name: &str) -> PathBuf {
-    let extension = if cfg!(windows) { "exe" } else { "" };
-    let bundled = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("w64devkit")
+fn gcc_tool() -> PathBuf {
+    let bundled = PathBuf::from(common::toolchain::w64devkit())
         .join("bin")
-        .join(if extension.is_empty() {
-            name.to_string()
-        } else {
-            format!("{name}.{extension}")
-        });
+        .join("gcc.exe");
     if bundled.is_file() {
         bundled
     } else {
-        PathBuf::from(name)
+        PathBuf::from("gcc")
     }
 }
 
@@ -141,7 +135,7 @@ fn build_python_shim(dir: &Path, extra_c: &str) {
     fs::write(&src_path, format!("{PRELUDE}\n{extra_c}\n")).expect("write shim source");
     let dll = dir.join(format!("{name}.dll"));
     let implib = dir.join(format!("lib{name}.a"));
-    let out = Command::new(c_tool("gcc"))
+    let out = Command::new(gcc_tool())
         .arg("-shared")
         .arg("-o")
         .arg(&dll)
@@ -696,41 +690,7 @@ __declspec(dllexport) int py_i32_add(int a, int b) {
     }
 }
 
-// ─── Control 11: ownership truth, no double-free (O2) ────────────────────
-#[test]
-fn p3_f4_python_ownership_truth_no_double_free_both_routes() {
-    let extra_c = r#"
-__declspec(dllexport) long long *py_make_box(long long val) {
-    py_ensure();
-    long long *p = (long long *)malloc(sizeof(long long));
-    if (!p) return NULL;
-    *p = val;
-    return p;
-}
-__declspec(dllexport) void py_free_box(long long *ptr) {
-    free(ptr);
-}
-"#;
-    let source = r#"
-خارجي "py_make_box" دالة صندوق(قيمة: عدد) -> مؤشر
-خارجي "py_free_box" دالة تحرير(مؤشر: مؤشر)
-خارجي "py_shutdown" دالة إغلاق()
-
-دالة رئيسية() -> عدد {
-    متغير p: مؤشر
-    غير_آمن { p = صندوق(123) }
-    غير_آمن { تحرير(p) }
-    اطبع_عدد(1)
-    غير_آمن { إغلاق() }
-    أرجع 0
-}
-"#;
-    for arena in [false, true] {
-        compile_run_source(arena, extra_c, source, &["1"]);
-    }
-}
-
-// ─── Control 12: ordinary extern unaffected ──────────────────────────────
+// ─── Control 11: ordinary extern unaffected ───────────────────────────────
 #[test]
 fn p3_f4_python_ordinary_extern_unaffected_both_routes() {
     let source = r#"
@@ -752,7 +712,7 @@ fn p3_f4_python_ordinary_extern_unaffected_both_routes() {
     }
 }
 
-// ─── Control 13: shim-allocated string result, Shahin-released (O2) ──────
+// ─── Control 12: shim-allocated string result, Shahin-released (O2) ───────
 #[test]
 fn p3_f4_python_allocated_string_result_owned_both_routes() {
     let extra_c = r#"
