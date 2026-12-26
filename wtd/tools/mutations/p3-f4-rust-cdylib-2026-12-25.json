@@ -6,8 +6,8 @@
     {
       "name": "p3f4-parser-drops-c-symbol",
       "file": "src/parser.rs",
-      "find": "            } else {\n                c_symbol = Some(sym);\n                self.next_token();\n            }",
-      "replace": "            } else {\n                c_symbol = None;\n                let _ = sym;\n                self.next_token();\n            }",
+      "find": "            } else {\r\n                c_symbol = Some(sym);\r\n                self.next_token();\r\n            }",
+      "replace": "            } else {\r\n                c_symbol = None;\r\n                let _ = sym;\r\n                self.next_token();\r\n            }",
       "occurrences": 1,
       "cargo": [
         "test",
@@ -26,8 +26,8 @@
     {
       "name": "p3f4-legacy-call-name-not-mapped",
       "file": "src/ast_to_mir.rs",
-      "find": "                .lookup(name)\n                .and_then(|sid| self.semantic.c_symbol_for(sid))",
-      "replace": "                .lookup(name)\n                .and_then(|sid| self.semantic.c_symbol_for(sid))\n                .filter(|_| false)",
+      "find": "                .lookup(name)\r\n                .and_then(|sid| self.semantic.c_symbol_for(sid))",
+      "replace": "                .lookup(name)\r\n                .and_then(|sid| self.semantic.c_symbol_for(sid))\r\n                .filter(|_| false)",
       "occurrences": 1,
       "cargo": [
         "test",
@@ -46,8 +46,8 @@
     {
       "name": "p3f4-arena-call-name-not-mapped",
       "file": "src/arena_to_mir.rs",
-      "find": "                        } else {\n                            let runtime_name = if let Some(cs) = semantic.c_symbol_for(*name) {",
-      "replace": "                        } else {\n                            let runtime_name = if let Some(cs) = semantic.c_symbol_for(*name).filter(|_| false) {",
+      "find": "                        } else {\r\n                            let runtime_name = if let Some(cs) = semantic.c_symbol_for(*name) {",
+      "replace": "                        } else {\r\n                            let runtime_name = if let Some(cs) = semantic.c_symbol_for(*name).filter(|_| false) {",
       "occurrences": 1,
       "cargo": [
         "test",
@@ -66,8 +66,8 @@
     {
       "name": "p3f4-no-declare-emitted",
       "file": "src/mir_to_ir.rs",
-      "find": "            if let Some(cs) = self.type_arena.c_symbol_for(*sym) {\n                let c_name = self.type_arena.pool().get(cs).to_string();",
-      "replace": "            if let Some(cs) = self.type_arena.c_symbol_for(*sym).filter(|_| false) {\n                let c_name = self.type_arena.pool().get(cs).to_string();",
+      "find": "            if let Some(cs) = self.type_arena.c_symbol_for(*sym) {\r\n                let c_name = self.type_arena.pool().get(cs).to_string();",
+      "replace": "            if let Some(cs) = self.type_arena.c_symbol_for(*sym).filter(|_| false) {\r\n                let c_name = self.type_arena.pool().get(cs).to_string();",
       "occurrences": 1,
       "cargo": [
         "test",
@@ -86,8 +86,8 @@
     {
       "name": "p3f4-link-libs-dropped",
       "file": "src/qamar/compile.rs",
-      "find": "    for dir in link_dirs {\n        link_cmd.arg(\"-L\").arg(dir);\n    }\n    for lib in link_libs {",
-      "replace": "    for dir in link_dirs.iter().take(0) {\n        link_cmd.arg(\"-L\").arg(dir);\n    }\n    for lib in link_libs.iter().take(0) {",
+      "find": "    for dir in link_dirs {\r\n        link_cmd.arg(\"-L\").arg(dir);\r\n    }\r\n    for lib in link_libs {",
+      "replace": "    for dir in &link_dirs[..0] {\r\n        link_cmd.arg(\"-L\").arg(dir);\r\n    }\r\n    for lib in &link_libs[..0] {",
       "occurrences": 1,
       "cargo": [
         "test",
@@ -127,8 +127,8 @@
     {
       "name": "p3f4-unsafe-boundary-bypassed-arena",
       "file": "src/semantic_arena.rs",
-      "find": "            ArenaTypeKind::UnsafeFunction(params, ret_tid) => {\n                if self.unsafe_depth == 0 {\n                    self.error(\n                        \"Calling an extern function requires an explicit unsafe block\".to_string(),",
-      "replace": "            ArenaTypeKind::UnsafeFunction(params, ret_tid) => {\n                if false {\n                    self.error(\n                        \"Calling an extern function requires an explicit unsafe block\".to_string(),",
+      "find": "            ArenaTypeKind::UnsafeFunction(params, ret_tid) => {\r\n                if self.unsafe_depth == 0 {\r\n                    self.error(\r\n                        \"Calling an extern function requires an explicit unsafe block\".to_string(),",
+      "replace": "            ArenaTypeKind::UnsafeFunction(params, ret_tid) => {\r\n                if false {\r\n                    self.error(\r\n                        \"Calling an extern function requires an explicit unsafe block\".to_string(),",
       "occurrences": 1,
       "cargo": [
         "test",

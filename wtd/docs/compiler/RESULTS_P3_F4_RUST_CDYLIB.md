@@ -1,8 +1,11 @@
 # RESULTS — P3/F4: Rust cdylib interop (Shahin calls Rust `cdylib`)
 
-**Date:** 2026-12-25 · **Slice:** P3 / F4 (Rust cdylib only; Python deferred) ·
-**Status:** closed by measurement in debug and release. No threshold relaxed, no test skipped.
-**`CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force** (F4 is not P5).
+**Date:** 2026-12-25 (live15 refresh 2026-12-26) · **Slice:** P3 / F4 (Rust half;
+Python half is a separate slice) ·
+**Status:** measured in debug and release; **F4/P3/P5 are NOT closed**. No
+threshold relaxed, no test skipped.
+**`CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force** (this
+slice is not P5).
 
 ## 0. Frozen preregistration
 
@@ -18,11 +21,12 @@
   calls require an explicit `unsafe { ... }` block; ABI casts are explicit
   (`trunc`/`zext`/`sext`); Rust ownership stays programmer-managed across the FFI
   boundary (F1 §5 boundary) — Shahin never auto-releases foreign pointers.
-- **Deferred:** Python cdylib interop (P3/F4 scope is Rust only).
+- **Separate slice:** Python cdylib interop is deferred to its own P3/F4 slice and is
+  not claimed in this document.
 
-## 1. What was implemented and measured
+## 1. What was measured
 
-- **Rust cdylib smoke (demonstrated):** Shahin compiles a program that calls
+- **Rust cdylib smoke (both routes):** Shahin compiles a program that calls
   `add (i64, i64) -> i64`, `mul (i64, i64) -> i64`, and `scale (i64) -> i64`
   exported by a Rust `cdylib` (`#[no_mangle] pub extern "C"`), via
   `--link-dir <dir> --link-lib <name>`, on both Legacy and Arena routes; output
@@ -34,43 +38,42 @@
   absent from the cdylib fails at the linker step (fail-closed).
 - **Ownership truth (both routes):** a Rust-allocated `*mut i64` returned to Shahin
   and freed exactly once via an `extern "C" fn dealloc` produces no
-  `MEMORY LEAK DETECTED` and no double-free, on both routes.
-- **ABI casts (both routes):** `i32`/`f64` arguments and returns are converted
-  with explicit `trunc`/`zext`/`sext`/fp casts; no `bitcast`.
-- **Strings (both routes):** Shahin `نص` ↔ Rust `*const c_char` / `*mut c_char`
-  round-trips.
-- **Borrowed write (both routes):** Shahin passes a `*mut i64` to Rust which
-  writes through it; Shahin reads the updated value.
+  `MEMORY LEAK DETECTED` and no double-free.
+- **ABI casts (both routes):** `i32` arguments/returns are converted with explicit
+  `trunc`/`zext` casts; no `%%` malformed IR.
+- **Strings and borrowed memory (both routes):** Shahin `نص` ↔ Rust
+  `*const c_char` read; Shahin passes a `*mut i64` that Rust writes through,
+  and Shahin reads the updated value.
 - **No production code change for F4 beyond tests:** F4 reuses the F1 pipeline
   (parser C-symbol, semantic C ABI table, MIR lowering, IR `declare`, link
-  options). All F4 assertions are satisfied by existing F1 implementation.
+  options). All F4 assertions are satisfied by the existing F1 implementation.
 
 ## 2. The 12 controls (`tests/p3_f4_rust_cdylib_controls.rs`)
 
 - **SHA-256 of file:** `6A975E0AD1D8C94EFFA8EEB04FD5EB84463B0870A7CFF67D640CDB1601CC57E6`
-  (638 lines; 12 tests, one per prereg §4 control).
+  (638 lines; 12 tests).
 - Each control invokes `env!("CARGO_BIN_EXE_shahin")` in the current profile and
   runs on both Legacy and `--arena`, comparing stdout/exit code and rejecting
   `MEMORY LEAK DETECTED`.
-- **Debug result:** `test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured;
-  0 filtered out; finished in 37.58s`.
-- **Release result:** covered by the release chain (controls not re-run separately
-  in release; debug measurement is the gate, matching F1 convention).
+- **Debug result (full debug chain):** `test result: ok. 12 passed; 0 failed;
+  0 ignored; 0 measured; 0 filtered out; finished in 25.00s`.
+- **Release result (full release chain):** `test result: ok. 12 passed; 0 failed;
+  0 ignored; 0 measured; 0 filtered out; finished in 13.12s`.
 
 | # | Control | What it measures (Legacy + Arena) |
 |---|---|---|
-| 1 | `p3_f4_rust_scalar_roundtrip_both_routes` | `add`/`mul`/`scale` round-trip; output `7`, `14` |
-| 2 | `p3_f4_rust_abi_i32_casts_both_routes` | explicit `i32` casts |
-| 3 | `p3_f4_rust_string_read_both_routes` | `نص` ↔ `*const c_char` read |
-| 4 | `p3_f4_rust_borrowed_write_both_routes` | Rust writes through Shahin `*mut i64` |
-| 5 | `p3_f4_rust_ownership_truth_no_double_free_both_routes` | Rust-allocated pointer freed once, no leak |
-| 6 | `p3_f4_rust_missing_symbol_fails_at_link_both_routes` | absent symbol fails at link |
-| 7 | `p3_f4_rust_unsafe_boundary_both_routes` | call without `unsafe` rejected both routes |
-| 8 | `p3_f4_rust_link_libs_propagated_both_routes` | `--link-lib`/`--link-dir` propagation |
-| 9 | `p3_f4_rust_c_symbol_verbatim_both_routes` | no `w_` prefix, no sanitizer |
-| 10 | `p3_f4_rust_declare_emitted_both_routes` | `declare` per used symbol |
-| 11 | `p3_f4_rust_no_auto_release_both_routes` | no auto-release of foreign pointers |
-| 12 | `p3_f4_rust_abi_f64_casts_both_routes` | explicit `f64` casts |
+| 1 | `p3_f4_rust_scalar_roundtrip_both_routes` | `add`/`mul`/`scale` round-trip; output `7`, `14`, rc=0 |
+| 2 | `p3_f4_rust_borrowed_read_both_routes` | Rust reads a Shahin slot (42) through a borrowed pointer |
+| 3 | `p3_f4_rust_borrowed_write_both_routes` | Rust writes 99 through a Shahin `*mut i64`; Shahin reads it back |
+| 4 | `p3_f4_rust_string_read_both_routes` | `نص` "hello" read as length 5 and first byte 104 |
+| 5 | `p3_f4_rust_allocated_result_owned_both_routes` | Rust `malloc` box (77) read by Shahin, freed once; no leak |
+| 6 | `p3_f4_rust_pointer_ownership_no_leak_both_routes` | Shahin allocates/writes/reads 55 and frees once; no leak |
+| 7 | `p3_f4_rust_borrowed_not_freed_both_routes` | Rust increments borrowed 10→11; Shahin frees once; no leak |
+| 8 | `p3_f4_rust_missing_symbol_fails_at_link_both_routes` | absent symbol fails at link (non-zero or no `output.exe`) |
+| 9 | `p3_f4_rust_unsafe_boundary_both_routes` | call without `unsafe` rejected; inside `unsafe` runs |
+| 10 | `p3_f4_rust_abi_i32_casts_both_routes` | explicit `i32` casts; result 5; no `%%` IR |
+| 11 | `p3_f4_rust_ownership_truth_no_double_free_both_routes` | Rust-allocated pointer freed once; no leak, no crash |
+| 12 | `p3_f4_rust_ordinary_extern_unaffected_both_routes` | ordinary extern `طول_نص("abc")` = 3; legacy mapping unchanged |
 
 ## 3. Mutation gate
 
@@ -81,25 +84,36 @@
   dropping, Legacy unsafe boundary, Arena unsafe boundary); the named control
   fails under each mutation and passes again after restore.
 
-## 4. Full chains
+## 4. Full chains (recorded)
 
-- **Debug:** `cargo test --lib --bins + 309 integration tests, --no-fail-fast,
-  skip fuzz_ten_million_programs_no_ice` — exit 0: **2113 passed, 0 failed,
-  7 ignored** (`debug_chain.log`).
-- **Release:** same command with `--release` — exit 0: **2109 passed, 0 failed,
-  7 ignored** (`release_chain.log`).
-- **Sensitive controls green:** `ownership_security_master` 7/7,
-  `e10_collection_contracts` 9/9, `p3_f1_extern_c_abi_controls` 15/15,
+- **Slice record:** debug **2113 passed, 0 failed, 7 ignored**; release
+  **2109 passed, 0 failed, 7 ignored** (as recorded for the F4 slice).
+- **Latest full chains (2026-12-26):** debug **326 result lines, 5061 passed,
+  3 failed, 51 ignored**; release **326 result lines, 5054 passed, 5 failed,
+  51 ignored**. The failures are pre-existing and unrelated to F4: the three
+  `m5_diagnostic_surface_baseline` tests in both profiles and the two
+  release-only `cli_drop_loss_injection` tests. F4 Rust controls passed 12/12 in
+  both chains; F1 controls passed 12/12 in both chains.
+- **Sensitive controls (debug):** `ownership_security_master` 7/7,
+  `e10_collection_contracts` 9/9, `p3_f1_extern_c_abi_controls` 12/12,
   `p3_f4_rust_cdylib_controls` 12/12.
+- These counts are evidence, not a closure criterion.
 
 ## 5. Freeze
 
-- **Snapshot:** `%TEMP%\shahin_snap_live15_20261225` · **Hashes:**
-  `%TEMP%\snap_live15_hashes.txt` — **587/587** `.rs`, `diff_count=0`.
+- **Live15 refresh (2026-12-26):** `%TEMP%\shahin_snap_live15_20261226` ·
+  **Hashes:** `%TEMP%\snap_live15_hashes_20261226.txt` — **589/589** `.rs`,
+  `diff_count=0`.
+- The snapshot copies the current working tree's `.rs` files. That tree also
+  contains uncommitted P3/F2 and P3/F4-Python work, so this is a tree freeze,
+  not evidence that those slices are closed.
+- The earlier `%TEMP%\shahin_snap_live15_20261225` snapshot (587/587) remains.
 - **CAUTION** remains: ownership/security not production-ready until P5.
 
-## 6. Commit
+## 6. Commit and non-closure
 
-Prepared (not pushed). Commit includes the new F4 controls, mutation manifest,
-preregistration, RESULTS/MILESTONE docs, and STATUS/TODO/MASTER updates;
-production code changes for F4 are none (F4 reuses F1). No push performed.
+- Commit `e273933e` contains the F4 Rust slice (local, not pushed). The live15
+  refresh and these document updates are not committed by this refresh.
+- **No closure claim:** F4, P3, and P5 are not closed by this document. No
+  threshold was relaxed; the pre-existing `m5` gap and release-only
+  `cli_drop_loss_injection` behavior are recorded, not hidden.
