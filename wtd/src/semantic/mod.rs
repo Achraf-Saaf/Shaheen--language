@@ -7953,6 +7953,47 @@ impl SemanticAnalyzer {
             }
         }
 
+        // P3/F2: OS thread builtins are validated fail-closed on the Legacy
+        // route too: `خيط_شغّل` takes a direct zero-capture one-parameter
+        // numeric closure literal plus a numeric argument; `خيط_انتظر` takes
+        // one numeric handle token.
+        let folded_thread_name = crate::builtin_registry::lexer_fold_name(&func_name);
+        if folded_thread_name == "خيط_شغّل" && expr.arguments.len() == 2 {
+            let mut thread_ok = false;
+            if let Some(closure) = expr.arguments[0].as_any().downcast_ref::<ClosureLiteral>() {
+                let params_ok = closure.parameters.len() == 1
+                    && match &closure.parameters[0].param_type {
+                        None => true,
+                        Some(ty) => ty.value == "عدد",
+                    };
+                let captures_ok = closure.captures.borrow().is_empty();
+                let arg_ok = arg_types
+                    .get(1)
+                    .map(|ty| matches!(self.resolve_type(ty.clone()), ShahinType::Number))
+                    .unwrap_or(false);
+                thread_ok = params_ok && captures_ok && arg_ok;
+            }
+            if !thread_ok {
+                self.add_error(
+                    "الدالة 'خيط_شغّل' تتطلب دالة مغلقة مباشرة بمعامل واحد من النوع عدد وبلا متغيرات ملتقطة، ومعاملاً عددياً".to_string(),
+                    self.span_of(&expr.span),
+                    SemanticErrorType::TypeMismatch,
+                );
+            }
+        } else if folded_thread_name == "خيط_انتظر" && expr.arguments.len() == 1 {
+            let handle_ok = arg_types
+                .first()
+                .map(|ty| matches!(self.resolve_type(ty.clone()), ShahinType::Number))
+                .unwrap_or(false);
+            if !handle_ok {
+                self.add_error(
+                    "الدالة 'خيط_انتظر' تتطلب مقبض خيط من النوع عدد".to_string(),
+                    self.span_of(&expr.span),
+                    SemanticErrorType::TypeMismatch,
+                );
+            }
+        }
+
         if matches!(
             normalized_func_name.as_str(),
             "مصفوفة_أزل"

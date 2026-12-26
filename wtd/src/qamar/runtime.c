@@ -4535,7 +4535,7 @@ int64_t shahin_tcp_listen(int64_t port) {
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     addr.sin_port = htons((unsigned short)port);
-    if (bind(s, (struct sockaddr*)&addr, sizeof(addr)) != 0 || listen(s, 16) != 0) {
+    if (bind(s, (struct sockaddr*)&addr, sizeof(addr)) != 0 || listen(s, 128) != 0) {
         shahin_os_close_socket(s);
         shahin_net_lock_release();
         return 0;
@@ -4751,6 +4751,139 @@ int64_t shahin_thread_id(void) {
     return (int64_t)GetCurrentThreadId();
 #else
     return (int64_t)(uintptr_t)pthread_self();
+#endif
+}
+
+/* ============================================================
+ * P3/F2: Real OS threads — generation-checked spawn/join handles.
+ *
+ * `shahin_thread_spawn(closure_fn, arg)` starts a real OS thread that
+ * invokes the zero-capture closure function with `arg`; the worker's
+ * return value is ignored. A positive generation-tagged handle is returned,
+ * or 0 on failure/table exhaustion. `shahin_thread_join(handle)` waits for
+ * that thread and clears the slot; unknown, zero, negative, stale or
+ * already-joined handles fail closed with -1 (no double-join/UAF).
+ * ============================================================ */
+#define SHAHIN_MAX_THREADS 1024
+
+typedef void (*ShahinThreadEntry)(int64_t);
+
+#ifdef _WIN32
+typedef HANDLE ShahinOsThreadHandle;
+static SRWLOCK shahin_threads_lock = SRWLOCK_INIT;
+static void shahin_threads_lock_acquire(void) { AcquireSRWLockExclusive(&shahin_threads_lock); }
+static void shahin_threads_lock_release(void) { ReleaseSRWLockExclusive(&shahin_threads_lock); }
+#else
+typedef pthread_t ShahinOsThreadHandle;
+static pthread_mutex_t shahin_threads_lock = PTHREAD_MUTEX_INITIALIZER;
+static void shahin_threads_lock_acquire(void) { shahin_pthread_lock_or_abort(&shahin_threads_lock); }
+static void shahin_threads_lock_release(void) { shahin_pthread_unlock_or_abort(&shahin_threads_lock); }
+#endif
+
+typedef struct {
+    ShahinThreadEntry fn;
+    int64_t arg;
+} ShahinThreadStart;
+
+typedef struct {
+    ShahinOsThreadHandle handle;
+    uint64_t generation;
+    int active;
+} ShahinThreadSlot;
+
+static ShahinThreadSlot shahin_threads[SHAHIN_MAX_THREADS];
+
+#ifdef _WIN32
+static DWORD WINAPI shahin_thread_trampoline(LPVOID lp) {
+    ShahinThreadStart* start = (ShahinThreadStart*)lp;
+    ShahinThreadEntry fn = start->fn;
+    int64_t arg = start->arg;
+    free(start);
+    if (fn) fn(arg);
+    return 0;
+}
+#else
+static void* shahin_thread_trampoline(void* lp) {
+    ShahinThreadStart* start = (ShahinThreadStart*)lp;
+    ShahinThreadEntry fn = start->fn;
+    int64_t arg = start->arg;
+    free(start);
+    if (fn) fn(arg);
+    return NULL;
+}
+#endif
+
+int64_t shahin_thread_spawn(void* func, int64_t arg) {
+    if (!func) return 0;
+    ShahinThreadStart* start = (ShahinThreadStart*)malloc(sizeof(ShahinThreadStart));
+    if (!start) return 0;
+    start->fn = (ShahinThreadEntry)func;
+    start->arg = arg;
+
+    shahin_threads_lock_acquire();
+    int slot_index = -1;
+    for (int i = 0; i < SHAHIN_MAX_THREADS; i++) {
+        if (!shahin_threads[i].active) {
+            slot_index = i;
+            break;
+        }
+    }
+    if (slot_index < 0) {
+        shahin_threads_lock_release();
+        free(start);
+        return 0;
+    }
+#ifdef _WIN32
+    HANDLE handle = CreateThread(NULL, 0, shahin_thread_trampoline, start, 0, NULL);
+    if (handle == NULL) {
+        shahin_threads_lock_release();
+        free(start);
+        return 0;
+    }
+#else
+    pthread_t handle;
+    if (pthread_create(&handle, NULL, shahin_thread_trampoline, start) != 0) {
+        shahin_threads_lock_release();
+        free(start);
+        return 0;
+    }
+#endif
+    ShahinThreadSlot* slot = &shahin_threads[slot_index];
+    slot->generation++;
+    if (slot->generation == 0) slot->generation = 1;
+    slot->handle = handle;
+    slot->active = 1;
+    int64_t token = (int64_t)((slot->generation << 16) | (uint64_t)(slot_index + 1));
+    shahin_threads_lock_release();
+    return token;
+}
+
+int64_t shahin_thread_join(int64_t token) {
+    if (token <= 0) return -1;
+    uint64_t raw = (uint64_t)token;
+    uint64_t idx1 = raw & 0xFFFFULL;
+    uint64_t gen = raw >> 16;
+    if (idx1 == 0 || idx1 > SHAHIN_MAX_THREADS) return -1;
+
+    shahin_threads_lock_acquire();
+    ShahinThreadSlot* slot = &shahin_threads[idx1 - 1];
+    if (!slot->active || slot->generation != gen) {
+        shahin_threads_lock_release();
+        return -1;
+    }
+#ifdef _WIN32
+    HANDLE handle = slot->handle;
+    slot->active = 0;
+    slot->handle = NULL;
+    shahin_threads_lock_release();
+    DWORD wait = WaitForSingleObject(handle, INFINITE);
+    CloseHandle(handle);
+    return (wait == WAIT_OBJECT_0) ? 0 : -1;
+#else
+    pthread_t handle = slot->handle;
+    slot->active = 0;
+    shahin_threads_lock_release();
+    return (pthread_join(handle, NULL) == 0) ? 0 : -1;
 #endif
 }
 

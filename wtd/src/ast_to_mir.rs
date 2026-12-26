@@ -13912,6 +13912,9 @@ pub fn builtin_runtime_name_exact(name: &str) -> Option<&'static str> {
         "قناة_عدد_أغلق" | "قناه_عدد_اغلق" => Some("shahin_channel_close"),
         "قناة_عدد_حرر" | "قناه_عدد_حرر" => Some("shahin_channel_free"),
         "خيط_اختبار_تزامن" => Some("shahin_thread_contention_test"),
+        // P3/F2: Real OS threads
+        "خيط_شغّل" => Some("shahin_thread_spawn"),
+        "خيط_انتظر" => Some("shahin_thread_join"),
         _ => None,
     }
 }

@@ -1,0 +1,127 @@
+{
+  "schema": 1,
+  "slice": "p3-f2-os-threads-net-2026-12-26",
+  "comment": "P3/F2: OS threads and network backlog. Six planned mutations from docs/compiler/AO-P3-F2-OS-THREADS-NET-PREREG-01.md section 3; each is killed by its named F2 control.",
+  "mutations": [
+    {
+      "name": "p3f2-backlog-16",
+      "file": "src/qamar/runtime.c",
+      "find": "listen(s, 128) != 0",
+      "replace": "listen(s, 16) != 0",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f2_os_threads_net_controls",
+        "p3_f2_tcp_backlog_headroom_32_pending_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f2_tcp_backlog_headroom_32_pending_both_routes"
+      ],
+      "note": "Reverts listen(s, 128) to listen(s, 16); the 32-pending-connect burst drops connections and control 9 fails."
+    },
+    {
+      "name": "p3f2-thread-trampoline-drops-arg",
+      "file": "src/qamar/runtime.c",
+      "find": "if (fn) fn(arg);",
+      "replace": "if (fn) fn(0);",
+      "occurrences": 2,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f2_os_threads_net_controls",
+        "p3_f2_thread_spawn_join_executes_worker_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f2_thread_spawn_join_executes_worker_both_routes"
+      ],
+      "note": "Trampoline invokes the worker closure with 0 instead of the stored per-thread argument; control 1 observes the wrong worker output."
+    },
+    {
+      "name": "p3f2-join-invalid-handle-returns-zero",
+      "file": "src/qamar/runtime.c",
+      "find": "int64_t shahin_thread_join(int64_t token) {\r\n    if (token <= 0) return -1;",
+      "replace": "int64_t shahin_thread_join(int64_t token) {\r\n    if (token <= 0) return 0;",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f2_os_threads_net_controls",
+        "p3_f2_thread_spawn_join_handle_validation_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f2_thread_spawn_join_handle_validation_both_routes"
+      ],
+      "note": "Invalid non-positive join handles return 0 instead of -1; control 2 asserts fail-closed -1."
+    },
+    {
+      "name": "p3f2-spawn-accepts-capturing-closure",
+      "file": "src/semantic_arena.rs",
+      "find": "                    let captures_ok = self\r\n                        .closure_captures\r\n                        .get(&first)\r\n                        .map_or(true, |captures| captures.is_empty());",
+      "replace": "                    let captures_ok = true;",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f2_os_threads_net_controls",
+        "p3_f2_thread_spawn_rejects_capturing_closure_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f2_thread_spawn_rejects_capturing_closure_both_routes"
+      ],
+      "note": "Removes the Arena capture rejection for خيط_شغّل; control 3 expects fail-closed rejection on the Arena route."
+    },
+    {
+      "name": "p3f2-spawn-not-function-pointer",
+      "file": "src/mir_to_ir.rs",
+      "find": "if func_str == \"@shahin_thread_spawn\" && arg_index == 0 {",
+      "replace": "if false && func_str == \"@shahin_thread_spawn\" && arg_index == 0 {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f2_os_threads_net_controls",
+        "p3_f2_thread_spawn_ir_contract_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f2_thread_spawn_ir_contract_both_routes"
+      ],
+      "note": "Disables the special spawn closure-symbol pointer emission; the closure name falls through as a string global and control 10 fails."
+    },
+    {
+      "name": "p3f2-spawn-legacy-shape-check-dropped",
+      "file": "src/semantic/mod.rs",
+      "find": "if folded_thread_name == \"خيط_شغّل\" && expr.arguments.len() == 2 {",
+      "replace": "if false && folded_thread_name == \"خيط_شغّل\" && expr.arguments.len() == 2 {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f2_os_threads_net_controls",
+        "p3_f2_thread_spawn_rejects_invalid_closure_and_call_shapes_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f2_thread_spawn_rejects_invalid_closure_and_call_shapes_both_routes"
+      ],
+      "note": "Skips the Legacy closure-shape/capture/argument validation for خيط_شغّل; control 4 fails on the Legacy route because invalid closures compile."
+    }
+  ]
+}

@@ -146,7 +146,12 @@ pub fn std_trait_metadata() -> Vec<StdTraitMeta> {
 
 /// Post-B31 names whose arity is explicitly enforced from the ownership table.
 /// Kept separate so the frozen B31 surface remains exactly 43 names.
-pub const POST_B31_EXACT_ARITY_NAMES: [&str; 2] = ["رياضيات_جيب_تمام", "رياضيات_تجيب_تمام"];
+pub const POST_B31_EXACT_ARITY_NAMES: [&str; 4] = [
+    "رياضيات_جيب_تمام",
+    "رياضيات_تجيب_تمام",
+    "خيط_شغّل",
+    "خيط_انتظر",
+];
 
 // ==================== Builtin Function Ownership Signatures ====================
 
@@ -886,6 +891,12 @@ pub fn builtin_ownership_signatures() -> Vec<(&'static str, Vec<ParamOwnership>)
                 ParamOwnership::Copy,
             ],
         ),
+        // P3/F2: OS threads (closure + numeric argument, opaque join handle)
+        (
+            "خيط_شغّل",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        ("خيط_انتظر", vec![ParamOwnership::Copy]),
     ]
 }
 
@@ -1181,7 +1192,10 @@ pub fn builtin_return_type_name(func_name: &str) -> &'static str {
         | "قناه_عدد_استقبل"
         | "قناة_عدد_طول"
         | "قناه_عدد_طول"
-        | "خيط_اختبار_تزامن" => "number",
+        | "خيط_اختبار_تزامن"
+        // P3/F2: OS threads
+        | "خيط_شغّل"
+        | "خيط_انتظر" => "number",
         "قناة_عدد_جديدة" | "قناه_عدد_جديده" => "pointer",
         "قناة_عدد_أغلق" | "قناه_عدد_اغلق" | "قناة_عدد_حرر" | "قناه_عدد_حرر" => "void",
         _ => "unknown",

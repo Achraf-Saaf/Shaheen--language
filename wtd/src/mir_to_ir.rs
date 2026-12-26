@@ -1349,6 +1349,15 @@ impl<'a> MirToIr<'a> {
                 "shahin_thread_contention_test",
                 "declare i64 @shahin_thread_contention_test(i64, i64, i8*)",
             ),
+            // P3/F2: Real OS threads (spawn takes a closure function pointer)
+            (
+                "shahin_thread_spawn",
+                "declare i64 @shahin_thread_spawn(i8*, i64)",
+            ),
+            (
+                "shahin_thread_join",
+                "declare i64 @shahin_thread_join(i64)",
+            ),
         ];
 
         for (symbol, declaration) in DECLARATIONS {
@@ -7917,7 +7926,7 @@ impl<'a> MirToIr<'a> {
 
                 let mut moved_args: Vec<Place> = Vec::new();
 
-                for a in args {
+                for (arg_index, a) in args.iter().enumerate() {
                     // Check if this is a string constant - need special handling
 
                     let arg_type = self.operand_to_type(a);
@@ -7927,6 +7936,32 @@ impl<'a> MirToIr<'a> {
                     } else {
                         None
                     };
+
+                    // P3/F2: `خيط_شغّل(closure, arg)` passes the closure's
+                    // function symbol as an opaque pointer, never as a string
+                    // global. Only a lowered closure marker is accepted here.
+                    if func_str == "@shahin_thread_spawn" && arg_index == 0 {
+                        let closure_symbol = match a {
+                            Operand::Constant(_, Constant::String(name)) => {
+                                let symbol = self.sanitize_name(name);
+                                if symbol.starts_with("w_closure_") {
+                                    Some(symbol)
+                                } else {
+                                    None
+                                }
+                            }
+                            _ => None,
+                        };
+                        let Some(symbol) = closure_symbol else {
+                            self.backend_error = Some(
+                                "shahin_thread_spawn: first argument is not a lowered closure function symbol"
+                                    .to_string(),
+                            );
+                            return;
+                        };
+                        args_str.push(format!("i8* @{}", symbol));
+                        continue;
+                    }
 
                     if let Operand::Constant(_, Constant::String(s)) = a {
                         let global_name = format!("@.str.arg{}", self.global_strings.len());

@@ -11562,6 +11562,29 @@ impl ArenaVisitor for SemanticArena {
         // Visit the function being called (identifier or complex expression)
         self.visit_node(arena, function);
 
+        // P3/F2: a direct `خيط_شغّل` worker closure with an omitted
+        // parameter annotation defaults to numeric (`عدد`) on both routes.
+        // Seed the parameter node type before visiting the closure body so
+        // Arena inference does not leave the parameter/result as a TypeVar.
+        if let Node::Identifier { name, .. } = arena.get(function) {
+            let callee_name = self.pool_str(*name).to_string();
+            if crate::builtin_registry::lexer_fold_name(&callee_name) == "خيط_شغّل"
+                && arguments.len() == 2
+            {
+                if let Node::FunctionLiteral { params, .. } = arena.get(arguments[0]) {
+                    if params.len() == 1 {
+                        if let Node::FunctionParameter {
+                            type_annotation: None,
+                            ..
+                        } = arena.get(params[0])
+                        {
+                            self.set_node_type(params[0], ArenaTypeKind::Number);
+                        }
+                    }
+                }
+            }
+        }
+
         // Visit all arguments
         for (i, &a) in arguments.iter().enumerate() {
             let old_loop = self.in_loop;
@@ -11617,6 +11640,50 @@ impl ArenaVisitor for SemanticArena {
                             expected_arity,
                             arg_types.len()
                         ),
+                        Some(id),
+                    );
+                }
+            }
+
+            // P3/F2: OS thread builtins — fail-closed closure/handle shape on
+            // the Arena route, mirroring the Legacy semantic contract.
+            let folded_thread_callee = crate::builtin_registry::lexer_fold_name(&callee);
+            if folded_thread_callee == "خيط_شغّل" && arguments.len() == 2 {
+                let first = arguments[0];
+                let mut thread_ok = false;
+                if let Node::FunctionLiteral { params, .. } = arena.get(first) {
+                    let params_ok = params.len() == 1
+                        && match arena.get(params[0]) {
+                            Node::FunctionParameter { type_annotation, .. } => {
+                                match type_annotation {
+                                    None => true,
+                                    Some(ta) => matches!(
+                                        arena.get(*ta),
+                                        Node::TypeAnnotation { name, .. }
+                                            if self.pool_str(*name) == "عدد"
+                                    ),
+                                }
+                            }
+                            _ => false,
+                        };
+                    let captures_ok = self
+                        .closure_captures
+                        .get(&first)
+                        .map_or(true, |captures| captures.is_empty());
+                    let arg_ok = matches!(arg_types.get(1), Some(ArenaTypeKind::Number));
+                    thread_ok = params_ok && captures_ok && arg_ok;
+                }
+                if !thread_ok {
+                    self.error(
+                        "الدالة 'خيط_شغّل' تتطلب دالة مغلقة مباشرة بمعامل واحد من النوع عدد وبلا متغيرات ملتقطة، ومعاملاً عددياً"
+                            .to_string(),
+                        Some(id),
+                    );
+                }
+            } else if folded_thread_callee == "خيط_انتظر" && arguments.len() == 1 {
+                if !matches!(arg_types.first(), Some(ArenaTypeKind::Number)) {
+                    self.error(
+                        "الدالة 'خيط_انتظر' تتطلب مقبض خيط من النوع عدد".to_string(),
                         Some(id),
                     );
                 }
