@@ -90,7 +90,7 @@ slice is not P5).
 
 - **Slice record:** debug **2113 passed, 0 failed, 7 ignored**; release
   **2109 passed, 0 failed, 7 ignored** (as recorded for the F4 slice).
-- **Latest full chains (2026-12-26):** debug **326 result lines, 5061 passed,
+- **Latest full chains (2026-12-26, on a working tree that also contained uncommitted P3/F2 and P3/F4-Python changes):** debug **326 result lines, 5061 passed,
   3 failed, 51 ignored**; release **326 result lines, 5054 passed, 5 failed,
   51 ignored**. The failures are pre-existing and unrelated to F4: the three
   `m5_diagnostic_surface_baseline` tests in both profiles and the two

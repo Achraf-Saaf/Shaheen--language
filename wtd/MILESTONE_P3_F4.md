@@ -22,7 +22,7 @@ slice is not P5).
 | Mutation gate | 7/7 killed, 7/7 restored byte-identical | `tools/mutations/p3-f4-rust-cdylib-2026-12-25.json` |
 | Full debug chain (slice record) | 2113 passed, 0 failed, 7 ignored | as recorded |
 | Full release chain (slice record) | 2109 passed, 0 failed, 7 ignored | as recorded |
-| Latest full chains (2026-12-26) | debug 5061/3/51; release 5054/5/51 | pre-existing `m5` gap + release-only `cli_drop_loss_injection`; no F4 failure |
+| Latest full chains (2026-12-26, dirty working tree with uncommitted P3/F2 and P3/F4-Python) | debug 5061/3/51; release 5054/5/51 | pre-existing `m5` gap + release-only `cli_drop_loss_injection`; no F4 failure |
 | Sensitive controls | Green | ownership 7/7, collections 9/9, F1 12/12, F4 12/12 |
 | Freeze | Done | `live15_20261226` — 589/589 `.rs`, `diff_count=0` |
 
