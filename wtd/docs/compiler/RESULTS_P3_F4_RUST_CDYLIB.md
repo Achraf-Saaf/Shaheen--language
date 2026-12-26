@@ -21,8 +21,7 @@ slice is not P5).
   calls require an explicit `unsafe { ... }` block; ABI casts are explicit
   (`trunc`/`zext`/`sext`); Rust ownership stays programmer-managed across the FFI
   boundary (F1 §5 boundary) — Shahin never auto-releases foreign pointers.
-- **Separate slice:** Python cdylib interop is deferred to its own P3/F4 slice and is
-  not claimed in this document.
+- **Separate slice:** Python cdylib interop is a separate P3/F4 slice and is not claimed here.
 
 ## 1. What was measured
 
@@ -90,8 +89,8 @@ slice is not P5).
 
 - **Slice record:** debug **2113 passed, 0 failed, 7 ignored**; release
   **2109 passed, 0 failed, 7 ignored** (as recorded for the F4 slice).
-- **Latest full chains (2026-12-26, on a working tree that also contained uncommitted P3/F2 and P3/F4-Python changes):** debug **326 result lines, 5061 passed,
-  3 failed, 51 ignored**; release **326 result lines, 5054 passed, 5 failed,
+- **Latest full chains (post-review, clean committed tree):** debug **328 result lines, 5084 passed,
+  3 failed, 51 ignored**; release **328 result lines, 5077 passed, 5 failed,
   51 ignored**. The failures are pre-existing and unrelated to F4: the three
   `m5_diagnostic_surface_baseline` tests in both profiles and the two
   release-only `cli_drop_loss_injection` tests. F4 Rust controls passed 12/12 in
@@ -114,8 +113,8 @@ slice is not P5).
 
 ## 6. Commit and non-closure
 
-- Commit `e273933e` contains the F4 Rust slice (local, not pushed). The live15
-  refresh and these document updates are not committed by this refresh.
+- Commits `7dd7b792` and `0751a3a9` contain the F4 Rust slice and the live15
+  refresh (local, not pushed).
 - **No closure claim:** F4, P3, and P5 are not closed by this document. No
   threshold was relaxed; the pre-existing `m5` gap and release-only
   `cli_drop_loss_injection` behavior are recorded, not hidden.
