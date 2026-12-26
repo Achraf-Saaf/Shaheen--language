@@ -111,14 +111,18 @@ slice is not P5 and does not claim F4/P3 closure).
 
 ## 5. Full chains
 
-- **Debug:** `cargo test --offline --no-fail-fast -j 2` (log
-  `%TEMP%\full_chain_debug_p3_f4_py.log`, exit 101) — **326 result lines,
-  5061 passed, 3 failed, 51 ignored** (run on a working tree that also had uncommitted P3/F2 and P3/F4-Python changes). The 3 failures are the pre-existing
+- **Debug (post-review, clean committed tree):** `cargo test --offline --no-fail-fast -j 2`
+  (log `%TEMP%ull_chain_debug_python_final.log`, exit 101) — **328 result lines,
+  5084 passed, 3 failed, 51 ignored**. The 3 failures are the pre-existing
   `m5_diagnostic_surface_baseline` gap, unchanged by this slice:
   `legacy_analysis_rows_print_real_source_positions_never_fabricated_column_1`,
   `field_access_family_is_a_legacy_fact_the_arena_never_reports`,
   `arena_analysis_rows_are_fewer_and_uncoded_where_legacy_codes_them`.
-- **Release:** exit 101, 326 result lines, 5054 passed, 5 failed, 51 ignored (run on a working tree that also had uncommitted P3/F2 and P3/F4-Python changes); the 5 failures are the same 3 `m5_diagnostic_surface_baseline` tests plus the 2 release-only `cli_drop_loss_injection` tests (`cli_whole_block_drop_loss_is_unavailable_and_reported`, `cli_intra_block_drop_loss_is_unavailable_and_reported`).
+- **Release (post-review, clean committed tree):** exit 101, 328 result lines,
+  5077 passed, 5 failed, 51 ignored; the 5 failures are the same 3
+  `m5_diagnostic_surface_baseline` tests plus the 2 release-only
+  `cli_drop_loss_injection` tests (`cli_whole_block_drop_loss_is_unavailable_and_reported`,
+  `cli_intra_block_drop_loss_is_unavailable_and_reported`).
 - **Python controls in both chains:** the `p3_f4_python_cdylib_controls` target
   ran and passed in both the debug and release chains.
 

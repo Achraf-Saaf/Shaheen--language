@@ -22,8 +22,8 @@ remains in force** (this slice is not P5).
 | 12 controls release (both routes) | 12/12 passed | 16.22s standalone |
 | Mutation gate | 7/7 killed, 7/7 restored byte-identical | `tools/mutations/p3-f4-python-cdylib-2026-12-26.json` |
 | Sensitive controls | Green | ownership 7/7, e10 9/9, F1 12/12, Rust F4 12/12, Python 12/12 |
-| Full debug chain (dirty working tree) | 326 result lines, 5061 passed, 3 failed (pre-existing `m5` gap), 51 ignored | `%TEMP%\full_chain_debug_p3_f4_py.log` |
-| Full release chain (dirty working tree) | 326 result lines, 5054 passed, 5 failed, 51 ignored (same 3 `m5` + 2 release-only `cli_drop_loss_injection`) | `%TEMP%\full_chain_release_p3_f4_py.log` |
+| Full debug chain (post-review, clean tree) | 328 result lines, 5084 passed, 3 failed (pre-existing `m5` gap), 51 ignored | `%TEMP%\full_chain_debug_python_final.log` |
+| Full release chain (post-review, clean tree) | 328 result lines, 5077 passed, 5 failed, 51 ignored (same 3 `m5` + 2 release-only `cli_drop_loss_injection`) | `%TEMP%\full_chain_release_python_final.log` |
 | Freeze | `%TEMP%\shahin_snap_live16_20261226` | `%TEMP%\snap_live16_hashes_20261226.txt` |
 
 ## Declared limits

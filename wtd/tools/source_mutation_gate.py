@@ -51,9 +51,14 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def normalize_newlines(text: str) -> str:
+    return text.replace("\r\n", "\n")
+
+
 def read_source_text(path: Path) -> str:
-    # Decode raw bytes so CRLF and LF behave the same in --verify-only and --run.
-    return path.read_bytes().decode("utf-8")
+    # Decode raw bytes and normalize CRLF -> LF so anchors match regardless of
+    # the working tree's line endings.
+    return normalize_newlines(path.read_bytes().decode("utf-8"))
 
 
 def read_manifest(path: Path) -> list[dict]:
@@ -65,7 +70,7 @@ def read_manifest(path: Path) -> list[dict]:
 
 def check_occurrences(entry: dict, text: str) -> int:
     expected = int(entry.get("occurrences", 1))
-    found = text.count(entry["find"])
+    found = text.count(normalize_newlines(entry["find"]))
     if found != expected:
         raise SystemExit(
             f"[{entry['name']}] `find` occurs {found} time(s), manifest says "
@@ -91,6 +96,8 @@ def run_entry(entry: dict, *, dry_run: bool) -> dict:
     original = path.read_bytes()
     before_sha = sha256_bytes(original)
     text = read_source_text(path)
+    find = normalize_newlines(entry["find"])
+    replace = normalize_newlines(entry["replace"])
     check_occurrences(entry, text)
 
     record = {
@@ -116,7 +123,7 @@ def run_entry(entry: dict, *, dry_run: bool) -> dict:
         print(f"  [dry-run] {entry['name']}: {entry['file']} anchor OK")
         return record
 
-    mutated = text.replace(entry["find"], entry["replace"], -1)
+    mutated = text.replace(find, replace, -1)
     if mutated == text:
         raise SystemExit(f"[{entry['name']}] replacement changed nothing")
     path.write_bytes(mutated.encode("utf-8"))
@@ -212,7 +219,7 @@ def main(argv: list[str]) -> int:
         for m in mutations:
             path = REPO_ROOT / m["file"]
             text = read_source_text(path)
-            found = text.count(m["find"])
+            found = text.count(normalize_newlines(m["find"]))
             expected = int(m.get("occurrences", 1))
             marker = "OK" if found == expected else "STALE"
             if found != expected:
