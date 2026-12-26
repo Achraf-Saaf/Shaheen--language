@@ -46,6 +46,8 @@ slice is not P5).
 - Controls: `tests/p3_f4_rust_cdylib_controls.rs` (SHA-256
   `6A975E0AD1D8C94EFFA8EEB04FD5EB84463B0870A7CFF67D640CDB1601CC57E6`, 638 lines).
 - Mutation manifest: `tools/mutations/p3-f4-rust-cdylib-2026-12-25.json` (7 entries).
+- Manifest SHA-256: `55b856c25162917c58f7b17923c776b69de1e3535d7db178ecefbd091c4833c8`.
+- Fresh mutation report: `target/mutation_gate/p3_f4_rust_report.json` (7/7 killed, 7/7 restored).
 - Snapshot: `%TEMP%\shahin_snap_live15_20261226` · hashes
   `%TEMP%\snap_live15_hashes_20261226.txt` (589/589 `.rs`, `diff_count=0`).
   The earlier `%TEMP%\shahin_snap_live15_20261225` snapshot (587/587) remains.

@@ -78,7 +78,9 @@ slice is not P5).
 ## 3. Mutation gate
 
 - **Manifest:** `tools/mutations/p3-f4-rust-cdylib-2026-12-25.json` — 7 entries.
+- **Manifest SHA-256:** `55b856c25162917c58f7b17923c776b69de1e3535d7db178ecefbd091c4833c8`.
 - **Result:** 7/7 killed, 7/7 restored byte-identical (SHA-256 before == after).
+- **Fresh mutation report:** `target/mutation_gate/p3_f4_rust_report.json` (7/7 killed, 7/7 restored).
 - Each mutation targets one distinct production seam (parser C-symbol drop, Legacy
   call-name mapping, Arena call-name mapping, IR `declare` emission, link-lib
   dropping, Legacy unsafe boundary, Arena unsafe boundary); the named control
