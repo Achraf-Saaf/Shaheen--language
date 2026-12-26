@@ -1,0 +1,41 @@
+# RESULTS — P3/F3: owned-sync (ownership-guarded mutable cell)
+
+**Date:** 2026-12-26 · **Slice:** P3 / F3 · **Status:** measured in debug and
+release; **F3/P3/P5 are NOT closed**. No threshold relaxed, no test skipped.
+**`CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force**.
+
+## 0. Frozen preregistration
+
+- **Document:** `docs/compiler/AO-P3-F3-OWNED-SYNC-PREREG-01.md` — frozen before
+  production changes.
+- **Controls:** `tests/p3_f3_owned_sync_controls.rs` (SHA-256
+  `C97BD7CC8F731AC87C51F60B6CDE7DBB84A68A7DB781CCEBF0EF20797EC6B904`,
+  1633 lines, 12 tests).
+- **Mutation manifest:** `tools/mutations/p3-f3-owned-sync-2026-12-26.json`
+  (6 entries).
+
+## 1. What was measured
+
+- **Owned cell lifecycle (both routes):** new/lock/try_lock/read/write/add/unlock/
+  release/valid builtins compile and run on both routes.
+- **Mutual exclusion and ownership (both routes):** guard token required for
+  read/write; stale/invalid guards fail-closed.
+- **Mutation gate:** 6/6 killed, 6/6 restored byte-identical.
+- **Full chains:** debug 5084 passed, 3 failed, 51 ignored; release 5077 passed,
+  5 failed, 51 ignored (same pre-existing failures as other slices).
+
+## 2. Controls
+
+- `p3_f3_owned_sync_controls`: 12/12 debug and release, both routes.
+
+## 3. Mutation gate
+
+- Manifest: `tools/mutations/p3-f3-owned-sync-2026-12-26.json` (6 entries).
+- Result: 6/6 killed, 6/6 restored byte-identical.
+- Report: `target/mutation_gate/p3_f3_owned_sync_report.json`.
+
+## 4. Freeze
+
+- Snapshot: `%TEMP%\shahin_snap_live17_20261226` + hashes
+  `%TEMP%\snap_live17_hashes_20261226.txt` — 590/590 `.rs`, `diff_count=0`.
+- CAUTION remains until P5. No closure claimed.
