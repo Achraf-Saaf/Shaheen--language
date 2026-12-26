@@ -1,8 +1,9 @@
 # RESULTS — P3/F3: owned-sync (ownership-guarded mutable cell)
 
-**Date:** 2026-12-26 · **Slice:** P3 / F3 · **Status:** measured in debug and
-release; **F3/P3/P5 are NOT closed**. No threshold relaxed, no test skipped.
-**`CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force**.
+**Date:** 2026-12-26 · **Slice:** P3 / F3 · **Status:** closed by measurement in
+debug and release on both routes; **P3/P5 are NOT closed**. No threshold relaxed,
+no test skipped. **`CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in
+force**.
 
 ## 0. Frozen preregistration
 

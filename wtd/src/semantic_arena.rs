@@ -11688,6 +11688,30 @@ impl ArenaVisitor for SemanticArena {
                     );
                 }
             }
+            // P3/F3: ownership-guarded cell builtins accept numeric tokens and
+            // values only; non-numeric arguments are rejected fail-closed.
+            if matches!(
+                folded_thread_callee.as_str(),
+                "خليه_ملكيه_جديده"
+                    | "خليه_ملكيه_اقفل"
+                    | "خليه_ملكيه_اقفل_محاوله"
+                    | "خليه_ملكيه_اقرا"
+                    | "خليه_ملكيه_اكتب"
+                    | "خليه_ملكيه_اضف"
+                    | "خليه_ملكيه_افتح"
+                    | "خليه_ملكيه_حرر"
+                    | "خليه_ملكيه_صالحه"
+            ) {
+                let all_numeric = arg_types
+                    .iter()
+                    .all(|kind| matches!(kind, ArenaTypeKind::Number));
+                if !all_numeric {
+                    self.error(
+                        format!("الدالة '{}' تتطلب معاملات من النوع عدد", callee),
+                        Some(id),
+                    );
+                }
+            }
             if crate::builtin_registry::builtin_requires_unsafe(&callee) && self.unsafe_depth == 0 {
                 self.error(
                     format!(

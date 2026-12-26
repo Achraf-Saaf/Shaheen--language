@@ -4888,6 +4888,222 @@ int64_t shahin_thread_join(int64_t token) {
 }
 
 /* ============================================================
+ * P3/F3: Ownership-guarded mutable cell (data-race-free surface)
+ *
+ * Cell tokens and exclusive guard tokens are opaque positive
+ * generation-tagged identities in bounded 1024-slot tables.
+ * Every value access requires a live guard token bound to the
+ * cell index and generation; stale/double/free operations fail
+ * closed. One runtime lock serializes metadata and value access.
+ * ============================================================ */
+#define SHAHIN_MAX_OWNED_CELLS 1024
+#define SHAHIN_MAX_OWNED_GUARDS 1024
+
+#ifdef _WIN32
+static SRWLOCK shahin_cells_lock = SRWLOCK_INIT;
+static void shahin_cells_lock_acquire(void) { AcquireSRWLockExclusive(&shahin_cells_lock); }
+static void shahin_cells_lock_release(void) { ReleaseSRWLockExclusive(&shahin_cells_lock); }
+static void shahin_cells_yield(void) { Sleep(0); }
+#else
+static pthread_mutex_t shahin_cells_lock = PTHREAD_MUTEX_INITIALIZER;
+static void shahin_cells_lock_acquire(void) { shahin_pthread_lock_or_abort(&shahin_cells_lock); }
+static void shahin_cells_lock_release(void) { shahin_pthread_unlock_or_abort(&shahin_cells_lock); }
+static void shahin_cells_yield(void) { usleep(0); }
+#endif
+
+typedef struct {
+    int active;
+    uint64_t generation;
+    int64_t value;
+    int locked;
+} ShahinOwnedCell;
+
+typedef struct {
+    int active;
+    uint64_t generation;
+    int cell_index;
+    uint64_t cell_generation;
+} ShahinOwnedGuard;
+
+static ShahinOwnedCell shahin_owned_cells[SHAHIN_MAX_OWNED_CELLS];
+static ShahinOwnedGuard shahin_owned_guards[SHAHIN_MAX_OWNED_GUARDS];
+
+static uint64_t shahin_owned_next_generation(uint64_t g) {
+    g++;
+    if (g == 0 || g > 0x7FFFFFFFFFFFULL) g = 1;
+    return g;
+}
+
+static ShahinOwnedCell* shahin_owned_cell_find_locked(int64_t token, int* out_index) {
+    if (token <= 0) return NULL;
+    uint64_t raw = (uint64_t)token;
+    uint64_t idx1 = raw & 0xFFFFULL;
+    uint64_t gen = raw >> 16;
+    if (idx1 == 0 || idx1 > SHAHIN_MAX_OWNED_CELLS) return NULL;
+    int idx = (int)(idx1 - 1);
+    ShahinOwnedCell* cell = &shahin_owned_cells[idx];
+    if (!cell->active || cell->generation != gen) return NULL;
+    if (out_index) *out_index = idx;
+    return cell;
+}
+
+static ShahinOwnedGuard* shahin_owned_guard_find_locked(int64_t token) {
+    if (token <= 0) return NULL;
+    uint64_t raw = (uint64_t)token;
+    uint64_t idx1 = raw & 0xFFFFULL;
+    uint64_t gen = raw >> 16;
+    if (idx1 == 0 || idx1 > SHAHIN_MAX_OWNED_GUARDS) return NULL;
+    ShahinOwnedGuard* guard = &shahin_owned_guards[idx1 - 1];
+    if (!guard->active || guard->generation != gen) return NULL;
+    return guard;
+}
+
+static ShahinOwnedCell* shahin_owned_guard_cell_locked(ShahinOwnedGuard* guard) {
+    if (!guard || !guard->active) return NULL;
+    if (guard->cell_index < 0 || guard->cell_index >= SHAHIN_MAX_OWNED_CELLS) return NULL;
+    ShahinOwnedCell* cell = &shahin_owned_cells[guard->cell_index];
+    if (!cell->active || cell->generation != guard->cell_generation || !cell->locked) return NULL;
+    return cell;
+}
+
+int64_t shahin_owned_cell_new(int64_t initial) {
+    shahin_cells_lock_acquire();
+    for (int i = 0; i < SHAHIN_MAX_OWNED_CELLS; i++) {
+        if (!shahin_owned_cells[i].active) {
+            ShahinOwnedCell* cell = &shahin_owned_cells[i];
+            cell->generation = shahin_owned_next_generation(cell->generation);
+            cell->value = initial;
+            cell->locked = 0;
+            cell->active = 1;
+            int64_t token = (int64_t)((cell->generation << 16) | (uint64_t)(i + 1));
+            shahin_cells_lock_release();
+            return token;
+        }
+    }
+    shahin_cells_lock_release();
+    return 0;
+}
+
+int64_t shahin_owned_cell_valid(int64_t cell_token) {
+    shahin_cells_lock_acquire();
+    ShahinOwnedCell* cell = shahin_owned_cell_find_locked(cell_token, NULL);
+    int ok = cell != NULL ? 1 : 0;
+    shahin_cells_lock_release();
+    return (int64_t)ok;
+}
+
+int64_t shahin_owned_cell_try_lock(int64_t cell_token) {
+    shahin_cells_lock_acquire();
+    int cell_index = -1;
+    ShahinOwnedCell* cell = shahin_owned_cell_find_locked(cell_token, &cell_index);
+    if (!cell) {
+        shahin_cells_lock_release();
+        return 0;
+    }
+    if (cell->locked) {
+        shahin_cells_lock_release();
+        return 0;
+    }
+    int guard_index = -1;
+    for (int i = 0; i < SHAHIN_MAX_OWNED_GUARDS; i++) {
+        if (!shahin_owned_guards[i].active) {
+            guard_index = i;
+            break;
+        }
+    }
+    if (guard_index < 0) {
+        shahin_cells_lock_release();
+        return 0;
+    }
+    ShahinOwnedGuard* guard = &shahin_owned_guards[guard_index];
+    guard->generation = shahin_owned_next_generation(guard->generation);
+    guard->cell_index = cell_index;
+    guard->cell_generation = cell->generation;
+    guard->active = 1;
+    cell->locked = 1;
+    int64_t token = (int64_t)((guard->generation << 16) | (uint64_t)(guard_index + 1));
+    shahin_cells_lock_release();
+    return token;
+}
+
+int64_t shahin_owned_cell_lock(int64_t cell_token) {
+    for (;;) {
+        int64_t guard_token = shahin_owned_cell_try_lock(cell_token);
+        if (guard_token > 0) return guard_token;
+        shahin_cells_lock_acquire();
+        int ok = shahin_owned_cell_find_locked(cell_token, NULL) != NULL ? 1 : 0;
+        shahin_cells_lock_release();
+        if (!ok) return 0;
+        shahin_cells_yield();
+    }
+}
+
+int64_t shahin_owned_cell_read(int64_t guard_token) {
+    shahin_cells_lock_acquire();
+    ShahinOwnedGuard* guard = shahin_owned_guard_find_locked(guard_token);
+    ShahinOwnedCell* cell = shahin_owned_guard_cell_locked(guard);
+    int64_t value = cell ? cell->value : 0;
+    shahin_cells_lock_release();
+    return value;
+}
+
+int64_t shahin_owned_cell_write(int64_t guard_token, int64_t value) {
+    shahin_cells_lock_acquire();
+    ShahinOwnedGuard* guard = shahin_owned_guard_find_locked(guard_token);
+    ShahinOwnedCell* cell = shahin_owned_guard_cell_locked(guard);
+    if (!cell) {
+        shahin_cells_lock_release();
+        return 0;
+    }
+    cell->value = value;
+    shahin_cells_lock_release();
+    return 1;
+}
+
+int64_t shahin_owned_cell_add(int64_t guard_token, int64_t delta) {
+    shahin_cells_lock_acquire();
+    ShahinOwnedGuard* guard = shahin_owned_guard_find_locked(guard_token);
+    ShahinOwnedCell* cell = shahin_owned_guard_cell_locked(guard);
+    if (!cell) {
+        shahin_cells_lock_release();
+        return 0;
+    }
+    cell->value += delta;
+    shahin_cells_lock_release();
+    return 1;
+}
+
+int64_t shahin_owned_cell_unlock(int64_t guard_token) {
+    shahin_cells_lock_acquire();
+    ShahinOwnedGuard* guard = shahin_owned_guard_find_locked(guard_token);
+    ShahinOwnedCell* cell = shahin_owned_guard_cell_locked(guard);
+    if (!cell) {
+        shahin_cells_lock_release();
+        return 0;
+    }
+    guard->active = 0;
+    cell->locked = 0;
+    shahin_cells_lock_release();
+    return 1;
+}
+
+int64_t shahin_owned_cell_release(int64_t cell_token) {
+    shahin_cells_lock_acquire();
+    ShahinOwnedCell* cell = shahin_owned_cell_find_locked(cell_token, NULL);
+    if (!cell) {
+        shahin_cells_lock_release();
+        return 0;
+    }
+    if (cell->locked) {
+        shahin_cells_lock_release();
+        return 0;
+    }
+    cell->active = 0;
+    shahin_cells_lock_release();
+    return 1;
+}
+
+/* ============================================================
  * P3/F2: Socket timeout configuration (prevents indefinite hangs)
  * ============================================================ */
 int64_t shahin_tcp_set_timeout(int64_t token, int64_t ms) {

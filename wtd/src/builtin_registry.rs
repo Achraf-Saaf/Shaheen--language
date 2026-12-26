@@ -146,11 +146,20 @@ pub fn std_trait_metadata() -> Vec<StdTraitMeta> {
 
 /// Post-B31 names whose arity is explicitly enforced from the ownership table.
 /// Kept separate so the frozen B31 surface remains exactly 43 names.
-pub const POST_B31_EXACT_ARITY_NAMES: [&str; 4] = [
+pub const POST_B31_EXACT_ARITY_NAMES: [&str; 13] = [
     "رياضيات_جيب_تمام",
     "رياضيات_تجيب_تمام",
     "خيط_شغّل",
     "خيط_انتظر",
+    "خليه_ملكيه_جديده",
+    "خليه_ملكيه_اقفل",
+    "خليه_ملكيه_اقفل_محاوله",
+    "خليه_ملكيه_اقرا",
+    "خليه_ملكيه_اكتب",
+    "خليه_ملكيه_اضف",
+    "خليه_ملكيه_افتح",
+    "خليه_ملكيه_حرر",
+    "خليه_ملكيه_صالحه",
 ];
 
 // ==================== Builtin Function Ownership Signatures ====================
@@ -897,6 +906,43 @@ pub fn builtin_ownership_signatures() -> Vec<(&'static str, Vec<ParamOwnership>)
             vec![ParamOwnership::Copy, ParamOwnership::Copy],
         ),
         ("خيط_انتظر", vec![ParamOwnership::Copy]),
+        // P3/F3: ownership-guarded mutable cell (numeric tokens, Copy params)
+        (
+            "خليه_ملكيه_جديده",
+            vec![ParamOwnership::Copy],
+        ),
+        (
+            "خليه_ملكيه_اقفل",
+            vec![ParamOwnership::Copy],
+        ),
+        (
+            "خليه_ملكيه_اقفل_محاوله",
+            vec![ParamOwnership::Copy],
+        ),
+        (
+            "خليه_ملكيه_اقرا",
+            vec![ParamOwnership::Copy],
+        ),
+        (
+            "خليه_ملكيه_اكتب",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        (
+            "خليه_ملكيه_اضف",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        (
+            "خليه_ملكيه_افتح",
+            vec![ParamOwnership::Copy],
+        ),
+        (
+            "خليه_ملكيه_حرر",
+            vec![ParamOwnership::Copy],
+        ),
+        (
+            "خليه_ملكيه_صالحه",
+            vec![ParamOwnership::Copy],
+        ),
     ]
 }
 
@@ -1195,7 +1241,17 @@ pub fn builtin_return_type_name(func_name: &str) -> &'static str {
         | "خيط_اختبار_تزامن"
         // P3/F2: OS threads
         | "خيط_شغّل"
-        | "خيط_انتظر" => "number",
+        | "خيط_انتظر"
+        // P3/F3: ownership-guarded cell API
+        | "خليه_ملكيه_جديده"
+        | "خليه_ملكيه_اقفل"
+        | "خليه_ملكيه_اقفل_محاوله"
+        | "خليه_ملكيه_اقرا"
+        | "خليه_ملكيه_اكتب"
+        | "خليه_ملكيه_اضف"
+        | "خليه_ملكيه_افتح"
+        | "خليه_ملكيه_حرر"
+        | "خليه_ملكيه_صالحه" => "number",
         "قناة_عدد_جديدة" | "قناه_عدد_جديده" => "pointer",
         "قناة_عدد_أغلق" | "قناه_عدد_اغلق" | "قناة_عدد_حرر" | "قناه_عدد_حرر" => "void",
         _ => "unknown",

@@ -7994,6 +7994,33 @@ impl SemanticAnalyzer {
             }
         }
 
+        // P3/F3: ownership-guarded cell builtins accept numeric tokens and
+        // values only; non-numeric arguments are rejected fail-closed.
+        let folded_cell_name = crate::builtin_registry::lexer_fold_name(&func_name);
+        if matches!(
+            folded_cell_name.as_str(),
+            "خليه_ملكيه_جديده"
+                | "خليه_ملكيه_اقفل"
+                | "خليه_ملكيه_اقفل_محاوله"
+                | "خليه_ملكيه_اقرا"
+                | "خليه_ملكيه_اكتب"
+                | "خليه_ملكيه_اضف"
+                | "خليه_ملكيه_افتح"
+                | "خليه_ملكيه_حرر"
+                | "خليه_ملكيه_صالحه"
+        ) {
+            let all_numeric = arg_types
+                .iter()
+                .all(|ty| matches!(self.resolve_type(ty.clone()), ShahinType::Number));
+            if !all_numeric {
+                self.add_error(
+                    format!("الدالة '{}' تتطلب معاملات من النوع عدد", func_name),
+                    self.span_of(&expr.span),
+                    SemanticErrorType::TypeMismatch,
+                );
+            }
+        }
+
         if matches!(
             normalized_func_name.as_str(),
             "مصفوفة_أزل"

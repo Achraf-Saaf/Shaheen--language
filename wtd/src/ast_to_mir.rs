@@ -13915,6 +13915,16 @@ pub fn builtin_runtime_name_exact(name: &str) -> Option<&'static str> {
         // P3/F2: Real OS threads
         "خيط_شغّل" => Some("shahin_thread_spawn"),
         "خيط_انتظر" => Some("shahin_thread_join"),
+        // P3/F3: Ownership-guarded mutable cell
+        "خليه_ملكيه_جديده" => Some("shahin_owned_cell_new"),
+        "خليه_ملكيه_اقفل" => Some("shahin_owned_cell_lock"),
+        "خليه_ملكيه_اقفل_محاوله" => Some("shahin_owned_cell_try_lock"),
+        "خليه_ملكيه_اقرا" => Some("shahin_owned_cell_read"),
+        "خليه_ملكيه_اكتب" => Some("shahin_owned_cell_write"),
+        "خليه_ملكيه_اضف" => Some("shahin_owned_cell_add"),
+        "خليه_ملكيه_افتح" => Some("shahin_owned_cell_unlock"),
+        "خليه_ملكيه_حرر" => Some("shahin_owned_cell_release"),
+        "خليه_ملكيه_صالحه" => Some("shahin_owned_cell_valid"),
         _ => None,
     }
 }

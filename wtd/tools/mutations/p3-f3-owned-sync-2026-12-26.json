@@ -1,0 +1,127 @@
+{
+  "schema": 1,
+  "slice": "p3-f3-owned-sync-2026-12-26",
+  "comment": "P3/F3: ownership-guarded mutable cell. Six planned mutations from docs/compiler/AO-P3-F3-OWNED-SYNC-PREREG-01.md section 3; each is killed by its named F3 control.",
+  "mutations": [
+    {
+      "name": "p3f3-release-keeps-cell-active",
+      "file": "src/qamar/runtime.c",
+      "find": "int64_t shahin_owned_cell_release(int64_t cell_token) {\r\n    shahin_cells_lock_acquire();\r\n    ShahinOwnedCell* cell = shahin_owned_cell_find_locked(cell_token, NULL);\r\n    if (!cell) {\r\n        shahin_cells_lock_release();\r\n        return 0;\r\n    }\r\n    if (cell->locked) {\r\n        shahin_cells_lock_release();\r\n        return 0;\r\n    }\r\n    cell->active = 0;\r\n",
+      "replace": "int64_t shahin_owned_cell_release(int64_t cell_token) {\r\n    shahin_cells_lock_acquire();\r\n    ShahinOwnedCell* cell = shahin_owned_cell_find_locked(cell_token, NULL);\r\n    if (!cell) {\r\n        shahin_cells_lock_release();\r\n        return 0;\r\n    }\r\n    if (cell->locked) {\r\n        shahin_cells_lock_release();\r\n        return 0;\r\n    }\r\n    cell->active = 1;\r\n",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f3_owned_sync_controls",
+        "p3_f3_owned_cell_release_race_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f3_owned_cell_release_race_both_routes"
+      ],
+      "note": "Cell release leaves the active flag set; control 7's 8-way release race sees more than one success and released tokens stay valid (controls 1/7/8 fail)."
+    },
+    {
+      "name": "p3f3-unlock-keeps-guard-active",
+      "file": "src/qamar/runtime.c",
+      "find": "int64_t shahin_owned_cell_unlock(int64_t guard_token) {\r\n    shahin_cells_lock_acquire();\r\n    ShahinOwnedGuard* guard = shahin_owned_guard_find_locked(guard_token);\r\n    ShahinOwnedCell* cell = shahin_owned_guard_cell_locked(guard);\r\n    if (!cell) {\r\n        shahin_cells_lock_release();\r\n        return 0;\r\n    }\r\n    guard->active = 0;\r\n    cell->locked = 0;\r\n",
+      "replace": "int64_t shahin_owned_cell_unlock(int64_t guard_token) {\r\n    shahin_cells_lock_acquire();\r\n    ShahinOwnedGuard* guard = shahin_owned_guard_find_locked(guard_token);\r\n    ShahinOwnedCell* cell = shahin_owned_guard_cell_locked(guard);\r\n    if (!cell) {\r\n        shahin_cells_lock_release();\r\n        return 0;\r\n    }\r\n    guard->active = 1;\r\n    cell->locked = 1;\r\n",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f3_owned_sync_controls",
+        "p3_f3_owned_cell_stale_guard_race_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f3_owned_cell_stale_guard_race_both_routes"
+      ],
+      "note": "Guard open leaves the guard active and the cell locked; control 3's stale guard writes/reads succeed instead of failing closed (controls 1/3 fail)."
+    },
+    {
+      "name": "p3f3-try-lock-ignores-busy",
+      "file": "src/qamar/runtime.c",
+      "find": "    if (cell->locked) {\r\n        shahin_cells_lock_release();\r\n        return 0;\r\n    }\r\n    int guard_index = -1;\r\n",
+      "replace": "    if (0 && cell->locked) {\r\n        shahin_cells_lock_release();\r\n        return 0;\r\n    }\r\n    int guard_index = -1;\r\n",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f3_owned_sync_controls",
+        "p3_f3_owned_cell_guard_exclusivity_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f3_owned_cell_guard_exclusivity_both_routes"
+      ],
+      "note": "Non-blocking acquire ignores the busy/locked flag and grants multiple guards; control 4 expects exactly one positive try-acquire and one successful open."
+    },
+    {
+      "name": "p3f3-add-uses-assign",
+      "file": "src/qamar/runtime.c",
+      "find": "    cell->value += delta;\r\n",
+      "replace": "    cell->value = delta;\r\n",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f3_owned_sync_controls",
+        "p3_f3_owned_cell_positive_guarded_add_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f3_owned_cell_positive_guarded_add_both_routes"
+      ],
+      "note": "Guarded add assigns delta instead of adding; control 5's eight serialized +25000 updates end at 25000 instead of 200000."
+    },
+    {
+      "name": "p3f3-release-allows-locked-cell",
+      "file": "src/qamar/runtime.c",
+      "find": "    if (cell->locked) {\r\n        shahin_cells_lock_release();\r\n        return 0;\r\n    }\r\n    cell->active = 0;\r\n",
+      "replace": "    if (0 && cell->locked) {\r\n        shahin_cells_lock_release();\r\n        return 0;\r\n    }\r\n    cell->active = 0;\r\n",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f3_owned_sync_controls",
+        "p3_f3_owned_cell_lifecycle_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f3_owned_cell_lifecycle_both_routes"
+      ],
+      "note": "Cell release ignores an outstanding guard; control 1 observes release-while-locked returning 1 instead of 0 and the following unlock failing (controls 1/4 fail)."
+    },
+    {
+      "name": "p3f3-runtime-name-map-dropped",
+      "file": "src/ast_to_mir.rs",
+      "find": "        \"خليه_ملكيه_جديده\" => Some(\"shahin_owned_cell_new\"),\n",
+      "replace": "        \"خليه_ملكيه_جديده_معطل\" => Some(\"shahin_owned_cell_new\"),\n",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f3_owned_sync_controls",
+        "p3_f3_owned_cell_lifecycle_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f3_owned_cell_lifecycle_both_routes"
+      ],
+      "note": "Drops the folded Arabic-name to runtime-symbol mapping for خلية_ملكية_جديدة; control 1 fails to compile/run the cell lifecycle."
+    }
+  ]
+}

@@ -1358,6 +1358,43 @@ impl<'a> MirToIr<'a> {
                 "shahin_thread_join",
                 "declare i64 @shahin_thread_join(i64)",
             ),
+            // P3/F3: ownership-guarded mutable cell (all i64 tokens/values)
+            (
+                "shahin_owned_cell_new",
+                "declare i64 @shahin_owned_cell_new(i64)",
+            ),
+            (
+                "shahin_owned_cell_lock",
+                "declare i64 @shahin_owned_cell_lock(i64)",
+            ),
+            (
+                "shahin_owned_cell_try_lock",
+                "declare i64 @shahin_owned_cell_try_lock(i64)",
+            ),
+            (
+                "shahin_owned_cell_read",
+                "declare i64 @shahin_owned_cell_read(i64)",
+            ),
+            (
+                "shahin_owned_cell_write",
+                "declare i64 @shahin_owned_cell_write(i64, i64)",
+            ),
+            (
+                "shahin_owned_cell_add",
+                "declare i64 @shahin_owned_cell_add(i64, i64)",
+            ),
+            (
+                "shahin_owned_cell_unlock",
+                "declare i64 @shahin_owned_cell_unlock(i64)",
+            ),
+            (
+                "shahin_owned_cell_release",
+                "declare i64 @shahin_owned_cell_release(i64)",
+            ),
+            (
+                "shahin_owned_cell_valid",
+                "declare i64 @shahin_owned_cell_valid(i64)",
+            ),
         ];
 
         for (symbol, declaration) in DECLARATIONS {
