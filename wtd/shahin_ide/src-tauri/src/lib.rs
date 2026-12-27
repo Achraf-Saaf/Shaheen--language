@@ -1,8 +1,13 @@
+use serde_json::Value;
 use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
-use tauri::Manager;
+use std::sync::Arc;
+use tauri::{Emitter, Manager};
+
+pub mod lsp_client;
+use lsp_client::LspManager;
 
 fn trace_ide_run(message: &str) {
     let path = std::env::temp_dir().join("shahin-ide-run.log");
@@ -1372,6 +1377,140 @@ mod run_tests {
     }
 }
 
+// ── P4/S3: LSP sidecar transport (IDE plan M2) ───────────────────────────
+//
+// Thin async wrappers over `lsp_client::LspManager`. All blocking LSP
+// waits run inside `spawn_blocking`; the manager itself is shared via
+// Tauri state and emits `lsp://diagnostics`, `lsp://status`, `lsp://log`
+// and `lsp://notification` events (prereg §1.3).
+
+fn lsp_blocking<T, F>(manager: Arc<LspManager>, f: F) -> impl std::future::Future<Output = Result<T, String>>
+where
+    F: FnOnce(&LspManager) -> Result<T, String> + Send + 'static,
+    T: Send + 'static,
+{
+    async move {
+        tauri::async_runtime::spawn_blocking(move || f(&manager))
+            .await
+            .map_err(|e| format!("lsp task join failed: {e}"))?
+    }
+}
+
+#[tauri::command]
+async fn lsp_start(
+    state: tauri::State<'_, Arc<LspManager>>,
+    workspace_dir: String,
+) -> Result<Value, String> {
+    let manager = state.inner().clone();
+    let explicit = std::env::var_os("SHAHIN_LSP_BIN");
+    let compiler = compiler_dir()?;
+    lsp_blocking(manager, move |m| {
+        m.start(&workspace_dir, explicit.as_deref(), &compiler, None)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn lsp_stop(state: tauri::State<'_, Arc<LspManager>>) -> Result<(), String> {
+    let manager = state.inner().clone();
+    lsp_blocking(manager, |m| m.stop()).await
+}
+
+#[tauri::command]
+async fn lsp_status(state: tauri::State<'_, Arc<LspManager>>) -> Result<Value, String> {
+    let manager = state.inner().clone();
+    lsp_blocking(manager, |m| Ok(m.status())).await
+}
+
+#[tauri::command]
+async fn lsp_did_open(
+    state: tauri::State<'_, Arc<LspManager>>,
+    uri: String,
+    text: String,
+) -> Result<(), String> {
+    let manager = state.inner().clone();
+    lsp_blocking(manager, move |m| m.did_open(&uri, &text)).await
+}
+
+#[tauri::command]
+async fn lsp_did_change(
+    state: tauri::State<'_, Arc<LspManager>>,
+    uri: String,
+    text: String,
+) -> Result<(), String> {
+    let manager = state.inner().clone();
+    lsp_blocking(manager, move |m| m.did_change(&uri, &text)).await
+}
+
+#[tauri::command]
+async fn lsp_did_close(
+    state: tauri::State<'_, Arc<LspManager>>,
+    uri: String,
+) -> Result<(), String> {
+    let manager = state.inner().clone();
+    lsp_blocking(manager, move |m| m.did_close(&uri)).await
+}
+
+#[tauri::command]
+async fn lsp_completion(
+    state: tauri::State<'_, Arc<LspManager>>,
+    uri: String,
+    position: Value,
+) -> Result<Value, String> {
+    let manager = state.inner().clone();
+    lsp_blocking(manager, move |m| m.completion(&uri, position)).await
+}
+
+#[tauri::command]
+async fn lsp_hover(
+    state: tauri::State<'_, Arc<LspManager>>,
+    uri: String,
+    position: Value,
+) -> Result<Value, String> {
+    let manager = state.inner().clone();
+    lsp_blocking(manager, move |m| m.hover(&uri, position)).await
+}
+
+#[tauri::command]
+async fn lsp_definition(
+    state: tauri::State<'_, Arc<LspManager>>,
+    uri: String,
+    position: Value,
+) -> Result<Value, String> {
+    let manager = state.inner().clone();
+    lsp_blocking(manager, move |m| m.definition(&uri, position)).await
+}
+
+#[tauri::command]
+async fn lsp_references(
+    state: tauri::State<'_, Arc<LspManager>>,
+    uri: String,
+    position: Value,
+) -> Result<Value, String> {
+    let manager = state.inner().clone();
+    lsp_blocking(manager, move |m| m.references(&uri, position)).await
+}
+
+#[tauri::command]
+async fn lsp_rename(
+    state: tauri::State<'_, Arc<LspManager>>,
+    uri: String,
+    position: Value,
+    new_name: String,
+) -> Result<Value, String> {
+    let manager = state.inner().clone();
+    lsp_blocking(manager, move |m| m.rename(&uri, position, &new_name)).await
+}
+
+#[tauri::command]
+async fn lsp_symbols(
+    state: tauri::State<'_, Arc<LspManager>>,
+    uri: String,
+) -> Result<Value, String> {
+    let manager = state.inner().clone();
+    lsp_blocking(manager, move |m| m.symbols(&uri)).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::<tauri::Wry>::default()
@@ -1384,9 +1523,27 @@ pub fn run() {
             list_files,
             run_shahin_code,
             compiler_status,
-            build_compiler
+            build_compiler,
+            lsp_start,
+            lsp_stop,
+            lsp_status,
+            lsp_did_open,
+            lsp_did_change,
+            lsp_did_close,
+            lsp_completion,
+            lsp_hover,
+            lsp_definition,
+            lsp_references,
+            lsp_rename,
+            lsp_symbols
         ])
         .setup(|app| {
+            // P4/S3: managed LSP session; events ride the Tauri event bus.
+            let handle = app.handle().clone();
+            let sink: lsp_client::NotifySink = Arc::new(move |event, payload| {
+                let _ = handle.emit(event, payload);
+            });
+            app.manage(Arc::new(LspManager::new(sink)));
             // Keep a startup trace outside the repository so a native-window
             // failure can be diagnosed even when no console is attached.
             let trace_path = std::env::temp_dir().join("shahin-ide-startup.log");

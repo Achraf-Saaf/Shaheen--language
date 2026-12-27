@@ -1,0 +1,115 @@
+{
+  "schema": 1,
+  "slice": "p4-s3-ide-transport-2026-12-27",
+  "comment": "P4/S3: IDE transport (M2). Five planned mutations from docs/compiler/AO-P4-S3-IDE-TRANSPORT-PREREG-01.md section 3; each is killed by its named control. Cargo runs against shahin_ide/src-tauri via --manifest-path; the gate must be launched through shahin_ide/scripts/vcenv-run.ps1 so cargo inherits the MSVC linker environment.",
+  "mutations": [
+    {
+      "name": "p4s3-explicit-override-silent-fallback",
+      "file": "shahin_ide/src-tauri/src/lsp_client.rs",
+      "find": "        return Err(format!(\n            \"SHAHIN_LSP_BIN points at a missing file: {}\",\n            path.display()\n        ));",
+      "replace": "        // mutation: bad explicit override silently falls through to target candidates",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--manifest-path",
+        "shahin_ide/src-tauri/Cargo.toml",
+        "--test",
+        "lsp_transport",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p4s3_resolve_explicit_missing_fails_loudly"
+      ],
+      "note": "Resolver ignores a bad SHAHIN_LSP_BIN and falls through to target/*; the loud-error contract (prereg 1.1) is gone -> control fails."
+    },
+    {
+      "name": "p4s3-responses-never-classified",
+      "file": "shahin_ide/src-tauri/src/lsp_client.rs",
+      "find": "v.get(\"id\").and_then(|i| i.as_u64())",
+      "replace": "v.get(\"id\").and_then(|i| i.as_u64()).filter(|_| false)",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--manifest-path",
+        "shahin_ide/src-tauri/Cargo.toml",
+        "--test",
+        "lsp_transport",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p4s3_spawn_initialize_capabilities_clean_shutdown",
+        "p4s3_malformed_frames_never_kill_reader_valid_still_delivered"
+      ],
+      "note": "classify() never recognizes responses; every reply becomes a notification, pending requests time out -> initialize-dependent controls fail."
+    },
+    {
+      "name": "p4s3-workspace-containment-removed",
+      "file": "shahin_ide/src-tauri/src/lsp_client.rs",
+      "find": "    if !resolved.starts_with(workspace) {",
+      "replace": "    if false { // mutation: containment check removed",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--manifest-path",
+        "shahin_ide/src-tauri/Cargo.toml",
+        "--test",
+        "lsp_transport",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p4s3_uri_outside_workspace_rejected"
+      ],
+      "note": "Canonical containment disabled; file:///C:/Windows/... and .. escapes reach the wire -> control 10 fails."
+    },
+    {
+      "name": "p4s3-request-timeout-broken",
+      "file": "shahin_ide/src-tauri/src/lsp_client.rs",
+      "find": "rx.recv_timeout(timeout)",
+      "replace": "rx.recv_timeout(Duration::from_millis(1))",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--manifest-path",
+        "shahin_ide/src-tauri/Cargo.toml",
+        "--test",
+        "lsp_transport",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p4s3_spawn_initialize_capabilities_clean_shutdown",
+        "p4s3_doc_requests_route_and_return_lsp_payloads"
+      ],
+      "note": "Every request times out after 1ms regardless of the caller's bound; initialize and all doc requests fail -> controls fail. (Chosen over recv()-forever, which could hang the gate itself.)"
+    },
+    {
+      "name": "p4s3-stale-check-weakened",
+      "file": "shahin_ide/src-tauri/src/lsp_client.rs",
+      "find": "live > v",
+      "replace": "live >= v",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--manifest-path",
+        "shahin_ide/src-tauri/Cargo.toml",
+        "--test",
+        "lsp_transport",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p4s3_stale_response_dropped_fresh_delivered",
+        "p4s3_doc_requests_route_and_return_lsp_payloads"
+      ],
+      "note": ">= marks even live-version responses stale; fresh doc requests are dropped -> stale/fresh control and the doc-request smoke fail."
+    }
+  ]
+}

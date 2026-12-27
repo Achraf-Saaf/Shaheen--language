@@ -105,6 +105,8 @@ LSP (إكمال/تعريف/تشخيص حي)، منسّق، مصحّح، ثم م�
 
 **تقدّم 2026-12-27 — الشريحة S2 (حقيقة تشخيصات CLI) مغلقة قياسًا:** تشخيصات الاسم غير المعرّف في Arena تحمل الآن `[E20001]` مع مواضع حقيقية على مسار التشغيل، و179 سطرًا من الترميز المزدوج (mojibake) في `src/main.rs` استُعيدت إلى UTF-8 صحيح (مسح البصمة = 0)، مع بوابة تفاضلية `tests/tooling_agreement.rs` تُثبت تطابق `--check --json` مع `publishDiagnostics` على corpus مجمّد من 7 حالات؛ ضوابط `p4_s2_cli_diag_truth_controls` 10/10 + `tooling_agreement` 2/2 في debug وrelease، طفرات 5/5 killed/restored، سلسلتان كاملتان (debug فعّال 5118/0/51؛ release فعّال 5113/0/51). **P4 غير مغلقة** — المتبقي: المنسّق، توسيع سطح LSP، والمحرّك الأمامي الخفيف. `CAUTION` مستمر حتى P5. التفاصيل: `docs/compiler/RESULTS_P4_S2_CLI_DIAG_TRUTH.md` و`MILESTONE_P4_S2.md`.
 
+**تقدّم 2026-12-27 — الشريحة S3 (نقل IDE — بند M2) مغلقة قياسًا:** مشرف `shahin-lsp` كامل داخل خلفية Tauri — حلّ الجهة الجانبية (`SHAHIN_LSP_BIN` ← `target/debug` ← `target/release` ← مضمّن)، عميل stdio بخيط framing وإلغاء الردود البالية وقتل شجرة العملية، 12 أمر `lsp_*` وأحداث `lsp://diagnostics|status|log`، واحتواء مسارات workspace؛ ضوابط `lsp_transport` 14/14 + 5 وحدة في debug وrelease على الخادم الحقيقي وmock معادٍ، طفرات 5/5 killed/restored، و`npm test` 45/45 بعد إصلاح انحراف lexicon المسبق. **P4 غير مغلقة** — المتبقي: تكامل الواجهة (M3)، توسيع سطح LSP، ثم P5. `CAUTION` مستمر. التفاصيل: `docs/compiler/RESULTS_P4_S3_IDE_TRANSPORT.md` و`MILESTONE_P4_S3.md`.
+
 ## 6. المرحلة P5 — التصديق
 
 `xtask certify` يغطي: ملكية، أنواع، FFI، حتمية البناء، مع شهادة موقّعة وحدود معلنة. **هذه بوابة رفع `CAUTION`، لا قبلها.**

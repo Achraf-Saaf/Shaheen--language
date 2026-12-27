@@ -348,6 +348,16 @@
 - [x] تجميد `%TEMP%\shahin_snap_live20_20261227` + `%TEMP%\snap_live20_hashes_20261227.txt` (**594/594** `.rs`، `diff_count=0`)؛ `docs/compiler/RESULTS_P4_S2_CLI_DIAG_TRUTH.md` + `MILESTONE_P4_S2.md`
 - [ ] متبقٍ في P4: المنسّق، توسيع سطح LSP، والمحرّك الأمامي الخفيف — ثم P5 تصديق؛ **CAUTION مستمر**
 
+### P4 — S3 (نقل IDE: جانب shahin-lsp تحت Tauri — M2) — مغلقة قياسًا 2026-12-27؛ P4 غير مغلقة
+- [x] `docs/compiler/AO-P4-S3-IDE-TRANSPORT-PREREG-01.md` مجمّد (SHA-256 `2D991B811D883DF919B41FB2637301F635BCF6862A0FE88ACD892D4C40C1D630`) بعد قياسات الأساس B1–B5 قبل أي كود إنتاجي
+- [x] إنتاج داخل `shahin_ide/` فقط: `src-tauri/src/lsp_client.rs` (محلل `resolve_sidecar`، عميل `LspClient` بخيط framing وبروتوكول `Content-Length`، إلغاء الردود البالية بوسوم الإصدار، قتل شجرة العملية `taskkill /T /F`، `LspManager` بآلة حالات `stopped|starting|ready|degraded` وإعادة تشغيل صريحة فقط) + 12 أمر `lsp_*` غير متزامنة في `lib.rs` + أحداث `lsp://diagnostics|status|log|notification`؛ احتواء مسارات workspace بنفس انضباط `resolve_workspace_file`
+- [x] إصلاحات عرضية داخل الشريحة: `[workspace]` فارغ في `src-tauri/Cargo.toml` (الخلفية كانت غير قابلة للبناء منذ `1bf0af6b`)؛ إعادة توليد `shahinLexicon.generated.js` (انحراف `خليه_ملكيه_*` من F3)؛ `scripts/vcenv-run.ps1` لتمرير بيئة MSVC إلى بوابة الطفرات
+- [x] `shahin_ide/src-tauri/tests/lsp_transport.rs` **14/14** + 5 اختبارات وحدة في debug (6.25s) وrelease (5.90s) — ضوابط على `shahin-lsp` الحقيقي + mock sidecar مُصرَّف بـ`rustc` للإطارات المعادية وstderr
+- [x] بوابة الطفرات `tools/mutations/p4-s3-ide-transport-2026-12-27.json` **killed 5/5, restored 5/5** بايت-مطابق (`target/mutation_gate/report.json`) — بعد تصحيح ترتيب أهداف cargo (`--lib` كان يُسقط الهدف التكاملي؛ سُجّل في RESULTS §3)
+- [x] انحدار `npm test` في `shahin_ide`: **45/45** بعد `npm ci` + `lexicon:gen` (فشلان بيئيان مسبقان: jsdom غائب + انحراف lexicon)؛ لا انحدار من الشريحة
+- [x] تجميد `%TEMP%\shahin_snap_live21_20261227` + `%TEMP%\snap_live21_hashes_20261227.txt` (**608/608** `.rs`، `diff_count=0`)؛ `docs/compiler/RESULTS_P4_S3_IDE_TRANSPORT.md` + `MILESTONE_P4_S3.md`
+- [ ] متبقٍ في P4: تكامل الواجهة (M3: CodeMirror)، توسيع سطح LSP، then P5 تصديق؛ **CAUTION مستمر**
+
 ### مستقل (لا يُدمج في Option B)
 - [ ] شكل 1 المتداخل بالعمق 3+ · بقايا شكل 3 (الطفرات المُزاحة، `element_handle`، `free_with_drop`، `drop_elements`)
 - [ ] خطة التنفيذ المرتَّبة إلى لغة مكتملة: [`docs/MASTER_EXECUTION_PLAN.md`](docs/MASTER_EXECUTION_PLAN.md) (P0 ملكية → P1 أنواع/تعميم → P2 نواة قياسية → P3 FFI/تزامن → P4 أدوات → P5 تصديق قبل رفع CAUTION)
