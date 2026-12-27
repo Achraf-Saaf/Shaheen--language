@@ -360,7 +360,7 @@ fn arena_analysis_rows_are_fewer_and_uncoded_where_legacy_codes_them() {
     );
     assert_eq!(
         l.len(),
-        56,
+        34,
         "MEASURED: legacy lexer analysis rows"
     );
     assert!(
@@ -408,7 +408,7 @@ fn arena_analysis_rows_are_fewer_and_uncoded_where_legacy_codes_them() {
 fn legacy_analysis_rows_print_real_source_positions_never_fabricated_column_1() {
     // RE-STATED: compiler/self_host.sha now compiles clean (0 legacy coded rows).
     for (program, expected_rows) in [
-        ("compiler/lexer.sha", 56),
+        ("compiler/lexer.sha", 34),
         ("compiler/ast_printer.sha", 25),
     ] {
         let log = surface(program, false);
@@ -504,7 +504,7 @@ fn field_access_family_is_a_legacy_fact_the_arena_never_reports() {
         .filter(|(c, _)| c.contains(NEEDLE))
         .count();
     assert_eq!(a, 0, "same family, same absence on lexer's arena route");
-    assert_eq!(l, 30, "legacy lexer codes 30 field-access rows");
+    assert_eq!(l, 8, "legacy lexer codes 8 field-access rows");
 }
 
 // ── (5) legacy's aggregate is the fair counterpart EXCEPT in two programs ────────

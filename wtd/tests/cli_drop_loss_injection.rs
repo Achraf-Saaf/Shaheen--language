@@ -4,7 +4,7 @@
 //! inject a loss directly. This file closes the gap named in the read-only
 //! review (`AO-DROP-B1-GENERIC-GUARD-READONLY-REVIEW-01`): it compiles *real*
 //! programs through the full pipeline (parse → AST → MIR → `S*` → passes), then
-//! uses the debug-only hook `inject_drop_loss_for_test` (env var
+//! uses the test-only hook `inject_drop_loss_for_test` (env var
 //! `SHAHIN_INJECT_DROP_LOSS`) to silently delete a destruction site while its
 //! committed `MirDropRecord` stays:
 //!   * `intra-block` — the block survives, only its `Drop` instruction goes;
@@ -14,8 +14,8 @@
 //!   * baseline (no injection): `verdict=Accept`, **no** `OGA-DROP-RECORD-GAP`;
 //!   * injected loss: `verdict=Unavailable` + `OGA-DROP-RECORD-GAP`, exit 2.
 //!
-//! The hook is `#[cfg(debug_assertions)]`-gated, so this test only has teeth in
-//! debug builds (which is what `cargo test` uses).
+//! The hook is compiled in both debug and release profiles, so these tests run
+//! and fail closed in both. It is inert unless `SHAHIN_INJECT_DROP_LOSS` is set.
 
 use std::path::Path;
 use std::process::Command;
@@ -67,7 +67,7 @@ fn assert_pipeline_case(file: &str, src: &str, mode: &str) {
     let (inj, code) = run_case(dir.path(), file, src, Some(mode));
     assert!(
         inj.contains(&format!("[INJECT] SHAHIN_INJECT_DROP_LOSS={mode}")),
-        "the injection hook must actually fire (debug build, target present):\n{inj}"
+        "the injection hook must actually fire (target present):\n{inj}"
     );
     assert!(
         inj.contains("[GATE-REPORT] verdict=Unavailable"),
