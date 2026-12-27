@@ -350,8 +350,9 @@ after). Planned mutations:
   values to prevent linker flag injection. `--link-lib` bare names use GCC's
   `-l<name>` lookup; explicit paths are passed as files.
 - **Sensitive existing behavior:** stdlib/ownership/collections/JSON-S4
-  controls and prelude externs are unchanged; the existing debug-only
-  `cli_drop_loss_injection` release failures from S4 (if still present) are
-  recorded as before and not waived.
+  controls and prelude externs are unchanged; the existing
+  `cli_drop_loss_injection` release failures from S4 (hook debug-only then; if
+  still present) are recorded as before and not waived. The hook was made
+  release-safe on 2026-12-27, so both tests now pass in release.
 - **Security status:** `CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY`
   remains; this slice is P3/F1 only, not P3/P5 closure.

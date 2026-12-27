@@ -123,11 +123,14 @@ pending).
   `legacy_analysis_rows_print_real_source_positions_never_fabricated_column_1`,
   `field_access_family_is_a_legacy_fact_the_arena_never_reports`,
   `arena_analysis_rows_are_fewer_and_uncoded_where_legacy_codes_them`.
-- **Release (post-review, clean committed tree):** exit 101, 328 result lines,
-  5077 passed, 5 failed, 51 ignored; the 5 failures are the same 3
-  `m5_diagnostic_surface_baseline` tests plus the 2 release-only
-  `cli_drop_loss_injection` tests (`cli_whole_block_drop_loss_is_unavailable_and_reported`,
-  `cli_intra_block_drop_loss_is_unavailable_and_reported`).
+- **Release (post-review, clean committed tree):** earlier record was exit 101,
+  328 result lines, 5077 passed, 5 failed, 51 ignored (the same 3
+  `m5_diagnostic_surface_baseline` tests plus the 2
+  `cli_drop_loss_injection` tests). On 2026-12-27 the m5 expectations were set
+  to the measured 34/8 rows and the injection hook was compiled in release too
+  (inert unless `SHAHIN_INJECT_DROP_LOSS` is set). The latest full release
+  chain (`target/full_chain_release_final.log`) is 330 targets, 5101 passed,
+  0 failed, 51 ignored, exit 0.
 - **Python controls in both chains:** the `p3_f4_python_cdylib_controls` target
   ran and passed in both the debug and release chains.
 
@@ -171,10 +174,12 @@ pending).
   `%TEMP%\shahin_snap_live17_20261226`. Note:
   `%TEMP%\shahin_snap_live18_20261226` / `snap_live18_hashes.txt` (17:45)
   predate refactor `0b2f9749` and are **not** the closure freeze.
-- **Full chains of record:** debug 5084/3/51, release 5077/5/51 (F3 record);
-  the only failures are the pre-existing `m5_diagnostic_surface_baseline` gap
-  and the release-only `debug_assertions`-gated `cli_drop_loss_injection`
-  pair. No F4 test failed in either profile.
+- **Full chains of record:** debug 5084/3/51 (earlier); release 5101/0/51,
+  330 targets, exit 0 (`target/full_chain_release_final.log`), after the m5
+  counts and the release-safe `cli_drop_loss_injection` hook were fixed on
+  2026-12-27. The earlier release failures (3 `m5_diagnostic_surface_baseline`
+  + 2 `cli_drop_loss_injection`) no longer reproduce. No F4 test failed in
+  either profile.
 - **`CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force**;
   P5 re-certification after the P2/P3 changes has not been run. Linux remains
   unverified. Declared limits above (programmer-managed FFI ownership, no

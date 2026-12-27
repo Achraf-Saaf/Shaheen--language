@@ -23,7 +23,7 @@
 | القالب الحالي مشترك بين المكتبة وCLI | مُغلق | الضابطان 7 و14 |
 | حساسية الضوابط | 10/10 طفرات كاسرة | 6 في `runtime.c` + 1 في `package_manager.rs` + 3 في `main.rs` |
 | السلسلة الكاملة debug | خضراء | 313 سطر `test result:`، 4979 ناجحًا، 0 فاشل، 51 متجاهَلًا |
-| السلسلة الكاملة release | 2 فاشل متوقع (debug-only) | 313 سطر `test result:`، 4972 ناجحًا، 2 فاشل، 51 متجاهَلًا؛ الفشلان في `cli_drop_loss_injection` المحروس `debug_assertions` (يمرّان debug) |
+| السلسلة الكاملة release | 2 فاشل متوقع وقتها (حصر debug) | 313 سطر `test result:`، 4972 ناجحًا، 2 فاشل، 51 متجاهَلًا (قياس تاريخي)؛ الفشلان آنذاك في `cli_drop_loss_injection`؛ أُزيل حصر debug في 2026-12-27 فأصبحا يمرّان debug وrelease |
 | التجميد | مُنفَّذ | `live13` — 575/575 `.rs`، `diff_count=0` |
 
 ## القياس
@@ -37,9 +37,10 @@
   يشمل `p2_s4_json_pkg_controls` 14/14.
 - **السلسلة الكاملة release:** `cargo test --release --offline --no-fail-fast -j 2` —
   313 سطر `test result:`، **4972 ناجحًا، 2 فاشل، 51 متجاهَلًا**
-  (`%TEMP%\full_chain_release_p2_s4.log`)؛ الفشلان الوحيدان في
-  `cli_drop_loss_injection` المحروس `debug_assertions` (يمرّان debug) ولا علاقة لهما
-  بـS4، وضوابط S4 14/14 والاختبارات المثبِّتة المجاورة خضراء.
+  (`%TEMP%\full_chain_release_p2_s4.log`)؛ الفشلان الوحيدان آنذاك في
+  `cli_drop_loss_injection` المحروس وقتها ببناء debug (يمرّان debug) ولا علاقة لهما
+  بـS4، وضوابط S4 14/14 والاختبارات المثبِّتة المجاورة خضراء؛ أُزيل الحصر في 2026-12-27
+  فأصبح الاختباران يمرّان في debug وrelease.
 - **الطفرات:** `tools/mutations/p2-s4-json-pkg-2026-12-23.json` — **killed 10/10،
   restored 10/10** بايت-مطابق (`target/mutation_gate/report-p2-s4-json-pkg.json`).
   الطفرة الأولى عُويرت بعد أن بقيت حية بمرساة أضيق (فحص الصفر البادئ فقط) لأن فحص

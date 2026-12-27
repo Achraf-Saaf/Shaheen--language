@@ -123,7 +123,8 @@ meaning. Never auto-`Accept` a record whose serving instruction disappeared.
   referenced only by its own tests (`:3472`, `:3515`, `:3566`, `:3614`, `:3642`,
   `:3688`). **Not wired** into `optimize_mir`, the pipeline, or lowering.
 - `main.rs:2709` `f.blocks.remove(idx)`: inside `inject_drop_loss_for_test`
-  (`main.rs:2654`, `#[cfg(debug_assertions)]`) — debug fault injection only.
+  (`main.rs:2654`) — test fault injection; compiled in all profiles since
+  2026-12-27 (debug-only when written), inert unless `SHAHIN_INJECT_DROP_LOSS` is set.
 - Test/analysis-only block mutation: `mir_canonicalize.rs:619-660`,
   `ownership_gate.rs:5950`, `pass_manager/pipeline.rs:234/292`,
   `ownership.rs:5347`, `move_tracking.rs:574-783`, `polonius.rs:1677-2424`,

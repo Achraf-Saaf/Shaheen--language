@@ -374,18 +374,20 @@ named the missing piece: an **end-to-end** proof that the drop-evidence check
 fires on a real compiled program. Added:
 
 - `tests/cli_drop_loss_injection.rs` — compiles two real programs through the
-  full pipeline via the `shahin` binary, then re-runs each with a debug-only
-  hook: a single-block program `دالة main() -> عدد { متغير س = "نص"; ارجع 0 }`
+  full pipeline via the `shahin` binary, then re-runs each with a test-only
+  hook (compiled in debug and release): a single-block program `دالة main() -> عدد { متغير س = "نص"; ارجع 0 }`
   (exactly one emitted Drop) and a branchy one
   `دالة main() -> عدد { إذا (1 == 1) { متغير س = "نص"; اطبع_عدد(1) } ارجع 0 }`.
-- `src/main.rs`: `inject_drop_loss_for_test` (called under
-  `#[cfg(debug_assertions)]`) — inert unless `SHAHIN_INJECT_DROP_LOSS` names a
-  mode; two modes, each a silent loss where the committed `MirDropRecord` stays:
+- `src/main.rs`: `inject_drop_loss_for_test` (called in all profiles) — inert
+  unless `SHAHIN_INJECT_DROP_LOSS` names a mode; two modes, each a silent loss
+  where the committed `MirDropRecord` stays:
   - `intra-block` — deletes an emitted `Instruction::Drop` from a **surviving**
     block;
   - `whole-block` — removes a whole Drop-bearing block (guarded to an
     unreachable candidate so the CFG stays well-formed).
-  Compiled out of release builds, so the shipped compiler cannot be affected.
+  Compiled in both debug and release builds since 2026-12-27, so the CLI tests
+  also run in release; the release binary contains this hook, and it is inert
+  unless `SHAHIN_INJECT_DROP_LOSS` is set.
 
 Observed end-to-end:
 

@@ -1,8 +1,8 @@
 # AO-MIR-RECORD-LOCATION-SYNC-1B — C1-1 (CFG HARDENING) CLOSURE 01
 
-Status: **IMPLEMENTED — RATIFIED / CLOSED (owner, 2026-10-17).** (Owner order: "C1-1 — تشديد CFG", named target file `src/mir.rs`; the owner ratified the single supporting change outside it — the debug-only `src/main.rs` hook — see ADDENDUM 01 §A.1 and REVIEW-RESPONSE 01 §4.4.)
+Status: **IMPLEMENTED — RATIFIED / CLOSED (owner, 2026-10-17).** (Owner order: "C1-1 — تشديد CFG", named target file `src/mir.rs`; the owner ratified the single supporting change outside it — the `src/main.rs` test hook (debug-only when written; compiled in all profiles since 2026-12-27) — see ADDENDUM 01 §A.1 and REVIEW-RESPONSE 01 §4.4.)
 Git: **prohibited** — all work uncommitted. Scope: `src/mir.rs` (the four assertions plus the
-test module) **and** one owner-ratified debug-only supporting change in `src/main.rs` (the
+test module) **and** one owner-ratified test-only supporting change in `src/main.rs` (debug-only when written; compiled in release since 2026-12-27) (the
 fault-injection hook — ADDENDUM 01 §A.1).
 `detector_nll.rs`, move records, and constant-fold were **not** edited; no C1-4/C1-6/C2 work.
 

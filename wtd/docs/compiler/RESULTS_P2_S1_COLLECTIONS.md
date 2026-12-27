@@ -119,12 +119,12 @@ Legacy عبر `shahin::check` وفحص Drop sites عبر `shahin::check_with_dro
   4916 ناجحًا، 0 فاشل، 51 متجاهَلًا** (`%TEMP%\full_chain_debug_p2_s1.log`).
 - **release:** `cargo test --offline --release --no-fail-fast -j 4` —
   **309 سطر `test result:`، 4930 ناجحًا، 2 فاشل، 51 متجاهَلًا** (استغرق 5872.8 ثانية؛
-  `%TEMP%\full_chain_release_p2_s1.log`). الفشلان الحصريان في
+  `%TEMP%\full_chain_release_p2_s1.log`). الفشلان الحصريان وقتها في
   `tests/cli_drop_loss_injection.rs` (هدف واحد، اختباران) لأن خطّاف الحقن
-  `inject_drop_loss_for_test` محروس بـ`#[cfg(debug_assertions)]` في `src/main.rs`
-  (لا يوجد في بناء release)؛ الاختبار نفسه ينص على أنه «only has teeth in debug
-  builds»، وهما يمرّان في debug ضمن السلسلة أعلاه. هذا فشل release قائم ومستقل عن
-  P2/S1؛ كل ضوابط S1 والاختبارات المثبِّتة المجاورة مرّت في release.
+  `inject_drop_loss_for_test` كان محروسًا ببناء debug فقط في `src/main.rs`
+  (لم يكن يوجد في بناء release)؛ وهما يمرّان في debug ضمن السلسلة أعلاه. هذا فشل
+  release تاريخي ومستقل عن P2/S1؛ أُزيل الحصر في 2026-12-27 فأصبح الاختباران يمرّان
+  في debug وrelease. كل ضوابط S1 والاختبارات المثبِّتة المجاورة مرّت في release.
 
 ## 5. البصمات
 
@@ -144,9 +144,10 @@ Legacy عبر `shahin::check` وفحص Drop sites عبر `shahin::check_with_dro
 - P2/S1 مغلقة قياسًا: اشتقاق Copy/Move للمجموعات من `T` على المسارين، وfail-closed
   لنوع العنصر المجهول، وDrop sites للمجموعات، مع 28/28 ضابطًا في debug وrelease،
   و7/7 طفرات كاسرة مع استعادة بايتية، والسلسلة الكاملة debug خضراء.
-- السلسلة الكاملة release ليست خضراء بالكامل: الفشلان معروضان أعلاه في اختبار
-  `cli_drop_loss_injection` المحروس بـ`debug_assertions` وحدهما؛ لا يُدَّعى خضرة كاملة
-  لـrelease ولا يُعدَّل الاختبار أو العتبة.
+- السلسلة الكاملة release في القياس التاريخي ليست خضراء بالكامل: الفشلان معروضان أعلاه
+  في اختبار `cli_drop_loss_injection` وحدهما (كان محروسًا ببناء debug وقتها). بعد
+  إزالة الحصر في 2026-12-27 أصبح الاختباران يمرّان في debug وrelease والسلسلة الأخيرة
+  5101 ناجحًا و0 فاشل (330 هدفًا).
 - **حدّ معلن:** العمليات الحقيقية `push`/`read`/`enqueue`/`dequeue` عبر stdlib ما زالت
   محجوبة ببوابة الملكية؛ الضوابط تستخدم assignment proxies بحكم التسجيل المسبق.
 - `e16_11` متجاهَل بحدّه المقيس (مسار الإنتاج عبر Legacy `ast_to_mir`).

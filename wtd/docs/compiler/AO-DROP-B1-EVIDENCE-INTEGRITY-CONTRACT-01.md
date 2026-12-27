@@ -743,9 +743,10 @@ type-system guarantee. Regression: `commit_assigns_unique_contiguous_ids`,
 - Unit: `rg_generic_whole_block_guard_retires_only_block_removals`
   (`src/ownership_gate.rs`).
 - End-to-end (CLI): `tests/cli_drop_loss_injection.rs` compiles a real program,
-  injects a silent loss via the debug-only hook `inject_drop_loss_for_test`
-  (`SHAHIN_INJECT_DROP_LOSS=intra-block|whole-block`, `#[cfg(debug_assertions)]`,
-  compiled out of release builds), and requires `Unavailable` +
+  injects a silent loss via the test-only hook `inject_drop_loss_for_test`
+  (`SHAHIN_INJECT_DROP_LOSS=intra-block|whole-block`, compiled in debug and
+  release builds since 2026-12-27 and inert unless that env var is set), and
+  requires `Unavailable` +
   `OGA-DROP-RECORD-GAP` + exit 2.
 
 ### 12.6 Non-claims preserved

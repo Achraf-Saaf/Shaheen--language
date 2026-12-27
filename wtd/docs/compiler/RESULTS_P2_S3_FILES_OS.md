@@ -170,8 +170,9 @@
   (`%TEMP%\full_chain_release_p2_s3.log`). الفشلان الوحيدان
   `cli_whole_block_drop_loss_is_unavailable_and_reported` و
   `cli_intra_block_drop_loss_is_unavailable_and_reported`
-  (`tests/cli_drop_loss_injection.rs:68`)، محروسان بـ`#[cfg(debug_assertions)]`
-  ويمرّان في debug (2/2)، ولا علاقة لهما بـS3. يشمل
+  (`tests/cli_drop_loss_injection.rs:68`)، كانا محروسين وقتها ببناء debug
+  ويمرّان في debug (2/2)، ولا علاقة لهما بـS3؛ أُزيل الحصر في 2026-12-27 فأصبحا
+  يمرّان في debug وrelease. يشمل
   `p2_s3_files_os_controls` (14/14) و`p2_s2_text_controls` (14/14) و
   `p2_s1_collections_controls` (28/28) وجميع الاختبارات المثبِّتة المجاورة.
 

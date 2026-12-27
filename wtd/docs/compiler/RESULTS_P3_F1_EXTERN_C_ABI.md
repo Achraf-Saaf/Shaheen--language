@@ -177,9 +177,11 @@
   `p2_s3_files_os_controls` 14/14، `p2_s4_json_pkg_controls` 14/14.
 - **تفصيل الفشل الـ16 (لا فشل في أي اختبار F1):**
   - **2** في `cli_drop_loss_injection` (`cli_intra_block_drop_loss_is_unavailable_and_reported`،
-    `cli_whole_block_drop_loss_is_unavailable_and_reported`): محكومان بـ`debug_assertions`
-    ويفشلان في release فقط كما في سلاسل P2/S4 (يمرّان في debug).
-  - **3** في `m5_diagnostic_surface_baseline`: الفجوة السابقة المقيسة (§5).
+    `cli_whole_block_drop_loss_is_unavailable_and_reported`): كانا محكومين وقتها ببناء
+    debug ويفشلان في release فقط كما في سلاسل P2/S4 (يمرّان في debug)؛ أُزيل الحصر في
+    2026-12-27 فأصبحا يمرّان في debug وrelease.
+  - **3** في `m5_diagnostic_surface_baseline`: الفجوة السابقة المقيسة (§5)؛ أُصلحت
+    المتوقعات إلى المقيس 34/8 في 2026-12-27.
   - **11** في `p3_f4_rust_cdylib_controls`: هدف اختبار أضافه وكيل F4 المتزامن أثناء تشغيل
     السلسلة (غير موجود في سلسلة debug ذات 324 سطرًا)؛ اختباراته الداخلية تشغّل
     `cargo build --release` لمنصة Rust cdylib فترث `CARGO_TARGET_DIR` الخاص بنا

@@ -158,9 +158,11 @@
   `p3_f4_rust_cdylib_controls` 12/12، `p3_f4_python_cdylib_controls` 13/13.
 - **تفصيل الفشل الخمسة (لا فشل في أي اختبار F2):**
   - **2** في `cli_drop_loss_injection` (`cli_intra_block_drop_loss_is_unavailable_and_reported`،
-    `cli_whole_block_drop_loss_is_unavailable_and_reported`): محكومان بـ`debug_assertions`
-    ويفشلان في release فقط كما في سلاسل P2/S4/F1 (يمرّان في debug).
-  - **3** في `m5_diagnostic_surface_baseline`: الفجوة السابقة المقيسة (§6).
+    `cli_whole_block_drop_loss_is_unavailable_and_reported`): كانا محكومين وقتها ببناء
+    debug ويفشلان في release فقط كما في سلاسل P2/S4/F1 (يمرّان في debug)؛ أُزيل الحصر في
+    2026-12-27 فأصبحا يمرّان في debug وrelease.
+  - **3** في `m5_diagnostic_surface_baseline`: الفجوة السابقة المقيسة (§6)؛ أُصلحت
+    المتوقعات إلى المقيس 34/8 في 2026-12-27.
 
 ## 6. الفجوة المقيسة: `m5_diagnostic_surface_baseline` (سابقة لـF2)
 

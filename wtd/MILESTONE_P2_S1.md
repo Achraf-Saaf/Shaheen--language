@@ -14,16 +14,16 @@
 | حساسية الضوابط | 7/7 طفرات كاسرة | Arena Copy/Drop وNumber/Str وLegacy Copy (≥3 قتلى لكل طفرة) |
 | السلسلة الكاملة debug | خضراء | 306 أهداف، **4916 ناجحًا، 0 فاشل، 51 متجاهَلًا** |
 | ضوابط release | خضراء | `p2_s1_collections_controls` **28/28** · `stdlib_authority_axis` **6/6** · `stdlib_unsupported_boundary` **7/7** |
-| السلسلة الكاملة release | 309 أهداف، **4930 ناجحًا، 2 فاشل، 51 متجاهَلًا** | الفشلان في `cli_drop_loss_injection` المحروس debug-only؛ كل ضوابط S1 والمثبِّتات المجاورة خضراء في release |
+| السلسلة الكاملة release | 309 أهداف، **4930 ناجحًا، 2 فاشل، 51 متجاهَلًا** (قياس تاريخي) | الفشلان آنذاك في `cli_drop_loss_injection`؛ أُزيل حصر debug في 2026-12-27 فأصبح الاختباران يمرّان في debug وrelease؛ كل ضوابط S1 والمثبِّتات المجاورة خضراء في release |
 | التجميد | مُجمَّد محليًا | `%TEMP%\shahin_snap_live10_20261217` + hashes: **571/571** ملف `.rs` (`diff_count=0`) |
 
 ## القياس
 
 - **الضوابط:** `tests/p2_s1_collections_controls.rs` — **28/28** في debug وrelease (24 سابقة + 4 ضوابط Copy للأسماء).
 - **السلسلة الكاملة debug:** 306 أهداف، 4916 ناجحًا، 0 فاشل، 51 متجاهَلًا.
-- **السلسلة الكاملة release:** 309 أهداف، 4930 ناجحًا، 2 فاشل، 51 متجاهَلًا؛ الفشلان في
-  `tests/cli_drop_loss_injection.rs` لأن خطّاف الحقن محروس بـ`#[cfg(debug_assertions)]`
-  (ينجح في debug)، ولا علاقة لهما بـP2/S1.
+- **السلسلة الكاملة release:** 309 أهداف، 4930 ناجحًا، 2 فاشل، 51 متجاهَلًا (قياس تاريخي)؛ الفشلان آنذاك في
+  `tests/cli_drop_loss_injection.rs` لأن خطّاف الحقن كان محروسًا ببناء debug فقط.
+  أُزيل الحصر في 2026-12-27؛ الاختباران يمرّان الآن في debug وrelease، ولا علاقة لهما بـP2/S1.
 - **الطفرات:** `tools/mutations/p2-s1-collections-2026-12-19.json` — **killed 7/7, restored 7/7**.
 - **الاختبارات المثبِّتة:** `e10_collection_contracts` 9/9، `ao_g2_diag_diff_10_rows` 2/2،
   `m5_diagnostic_surface_baseline` 5/5، `stdlib_authority_axis` 6/6،

@@ -24,7 +24,7 @@ slice is not P5).
 | Mutation gate | 7/7 killed, 7/7 restored byte-identical | `tools/mutations/p3-f4-python-cdylib-2026-12-26.json` |
 | Sensitive controls | Green | ownership 7/7, e10 9/9, F1 12/12, Rust F4 12/12, Python 12/12 |
 | Full debug chain (post-review, clean tree) | 328 result lines, 5084 passed, 3 failed (pre-existing `m5` gap), 51 ignored | `%TEMP%\full_chain_debug_python_final.log` |
-| Full release chain (post-review, clean tree) | 328 result lines, 5077 passed, 5 failed, 51 ignored (same 3 `m5` + 2 release-only `cli_drop_loss_injection`) | `%TEMP%\full_chain_release_python_final.log` |
+| Full release chain (post-review, clean tree) | earlier 328 result lines, 5077 passed, 5 failed, 51 ignored; now 330 targets, 5101 passed, 0 failed, 51 ignored, exit 0 (m5 counts and release-safe injection hook fixed 2026-12-27) | `target/full_chain_release_final.log` |
 | Freeze | `%TEMP%\shahin_snap_live16_20261226` | `%TEMP%\snap_live16_hashes_20261226.txt` |
 
 ## Declared limits
@@ -42,8 +42,9 @@ slice is not P5).
 - **Closure:** F4 is closed by measurement together with the Rust half, and
   P3 is closed by measurement (F1–F4 all closed; F2 real-server gate
   satisfied). P5 is not closed; `CAUTION` remains until P5 re-certification.
-  The pre-existing `m5` diagnostic-surface gap and release-only
-  `cli_drop_loss_injection` behavior remain recorded, not hidden. See
+  The `m5` diagnostic-surface counts and the `cli_drop_loss_injection` release
+  behavior are recorded, not hidden; both were fixed on 2026-12-27 and the
+  release chain is green. See
   `docs/compiler/RESULTS_P3_F4_PYTHON_CDYLIB.md` §8.
 
 ## Evidence

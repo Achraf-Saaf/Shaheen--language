@@ -21,7 +21,7 @@
 | **ربط النصوص الحرفية عبر `+`** | **عيب مُصلَح** | `AO-P2-S2-TEXT-DEFECT-01-LITERAL-CONCAT.md` + الضابط 14 + الطفرتان 8/9 |
 | حساسية الضوابط | 9/9 طفرات كاسرة | 7 في `runtime.c` + 2 في مساري الربط |
 | السلسلة الكاملة debug | خضراء | 311 أهداف، **4951 ناجحًا، 0 فاشل، 51 متجاهَلًا** |
-| السلسلة الكاملة release | 309/311 خضراء | 311 أهداف، **4944 ناجحًا، 2 فاشل، 51 متجاهَلًا**؛ الفشلان في `cli_drop_loss_injection` المحروس debug-only |
+| السلسلة الكاملة release | 309/311 خضراء | 311 أهداف، **4944 ناجحًا، 2 فاشل، 51 متجاهَلًا** (قياس تاريخي)؛ الفشلان آنذاك في `cli_drop_loss_injection`؛ أُزيل حصر debug في 2026-12-27 فأصبحا يمرّان في debug وrelease |
 | فحص حواف إضافي (غير مسجَّل كضابط) | لا اختلاف ولا انهيار | ~25 برنامج حواف على المسارين في `RESULTS_P2_S2_TEXT.md` §5.1 |
 | التجميد | مُنفَّذ | `%TEMP%\shahin_snap_live11_20261223` + `%TEMP%\snap_live11_hashes.txt` (**572/572** ملف `.rs`، `diff_count=0`) |
 
@@ -38,8 +38,9 @@
   (`%TEMP%\full_chain_release_p2_s2.log`، 5605.6s). الفشلان الوحيدان
   `cli_whole_block_drop_loss_is_unavailable_and_reported` و
   `cli_intra_block_drop_loss_is_unavailable_and_reported`
-  (`tests/cli_drop_loss_injection.rs:68`)، محروسان بـ`#[cfg(debug_assertions)]`
-  ويمرّان في debug (`2 passed; 0 failed`)، ولا علاقة لهما بـS2.
+  (`tests/cli_drop_loss_injection.rs:68`)، كانا محروسين ببناء debug فقط
+  ويمرّان في debug (`2 passed; 0 failed`)، ولا علاقة لهما بـS2؛ أُزيل الحصر في 2026-12-27
+  فأصبحا يمرّان في debug وrelease.
 - **الطفرات:** `tools/mutations/p2-s2-text-2026-12-22.json` —
   **killed 9/9, restored 9/9** بايت-مطابق
   (`target/mutation_gate/report-p2-s2-text.json`، 164.4s).

@@ -3,8 +3,9 @@
 **Scope:** the mandatory pre-closure review point raised on C1-1 (CFG hardening in
 `src/mir.rs`).
 **Status:** verdict **conditionally holds** — the invariant is *proven* for all
-valid inputs and all sound transformation stages; one **debug-only fault-injection
-hook** did reach the assert and has been repaired. One supporting change lands in
+valid inputs and all sound transformation stages; one **fault-injection hook**
+(debug-only when written; compiled in release since 2026-12-27) did reach the
+assert and has been repaired. One supporting change lands in
 `src/main.rs` (outside the named target file) and is flagged for authorization.
 **Baseline:** `df1efa2` · branch `milestone/i9.3` · tree UNCOMMITTED · no git
 mutations performed.
@@ -28,7 +29,7 @@ The `mir_to_ir.rs:2212` panic is to be logged as an independent matter (it must
 not block C1-1 once independence is established).
 
 **Verdict summary:** **R1 ✅ proven** · **R2 ✅ proven for valid inputs/sound
-stages; ✗ one debug-only fault-injection hook (repaired)** · **R3 ✅ justified**
+stages; ✗ one fault-injection hook (debug-only then, repaired)** · **R3 ✅ justified**
 (same ICE policy already used in `mir.rs`). `mir_to_ir.rs:2212` is independent.
 
 ---
@@ -63,7 +64,7 @@ Searched: `.blocks.retain / .remove / .pop / .swap_remove / .drain / .truncate /
 | 4 | `mir_optimize.rs:87` DCE Phase-1 `retain` | remove | ✅ `pass_manager/mod.rs:116` `renumber_blocks` |
 | 5 | `ast_to_mir.rs:6848` `optimize_mir` (DCE inside) | remove | ✅ `renumber_blocks` @6870 |
 | 6 | `certification.rs:155` `normalize_mir` | rebuild | ✅ sets `b.id = new_id` (canonical *by construction*) |
-| 7 | `main.rs:2709` whole-block injection | remove | ✅ **debug-only**, now `renumber_blocks` @2729 (see §4) |
+| 7 | `main.rs:2709` whole-block injection | remove | ✅ **test-only hook** (debug-only then; release too since 2026-12-27), now `renumber_blocks` @2729 (see §4) |
 | 8-11 | `mir.rs:1943`, `mir_optimize.rs:3467`, `ownership_gate.rs:5950/6460`, `pass_manager/pipeline.rs:216/234/273/292` | reassign | 🅣 test-only |
 
 **Block *additions*** (must also preserve the invariant):
@@ -121,7 +122,7 @@ Boundary of each file's `#[cfg(test)]` module used to classify:
 | `nll.rs` | 818, 955, 1115, 1413, 1494, 1782 | 1834 | production |
 | `ownership_gate.rs` | 930 | 3592 | production |
 | `polonius.rs` | 805, 1114 | 1652 | production |
-| `main.rs` (debug injection) | 2690 | — | debug-only |
+| `main.rs` (test injection) | 2690 | — | test-only (debug-only then; release too since 2026-12-27) |
 | `mir.rs`, `nll.rs` tests, `dataflow.rs` tests | — | — | test |
 
 Every **production** caller consumes the shipping MIR (canonical per §2.2), so the
@@ -151,18 +152,18 @@ calling `cfg.successors(b)`.
 ### 3.3 Verdict for R2
 
 - **Valid inputs / sound stages:** the asserts are **unreachable** (R1 + §3.1/3.2).
-- **Deliberate unsoundness:** one case exists — the debug-only fault-injection
-  hook. See §4. It is neither a valid input nor a sound stage, but it *did*
+- **Deliberate unsoundness:** one case exists — the fault-injection hook
+  (debug-only when written; compiled in release since 2026-12-27). See §4. It is neither a valid input nor a sound stage, but it *did*
   reach the assert and broke the B1 non-vacuity CLI test; it has been repaired.
 
 ---
 
-## 4. The one real reachability — debug-only fault injection (and its repair)
+## 4. The one real reachability — test fault injection (debug-only when written; release since 2026-12-27) (and its repair)
 
 ### 4.1 Finding
 
-`main.rs` `inject_drop_loss_for_test` (`#[cfg(debug_assertions)]`, inert unless
-`SHAHIN_INJECT_DROP_LOSS=whole-block`) removes a Drop-bearing block to simulate a
+`main.rs` `inject_drop_loss_for_test` (compiled in all profiles since 2026-12-27;
+was debug-only when written; inert unless `SHAHIN_INJECT_DROP_LOSS=whole-block`) removes a Drop-bearing block to simulate a
 silent loss, then the ownership gate runs (`main.rs:2410` → gate at `2412`).
 
 The original hook removed the block **without** splicing the edges that pointed to
@@ -181,7 +182,7 @@ so the "prefer a CFG-safe (unreachable) target" preference never matches and a
 dangling predecessor edge is essentially always left. The old silent drop was
 therefore **load-bearing** for this debug harness.
 
-### 4.2 Repair (in `main.rs`, debug-only)
+### 4.2 Repair (in `main.rs`, test-only hook)
 
 After removing the block, splice its predecessors out (`terminator = Unreachable`)
 using the predecessors captured from the canonical pre-removal CFG, then
@@ -219,7 +220,7 @@ This repair lands in `src/main.rs`, **outside the named target file
 assert required by the owner makes the previously-tolerated ill-formed injection
 state fatal, so the debug hook must itself maintain the now-enforced invariant. It
 changes **no** public interface and **no** gate verdict semantics; it is
-`#[cfg(debug_assertions)]`-gated and env-gated. **Requesting the owner's
+env-gated (and debug-gated when written; now compiled in release too). **Requesting the owner's
 acknowledgment** of this single out-of-target supporting change (or an alternative
 directive).
 
@@ -304,7 +305,8 @@ reference) and targeted `--test` runs are unaffected.
 ## 9. Conclusion & asks
 
 - **R1, R2 (valid/sound), R3:** satisfied and documented.
-- **R2 exception:** the debug-only whole-block injection reached the assert and
+- **R2 exception:** the test-only whole-block injection (debug-only when written;
+  release since 2026-12-27) reached the assert and
   **broke a stack test**; repaired in `src/main.rs` with a minimal,
   intent-preserving splice + densify. **Flagged as an out-of-target supporting
   change — awaiting acknowledgment.**

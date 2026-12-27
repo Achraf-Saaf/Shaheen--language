@@ -228,7 +228,8 @@
   2 فاشل، 51 متجاهَلًا** (`%TEMP%\full_chain_release_p2_s4.log`). الفشلان الوحيدان هما
   `cli_whole_block_drop_loss_is_unavailable_and_reported` و
   `cli_intra_block_drop_loss_is_unavailable_and_reported` في `cli_drop_loss_injection`
-  المحروس `debug_assertions` (يمرّان في debug) ولا علاقة لهما بـS4؛ ضوابط S4 **14/14**
+  المحروس وقتها ببناء debug (يمرّان في debug) ولا علاقة لهما بـS4؛ أُزيل الحصر في
+  2026-12-27 فأصبحا يمرّان في debug وrelease؛ ضوابط S4 **14/14**
   والاختبارات المثبِّتة المجاورة كلها خضراء.
 
 ## 6. البصمات

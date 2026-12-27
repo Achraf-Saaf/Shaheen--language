@@ -109,8 +109,9 @@ stdout حرفيًا ويتحقق من نجاح الخروج وغياب `MEMORY L
   `test result:`، 4944 ناجحًا، 2 فاشل، 51 متجاهَلًا** (`%TEMP%\full_chain_release_p2_s2.log`،
   5605.6s). الفشلان الوحيدان: `cli_whole_block_drop_loss_is_unavailable_and_reported`
   و`cli_intra_block_drop_loss_is_unavailable_and_reported` في `tests/cli_drop_loss_injection.rs`
-  عند السطر 68؛ الاختباران محروسان بـ`#[cfg(debug_assertions)]` ويمرّان في debug
-  (`2 passed; 0 failed`)، ولا علاقة لهما بـS2. سائر الأهداف 309 خضراء بما فيها
+  عند السطر 68؛ كان الاختباران محروسين وقتها ببناء debug ويمرّان في debug
+  (`2 passed; 0 failed`)، ولا علاقة لهما بـS2؛ أُزيل الحصر في 2026-12-27 فأصبحا
+  يمرّان في debug وrelease. سائر الأهداف 309 خضراء بما فيها
   كل الضوابط المثبِّتة الحساسة و`p2_s2_text_controls` (14/14) و`p2_s1_collections_controls` (28/28).
 
 ## 5.1 فحص حواف إضافي غير مسجَّل كضابط (استكشاف قراءة فقط، 2026-12-23)

@@ -244,8 +244,9 @@ Independent corroboration:
 **Caveat — now addressed (follow-up delivered).** The tests above are unit-level
 on a constructed `MirFunction`. The CLI-level non-vacuity harness now exists:
 `tests/cli_drop_loss_injection.rs` compiles real programs through the full
-pipeline and, via the debug-only hook `inject_drop_loss_for_test`
-(`SHAHIN_INJECT_DROP_LOSS`, `#[cfg(debug_assertions)]`, compiled out of release),
+pipeline and, via the test-only hook `inject_drop_loss_for_test`
+(`SHAHIN_INJECT_DROP_LOSS`, compiled in both debug and release profiles since
+2026-12-27, inert unless that env var is set),
 injects a silent loss in one of two modes:
 
 - `intra-block` — an emitted `Instruction::Drop` is deleted from a **surviving**

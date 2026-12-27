@@ -25,7 +25,7 @@
 | ضوابط F1 debug | خضراء | 12/12 (`%TEMP%\f1_ctrl_debug_full.txt`) |
 | ضوابط F1 release | خضراء | 12/12 (`%TEMP%\f1_ctrl_release_full.txt`) |
 | السلسلة الكاملة debug | 5036 ناجحًا، 3 فاشل، 51 متجاهَلًا | 324 سطر `test result:`؛ الفشل الثلاثي هو فجوة `m5` السابقة |
-| السلسلة الكاملة release | 5030 ناجحًا، 16 فاشلًا، 51 متجاهَلًا | 325 سطر `test result:`؛ الفشل: 2 `cli_drop_loss_injection` (release فقط) + 3 فجوة `m5` السابقة + 11 لهدف F4 المتزامن (`dll not produced` بسبب `CARGO_TARGET_DIR` الوراثي)؛ **لا فشل F1** |
+| السلسلة الكاملة release | 5030 ناجحًا، 16 فاشلًا، 51 متجاهَلًا | 325 سطر `test result:` (قياس تاريخي)؛ الفشل: 2 `cli_drop_loss_injection` (كانا في release فقط وقتها؛ أُزيل حصر debug في 2026-12-27) + 3 فجوة `m5` السابقة (أُصلحت المتوقعات المقيسة 2026-12-27) + 11 لهدف F4 المتزامن (`dll not produced` بسبب `CARGO_TARGET_DIR` الوراثي)؛ **لا فشل F1** |
 | التجميد | 587/587 ملف `.rs`، `diff_count=0` | `%TEMP%\shahin_snap_live14_20261225` + `%TEMP%\snap_live14_hashes.txt`؛ `verify`: expected=587 snapshot=587 live=587 |
 
 ## الفجوة المقيسة السابقة لـF1
@@ -51,8 +51,9 @@
 - **السلسلة release:** `cargo test --release --offline --no-fail-fast -j 6` مع
   `CARGO_TARGET_DIR=%TEMP%\shahin_release_check` — **325 سطرًا، 5030 ناجحًا، 16 فاشلًا،
   51 متجاهَلًا** (`%TEMP%\full_chain_release_p3_f1.log`)؛ ضوابط F1 **12/12** والمرافقة
-  كلها خضراء؛ الفشل الـ16 = 2 `cli_drop_loss_injection` (release فقط) + 3 فجوة `m5`
-  السابقة + 11 لهدف `p3_f4_rust_cdylib_controls` المتزامن (`dll not produced for f4rust`
+  كلها خضراء؛ الفشل الـ16 = 2 `cli_drop_loss_injection` (كانا في release فقط وقتها؛
+  أُزيل حصر debug في 2026-12-27) + 3 فجوة `m5` السابقة (أُصلحت المتوقعات المقيسة) +
+  11 لهدف `p3_f4_rust_cdylib_controls` المتزامن (`dll not produced for f4rust`
   لأن `cargo build` الداخلي يرث `CARGO_TARGET_DIR` فيُخرج `f4rust.dll` إلى
   `%TEMP%\shahin_release_check\release\f4rust.dll`؛ متحقق)، بلا أي فشل في اختبارات F1.
 - **التجميد:** `%TEMP%\shahin_snap_live14_20261225` + `%TEMP%\snap_live14_hashes.txt` —

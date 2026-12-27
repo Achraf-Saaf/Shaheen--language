@@ -91,11 +91,11 @@ slice is not P5).
 - **Slice record:** debug **2113 passed, 0 failed, 7 ignored**; release
   **2109 passed, 0 failed, 7 ignored** (as recorded for the F4 slice).
 - **Latest full chains (post-review, clean committed tree):** debug **328 result lines, 5084 passed,
-  3 failed, 51 ignored**; release **328 result lines, 5077 passed, 5 failed,
-  51 ignored**. The failures are pre-existing and unrelated to F4: the three
-  `m5_diagnostic_surface_baseline` tests in both profiles and the two
-  release-only `cli_drop_loss_injection` tests. F4 Rust controls passed 12/12 in
-  both chains; F1 controls passed 12/12 in both chains.
+  3 failed, 51 ignored** (earlier); release now **330 targets, 5101 passed, 0 failed,
+  51 ignored, exit 0** (`target/full_chain_release_final.log`). The earlier
+  release failures (three `m5_diagnostic_surface_baseline` tests and two
+  `cli_drop_loss_injection` tests) are fixed on 2026-12-27. F4 Rust controls
+  passed 12/12 in both chains; F1 controls passed 12/12 in both chains.
 - **Sensitive controls (debug):** `ownership_security_master` 7/7,
   `e10_collection_contracts` 9/9, `p3_f1_extern_c_abi_controls` 12/12,
   `p3_f4_rust_cdylib_controls` 12/12.
@@ -119,6 +119,7 @@ slice is not P5).
 - **Closure decision (2026-12-26):** F4 is closed by measurement together with
   the Python half; P3 is closed by measurement (F1–F4 all closed; F2
   real-server gate satisfied). P5 is not closed and `CAUTION` remains. No
-  threshold was relaxed; the pre-existing `m5` gap and release-only
-  `cli_drop_loss_injection` behavior are recorded, not hidden. See
+  threshold was relaxed; the `m5` baseline counts and the
+  `cli_drop_loss_injection` release behavior are recorded, not hidden (both fixed
+  on 2026-12-27; full release chain green at 5101/0/51). See
   `docs/compiler/RESULTS_P3_F4_PYTHON_CDYLIB.md` §8.

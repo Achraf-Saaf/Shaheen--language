@@ -24,7 +24,7 @@
 | **إسقاط مزدوج لمؤقت دمج النصوص على Arena** | **عيب مُصلَح** | `AO-P2-S3-FILES-OS-DEFECT-02-CONCAT-DROP.md` + الضابطان 3، 12 + الطفرة 9 |
 | حساسية الضوابط | 9/9 طفرات كاسرة | 7 في `runtime.c` + 1 في `semantic_arena.rs` + 1 في `arena_to_mir.rs` |
 | السلسلة الكاملة debug | خضراء | 312 أهداف، **4965 ناجحًا، 0 فاشل، 51 متجاهَلًا** |
-| السلسلة الكاملة release | 312/314 خضراء | 314 أهداف، **4960 ناجحًا، 2 فاشل، 51 متجاهَلًا**؛ الفشلان في `cli_drop_loss_injection` المحروس debug-only |
+| السلسلة الكاملة release | 312/314 خضراء | 314 أهداف، **4960 ناجحًا، 2 فاشل، 51 متجاهَلًا** (قياس تاريخي)؛ الفشلان آنذاك في `cli_drop_loss_injection`؛ أُزيل حصر debug في 2026-12-27 فأصبحا يمرّان في debug وrelease |
 | التجميد | مُنفَّذ | `%TEMP%\shahin_snap_live12_20261223` + `%TEMP%\snap_live12_hashes.txt` (**573/573** ملف `.rs`، `diff_count=0`) |
 
 ## القياس
@@ -39,8 +39,9 @@
   (`%TEMP%\full_chain_release_p2_s3.log`). الفشلان الوحيدان
   `cli_whole_block_drop_loss_is_unavailable_and_reported` و
   `cli_intra_block_drop_loss_is_unavailable_and_reported`
-  (`tests/cli_drop_loss_injection.rs:68`)، محروسان بـ`#[cfg(debug_assertions)]`
-  ويمرّان في debug (`2 passed; 0 failed`)، ولا علاقة لهما بـS3؛ يشمل
+  (`tests/cli_drop_loss_injection.rs:68`)، كانا محروسين ببناء debug فقط
+  ويمرّان في debug (`2 passed; 0 failed`)، ولا علاقة لهما بـS3؛ أُزيل الحصر في 2026-12-27
+  فأصبحا يمرّان في debug وrelease؛ يشمل
   `p2_s3_files_os_controls` 14/14.
 - **الطفرات:** `tools/mutations/p2-s3-files-os-2026-12-23.json` — **killed 9/9،
   restored 9/9** بايت-مطابق (`target/mutation_gate/report-p2-s3-files-os.json`).

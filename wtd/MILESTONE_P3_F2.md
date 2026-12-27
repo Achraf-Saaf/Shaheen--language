@@ -22,7 +22,7 @@
 | ضوابط F2 debug | خضراء | 12/12 (`test result: ok. 12 passed; ... 58.07s`، `%TEMP%\p3f2_ctrl_debug.log`) |
 | ضوابط F2 release | خضراء | 12/12 (`test result: ok. 12 passed; ... 16.32s`، `%TEMP%\p3f2_ctrl_release.log`) |
 | السلسلة الكاملة debug | 5073 ناجحًا، 3 فاشل، 51 متجاهَلًا | 327 سطر `test result:`، 320 هدفًا (`%TEMP%\full_chain_debug_p3_f2.log`)؛ الفشل الثلاثي هو فجوة `m5` السابقة فقط |
-| السلسلة الكاملة release | 5066 ناجحًا، 5 فاشل، 51 متجاهَلًا | 327 سطر `test result:`، 320 هدفًا (`%TEMP%\full_chain_release_p3_f2.log`)؛ الفشل: 2 `cli_drop_loss_injection` (release فقط، محكومان بـ`debug_assertions`) + 3 فجوة `m5` السابقة؛ **لا فشل F2** |
+| السلسلة الكاملة release | 5066 ناجحًا، 5 فاشل، 51 متجاهَلًا | 327 سطر `test result:`، 320 هدفًا (`%TEMP%\full_chain_release_p3_f2.log`، قياس تاريخي)؛ الفشل: 2 `cli_drop_loss_injection` (كانا في release فقط وقتها؛ أُزيل حصر debug في 2026-12-27) + 3 فجوة `m5` السابقة (أُصلحت المتوقعات المقيسة)؛ **لا فشل F2**؛ السلسلة الأخيرة 5101/0/51 |
 | التجميد | 589/589 ملف `.rs`، `diff_count=0` | `%TEMP%\shahin_snap_live17_20261226` + `%TEMP%\snap_live17_hashes.txt`؛ `verify`: `expected=589 snapshot=589 live=589` |
 
 ## الفجوة المقيسة السابقة لـF2
@@ -58,7 +58,8 @@
 - **السلسلة release:** `cargo test --release --offline --no-fail-fast -j 6` — 327 سطر
   `test result:`، **5066 ناجحًا، 5 فاشل، 51 متجاهَلًا**
   (`%TEMP%\full_chain_release_p3_f2.log`)؛ ضوابط F2 **12/12** والمجاورة كلها خضراء؛
-  الفشل = 2 `cli_drop_loss_injection` (release فقط) + 3 `m5` السابقة.
+  الفشل = 2 `cli_drop_loss_injection` (كانا في release فقط وقتها؛ أُزيل حصر debug
+  في 2026-12-27 فأصبحا يمرّان في debug وrelease) + 3 `m5` السابقة (أُصلحت المتوقعات المقيسة).
 - **التجميد:** `%TEMP%\shahin_snap_live17_20261226` + `%TEMP%\snap_live17_hashes.txt` —
   **589/589** ملف `.rs`؛ `verify`: `expected=589 snapshot=589 live=589`، `diff_count=0`
   (اختير `live17` لتفادي اسم `live16` المذكور في ملاحظات F4 المتزامنة).

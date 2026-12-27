@@ -11,8 +11,8 @@ interfaces or the gate's verdict semantics. **Ask (§A.5): owner acknowledgment 
 
 **Why it belongs to C1-1 (necessity).** C1-1 makes the CFG construction boundary strict:
 `build_cfg` now asserts `blocks[i].id == i`, and `ControlFlowGraph::add_edge` asserts both
-endpoints are in range. The **debug-only** fault-injection hook
-`inject_drop_loss_for_test` (`src/main.rs`) has a whole-block removal arm that removed a
+endpoints are in range. The **test-only** fault-injection hook
+`inject_drop_loss_for_test` (debug-only when written; compiled in release since 2026-12-27) (`src/main.rs`) has a whole-block removal arm that removed a
 block **without** splicing its predecessors' successors nor reindexing. After C1-1 that
 left a stale edge target, and the gate's `build_cfg` correctly **panicked**
 (`src/mir.rs`: `add_edge: target block id 3 out of range`). The hook — not the C1-1
@@ -25,8 +25,9 @@ predecessor's terminator to `mir::Terminator::Unreachable`, then `renumber_block
 Result: the injected (broken) MIR is itself canonical, so the injection still exercises
 the *gate* rather than tripping the new *assertion*.
 
-**Blast radius.** Gated by `#[cfg(debug_assertions)]` **and** an explicit env var; not
-compiled into release; does not touch any public interface, `Accept`/`Reject`/`Unavailable`
+**Blast radius.** Gated by an explicit env var (`SHAHIN_INJECT_DROP_LOSS`); was
+compiled for debug only when written, and since 2026-12-27 compiles in release too
+(still inert unless the env var is set); does not touch any public interface, `Accept`/`Reject`/`Unavailable`
 semantics, the `Unavailable` cap, verdict precedence, or gate obligation/diagnostic formats.
 
 **Verification.**
@@ -37,7 +38,7 @@ semantics, the `Unavailable` cap, verdict precedence, or gate obligation/diagnos
   BOM+CRLF files and was not relied upon.
 
 > **Owner decision requested:** acknowledge this cross-file supporting change so C1-1's
-> scope statement becomes "`src/mir.rs` + the debug-only `main.rs` hook that C1-1's
+> scope statement becomes "`src/mir.rs` + the test-only `main.rs` hook (debug-only when written) that C1-1's
 > invariant forced to be corrected".
 
 ---
@@ -97,7 +98,7 @@ Read-only pre-measurement delivered: `AO-MIR-RECORD-LOCATION-SYNC-1B-C1-4-PREMEA
 
 ## A.5 Ask
 
-1. **Acknowledge §A.1** (the debug-only `main.rs` hook correction forced by C1-1's invariant).
+1. **Acknowledge §A.1** (the test-only `main.rs` hook correction forced by C1-1's invariant; debug-only when written, compiled in release since 2026-12-27).
 2. **Close C1-1** on that basis (implementation, 10 tests, corpus/witness A/B, and the
    pre-existing-only failures recorded).
 3. Confirm the next sequence item to authorize (one at a time): **C1-6** (move preservation

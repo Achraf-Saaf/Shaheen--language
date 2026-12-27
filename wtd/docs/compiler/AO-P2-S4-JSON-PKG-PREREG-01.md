@@ -301,8 +301,9 @@ profile used for the targeted controls (no concurrent cargo).
 Run the whole debug and release test chains after targeted controls and
 mutations pass; record target count, passed, failed, ignored from
 `test result:` lines. Any failure is recorded and explained; thresholds are
-not changed. S1/S2/S3 sensitive tests and the previously recorded debug-only
-`cli_drop_loss_injection` failures must be read from `test result:` lines.
+not changed. S1/S2/S3 sensitive tests and the previously recorded
+`cli_drop_loss_injection` release failures (hook was debug-only then; fixed
+2026-12-27) must be read from `test result:` lines.
 
 ## 6. Freeze
 
