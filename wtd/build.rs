@@ -422,6 +422,10 @@ fn runtime_lib_dirs() -> Vec<PathBuf> {
 }
 
 fn main() {
+    // POSIX targets do not need the Windows/MSVC LLVM stub generation.
+    if !cfg!(target_os = "windows") {
+        return;
+    }
     let manifest = manifest_dir();
 
     println!("cargo:rerun-if-changed=build.rs");
