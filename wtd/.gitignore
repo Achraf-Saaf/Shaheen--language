@@ -93,6 +93,7 @@ tests/write_golden.py
 /*.sha
 *.rmeta
 /target/
+/target-*/
 /compiler/target/
 /compiler/output.exe*
 /run_*.ps1

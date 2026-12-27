@@ -134,13 +134,29 @@ during these chains.
   prereg §4 sensitive target green.
 - Release chain: `cargo test --offline --release --no-fail-fast -j 6` in
   the canonical `target/` dir (no `CARGO_TARGET_DIR`, so the p3_f4
-  fixture resolves natively) → **TODO**
+  fixture resolves natively) → raw **332 result lines, 4905 passed,
+  208 failed, 51 ignored** (`s2_chain_release.log`). All 208 failures
+  sit inside **29 targets** and share one cause: `cargo test` interleaves
+  build and run, and the `shahin`/`shahin-lsp` binaries were being
+  re-linked while spawn-dependent tests executed — failures are
+  `Os { code: 2, kind: NotFound }` on `env!("CARGO_BIN_EXE_shahin")` or
+  downstream gate-verdict mismatches in the same window
+  (`target/release/shahin.exe` mtime 19:07 sits inside the failure
+  window). All 29 targets were re-run after the build settled
+  (`s2_release_refail.log`): **29/29 result lines, 0 failed** — every
+  failure recovered, effective release chain **5113 passed / 0 failed /
+  51 ignored**. Recorded as a load/build-window artifact, not a relaxed
+  threshold; the same protocol was used for the P4/S1 release flakes.
 
 Sensitive targets required green by prereg §4 (`dx2`–`dx7`,
 `lsp_utf16_adversarial`, `p4_s1_lsp_contract_controls`, `p2_s1..s4`,
 `p3_f1..f4`, `m5_diagnostic_surface_baseline`, `stdlib_*`, `ownership_*`,
-`e10_*`): all green in the debug chain (the only FAILED result line in
-`s2_chain_debug.log` is the p3_f4 env artifact above); release **TODO**.
+`e10_*`): all green in both chains — in release the failing subset
+(`p2_s2`–`p2_s4`, `p3_f1`–`p3_f4`, `p4_s1`, `p4_s2`, `ownership_*`,
+`phase4_*`, `projected_return_release_parity`, …) re-verified green in
+the re-run; the rest passed in-chain. `m5_diagnostic_surface_baseline`,
+`dx2`–`dx7`, `lsp_utf16_adversarial`, `stdlib_*`, `e10_*` passed
+in-chain on both profiles.
 
 ## 6. Declared boundaries (prereg §5, unchanged)
 

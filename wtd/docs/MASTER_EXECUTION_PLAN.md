@@ -103,6 +103,8 @@ LSP (إكمال/تعريف/تشخيص حي)، منسّق، مصحّح، ثم م�
 
 **تقدّم 2026-12-27 — الشريحة S1 (عقد LSP/الأدوات) مغلقة قياسًا:** ثنائي `shahin-lsp` فوق stdio، `documentSymbol` حقيقي بمواضع UTF-16، طرق غير مُعلنة تفشل `-32601`، `-32700` لإطارات معطوبة، دورة `shutdown`/`exit`، و`shahin --check --json`؛ ضوابط `p4_s1_lsp_contract_controls` 19/19 في debug وrelease، طفرات 6/6 killed/restored، سلسلتان كاملتان (debug 5106/0/51؛ release 5092/7/51 خام مع إعادة تحقق الخمس سبع فرديًا). **P4 غير مغلقة** — المتبقي: المنسّق، واجهة LSP الأوسع، والمحرّك الأمامي الخفيف. `CAUTION` مستمر حتى P5. التفاصيل: `docs/compiler/RESULTS_P4_S1_LSP_CONTRACT.md` و`MILESTONE_P4_S1.md`.
 
+**تقدّم 2026-12-27 — الشريحة S2 (حقيقة تشخيصات CLI) مغلقة قياسًا:** تشخيصات الاسم غير المعرّف في Arena تحمل الآن `[E20001]` مع مواضع حقيقية على مسار التشغيل، و179 سطرًا من الترميز المزدوج (mojibake) في `src/main.rs` استُعيدت إلى UTF-8 صحيح (مسح البصمة = 0)، مع بوابة تفاضلية `tests/tooling_agreement.rs` تُثبت تطابق `--check --json` مع `publishDiagnostics` على corpus مجمّد من 7 حالات؛ ضوابط `p4_s2_cli_diag_truth_controls` 10/10 + `tooling_agreement` 2/2 في debug وrelease، طفرات 5/5 killed/restored، سلسلتان كاملتان (debug فعّال 5118/0/51؛ release فعّال 5113/0/51). **P4 غير مغلقة** — المتبقي: المنسّق، توسيع سطح LSP، والمحرّك الأمامي الخفيف. `CAUTION` مستمر حتى P5. التفاصيل: `docs/compiler/RESULTS_P4_S2_CLI_DIAG_TRUTH.md` و`MILESTONE_P4_S2.md`.
+
 ## 6. المرحلة P5 — التصديق
 
 `xtask certify` يغطي: ملكية، أنواع، FFI، حتمية البناء، مع شهادة موقّعة وحدود معلنة. **هذه بوابة رفع `CAUTION`، لا قبلها.**

@@ -337,6 +337,15 @@
 - [x] بوابة الطفرات `tools/mutations/p4-s1-lsp-contract-2026-12-27.json` **killed 6/6, restored 6/6** بايت-مطابق (`target/mutation_gate/p4_s1_lsp_contract_report.json`)
 - [x] سلسلتان كاملتان: debug **5106/0/51** (`target/p4_s1_debug_chain.log`)؛ release خام **5092/7/51** (`target/p4_s1_release_chain.log`) وكل الإخفاقات السبع flake حملية أُعيد تحققها خضراء فرديًا (فعّال 5099/0/51) — مسجّل في `RESULTS_P4_S1_LSP_CONTRACT.md` §5 دون تخفيف عتبة
 - [x] تجميد `%TEMP%\shahin_snap_live19_20261227` + `%TEMP%\snap_live19_hashes_20261227.txt` (**592/592** `.rs`، `diff_count=0`)؛ `docs/compiler/RESULTS_P4_S1_LSP_CONTRACT.md` + `MILESTONE_P4_S1.md`
+
+
+### P4 — S2 (حقيقة تشخيصات CLI) — مغلقة قياسًا 2026-12-27؛ P4 غير مغلقة
+- [x] `docs/compiler/AO-P4-S2-CLI-DIAG-TRUTH-PREREG-01.md` مجمّد (SHA-256 `5B904BED727CAA0CF54F8AB364D7AF0EC9486788DAE095A4B75C8CFAD796EE97`) بعد قياسات الأساس B1–B6 قبل أي كود إنتاجي
+- [x] إنتاج: `error_coded(..., SEM_UNDEFINED_VARIABLE)` في موقعي الاسم غير المعرّف بـ `src/semantic_arena.rs`؛ استعادة 179 سطر mojibake في `src/main.rs` إلى UTF-8 + إصلاحانlossless في `src/bin/check_{chars,sha_chars}.rs`؛ مسح البصمة = 0 أسطر
+- [x] `tests/p4_s2_cli_diag_truth_controls.rs` (SHA-256 `B4F935B4F228A2B9B4638EBCAEF4F0C9DC6F2125FD5D537F27DB7A011332ABD0`) **10/10** و`tests/tooling_agreement.rs` (SHA-256 `6A2B60F88DA5DC06C5CC5CD0A702C69D755A2264CEA130BA9F14A25D573EE9D5`) **2/2** في debug (14.09s/1.73s) وrelease (8.81s/0.47s) — بوابة التفاضل على corpus مجمّد من 7 حالات + تكافؤ المسارين
+- [x] بوابة الطفرات `tools/mutations/p4-s2-cli-diag-truth-2026-12-27.json` **killed 5/5, restored 5/5** بايت-مطابق (`target-s2/mutation_gate/p4s2_report.json`)
+- [x] سلسلتان كاملتان: debug فعّال **5118/0/51** (خام 5107/11/51 — 11 artifact خاص بـ `CARGO_TARGET_DIR` في `p3_f4_rust_cdylib_controls` أُعيد تحققها 12/12)؛ release فعّال **5113/0/51** (خام 4905/208/51 — كل الإخفاقات الـ208 داخل 29 هدفًا هي نافذة استبدال `shahin.exe` أثناء بناء `cargo test` المتداخل، وأُعيد تحققها كلها خضراء بعد استقرار البناء) — مسجّل في `RESULTS_P4_S2_CLI_DIAG_TRUTH.md` §5 دون تخفيف عتبة
+- [x] تجميد `%TEMP%\shahin_snap_live20_20261227` + `%TEMP%\snap_live20_hashes_20261227.txt` (**594/594** `.rs`، `diff_count=0`)؛ `docs/compiler/RESULTS_P4_S2_CLI_DIAG_TRUTH.md` + `MILESTONE_P4_S2.md`
 - [ ] متبقٍ في P4: المنسّق، توسيع سطح LSP، والمحرّك الأمامي الخفيف — ثم P5 تصديق؛ **CAUTION مستمر**
 
 ### مستقل (لا يُدمج في Option B)
