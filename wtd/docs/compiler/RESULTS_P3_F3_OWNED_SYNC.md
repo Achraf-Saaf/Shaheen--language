@@ -23,8 +23,10 @@ force**.
 - **Mutual exclusion and ownership (both routes):** guard token required for
   read/write; stale/invalid guards fail-closed.
 - **Mutation gate:** 6/6 killed, 6/6 restored byte-identical.
-- **Full chains:** debug 5084 passed, 3 failed, 51 ignored (earlier run, before
-the m5 and cli_drop_loss_injection fixes); release 5101 passed, 0 failed,
+- **Full chains:** debug 5106 passed, 0 failed, 51 ignored, 330 targets, exit 0
+(re-run 2026-12-27 after the m5 and `cli_drop_loss_injection` fixes, log
+`target/full_chain_debug_final.log`; the earlier debug run was 5084 passed,
+3 failed, 51 ignored); release 5101 passed, 0 failed,
 51 ignored, 330 targets, exit 0 (`cargo test --release --offline
 --no-fail-fast -j 6`, log `target/full_chain_release_final.log`). The five
 release failures are fixed: the two `cli_drop_loss_injection` tests now pass

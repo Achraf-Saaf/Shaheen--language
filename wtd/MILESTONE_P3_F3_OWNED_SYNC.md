@@ -10,7 +10,7 @@
 |---|---|---|
 | Owned cell builtins on both routes | Measured | `p3_f3_owned_sync_controls` 12/12 |
 | Mutation gate | 6/6 killed, 6/6 restored | `tools/mutations/p3-f3-owned-sync-2026-12-26.json` |
-| Full debug chain | 5084 passed, 3 failed, 51 ignored | pre-existing m5 gap |
+| Full debug chain | 5106 passed, 0 failed, 51 ignored, 330 targets, exit 0 | re-run 2026-12-27 after the m5 and injection-hook fixes, log `target/full_chain_debug_final.log`; the earlier debug chain was 5084 passed, 3 failed, 51 ignored |
 | Full release chain | 5101 passed, 0 failed, 51 ignored, 330 targets, exit 0 | `cargo test --release --offline --no-fail-fast -j 6`, log `target/full_chain_release_final.log`; the 2 `cli_drop_loss_injection` tests and 3 `m5_diagnostic_surface_baseline` tests now pass (includes the uncommitted P4/S1 LSP contract target, 19/19) |
 | Freeze | Done | `live17_20261226` — 590/590 `.rs`, `diff_count=0` |
 
