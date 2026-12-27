@@ -70,7 +70,14 @@ fn is_llvm_toolchain(root: &Path) -> bool {
 
 /// Does `root` look like a usable w64devkit (MinGW) root?
 fn is_w64devkit(root: &Path) -> bool {
-    root.join("bin").join("gcc.exe").exists()
+    #[cfg(target_os = "windows")]
+    {
+        root.join("bin").join("gcc.exe").exists()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        root.join("bin").join("gcc").exists()
+    }
 }
 
 /// Search one directory for a toolchain matching `accept`, including the nested
@@ -547,13 +554,11 @@ pub fn compile_to_exe_with_links(
     // means no evidence, so nothing is printed rather than guessing. Never
     // fatal, and silent for a clean module.
     {
-        let runtime_c_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/qamar/runtime.c");
-        if let Ok(runtime_c) = std::fs::read_to_string(&runtime_c_path) {
-            let findings = scan_undefined_references(ir_code, &runtime_c);
-            let report = format_undefined_report(&findings);
-            if !report.is_empty() {
-                eprint!("{}", report);
-            }
+        let runtime_c = include_str!("runtime.c");
+        let findings = scan_undefined_references(ir_code, runtime_c);
+        let report = format_undefined_report(&findings);
+        if !report.is_empty() {
+            eprint!("{}", report);
         }
     }
 
@@ -601,8 +606,9 @@ pub fn compile_to_exe_with_links(
     };
     let w64devkit_lib = w64.as_ref().map(|r| r.join("lib"));
 
-    // Compile runtime.c to object file using w64devkit's GCC
-    let runtime_c_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/qamar/runtime.c");
+    // Compile runtime.c to object file using w64devkit's GCC. The source is
+    // embedded at compile time so the binary does not depend on a filesystem
+    // path to runtime.c (which differs between Windows and POSIX hosts).
     #[cfg(target_os = "windows")]
     let runtime_obj_ext = ".obj";
     #[cfg(not(target_os = "windows"))]
@@ -612,7 +618,9 @@ pub fn compile_to_exe_with_links(
     let mut runtime_compile_cmd = Command::new(&mingw_gcc);
     runtime_compile_cmd
         .arg("-c")
-        .arg(&runtime_c_path)
+        .arg("-x")
+        .arg("c")
+        .arg("-")
         .arg("-o")
         .arg(&runtime_obj_path)
         .arg("-fno-stack-protector")
@@ -623,8 +631,20 @@ pub fn compile_to_exe_with_links(
     }
     use_build_temp(&mut runtime_compile_cmd, &build_temp);
 
-    let output = runtime_compile_cmd
-        .output()
+    use std::io::Write;
+    use std::process::Stdio;
+    runtime_compile_cmd.stdin(Stdio::piped());
+    runtime_compile_cmd.stdout(Stdio::piped());
+    runtime_compile_cmd.stderr(Stdio::piped());
+
+    let mut child = runtime_compile_cmd
+        .spawn()
+        .map_err(|e| format!("Failed to compile runtime: {}", e))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(include_str!("runtime.c").as_bytes());
+    }
+    let output = child
+        .wait_with_output()
         .map_err(|e| format!("Failed to compile runtime: {}", e))?;
 
     if !output.status.success() {
