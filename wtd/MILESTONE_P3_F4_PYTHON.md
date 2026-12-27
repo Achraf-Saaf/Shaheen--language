@@ -23,7 +23,7 @@ slice is not P5).
 | 12 controls release (both routes) | 12/12 passed | 26.29s re-verified on committed tree (16.22s pre-refactor) |
 | Mutation gate | 7/7 killed, 7/7 restored byte-identical | `tools/mutations/p3-f4-python-cdylib-2026-12-26.json` |
 | Sensitive controls | Green | ownership 7/7, e10 9/9, F1 12/12, Rust F4 12/12, Python 12/12 |
-| Full debug chain (post-review, clean tree) | 328 result lines, 5084 passed, 3 failed (pre-existing `m5` gap), 51 ignored | `%TEMP%\full_chain_debug_python_final.log` |
+| Full debug chain (post-review, clean tree) | 330 result lines, 5106 passed, 0 failed, 51 ignored, exit 0 (re-run 2026-12-27 after the m5 and injection-hook fixes; earlier run was 328 result lines, 5084 passed, 3 failed) | `target/full_chain_debug_final.log`; earlier log `%TEMP%\full_chain_debug_python_final.log` |
 | Full release chain (post-review, clean tree) | earlier 328 result lines, 5077 passed, 5 failed, 51 ignored; now 330 targets, 5101 passed, 0 failed, 51 ignored, exit 0 (m5 counts and release-safe injection hook fixed 2026-12-27) | `target/full_chain_release_final.log` |
 | Freeze | `%TEMP%\shahin_snap_live16_20261226` | `%TEMP%\snap_live16_hashes_20261226.txt` |
 

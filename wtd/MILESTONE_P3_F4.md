@@ -23,7 +23,7 @@ force** (this slice is not P5).
 | Mutation gate | 7/7 killed, 7/7 restored byte-identical | `tools/mutations/p3-f4-rust-cdylib-2026-12-25.json` |
 | Full debug chain (slice record) | 2113 passed, 0 failed, 7 ignored | as recorded |
 | Full release chain (slice record) | 2109 passed, 0 failed, 7 ignored | as recorded |
-| Latest full chains (post-review, clean tree) | debug 5084/3/51 (earlier); release 5101/0/51, 330 targets, exit 0 | earlier failures fixed: the `m5` counts now match measured 34/8 and the `cli_drop_loss_injection` hook compiles in release too (inert unless `SHAHIN_INJECT_DROP_LOSS` is set); no F4 failure |
+| Latest full chains (post-review, clean tree) | debug 5106/0/51, 330 targets, exit 0 (`target/full_chain_debug_final.log`, 2026-12-27); release 5101/0/51, 330 targets, exit 0 | the earlier debug 5084/3/51 and release 5077/5/51 runs are superseded: the `m5` counts now match measured 34/8 and the `cli_drop_loss_injection` hook compiles in every profile (inert unless `SHAHIN_INJECT_DROP_LOSS` is set); no F4 failure |
 | Sensitive controls | Green | ownership 7/7, collections 9/9, F1 12/12, F4 12/12 |
 | Freeze | Done | `live15_20261226` — 589/589 `.rs`, `diff_count=0` |
 

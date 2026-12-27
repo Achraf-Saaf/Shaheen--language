@@ -90,8 +90,10 @@ slice is not P5).
 
 - **Slice record:** debug **2113 passed, 0 failed, 7 ignored**; release
   **2109 passed, 0 failed, 7 ignored** (as recorded for the F4 slice).
-- **Latest full chains (post-review, clean committed tree):** debug **328 result lines, 5084 passed,
-  3 failed, 51 ignored** (earlier); release now **330 targets, 5101 passed, 0 failed,
+- **Latest full chains (post-review, clean committed tree):** debug **330 targets, 5106 passed,
+  0 failed, 51 ignored, exit 0** (re-run 2026-12-27, log
+  `target/full_chain_debug_final.log`; the earlier debug run was 328 result lines,
+  5084 passed, 3 failed); release now **330 targets, 5101 passed, 0 failed,
   51 ignored, exit 0** (`target/full_chain_release_final.log`). The earlier
   release failures (three `m5_diagnostic_surface_baseline` tests and two
   `cli_drop_loss_injection` tests) are fixed on 2026-12-27. F4 Rust controls

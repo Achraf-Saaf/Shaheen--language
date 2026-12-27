@@ -116,9 +116,9 @@ pending).
 
 ## 5. Full chains
 
-- **Debug (post-review, clean committed tree):** `cargo test --offline --no-fail-fast -j 2`
+- **Debug (post-review, clean committed tree):** latest re-run 2026-12-27 with `cargo test --offline --no-fail-fast -j 6` (log `target/full_chain_debug_final.log`, exit 0) gives 330 result lines, 5106 passed, 0 failed, 51 ignored. The earlier run was `cargo test --offline --no-fail-fast -j 2`
   (log `%TEMP%ull_chain_debug_python_final.log`, exit 101) — **328 result lines,
-  5084 passed, 3 failed, 51 ignored**. The 3 failures are the pre-existing
+  5084 passed, 3 failed, 51 ignored** at the time. The 3 failures are the pre-existing
   `m5_diagnostic_surface_baseline` gap, unchanged by this slice:
   `legacy_analysis_rows_print_real_source_positions_never_fabricated_column_1`,
   `field_access_family_is_a_legacy_fact_the_arena_never_reports`,
@@ -174,7 +174,8 @@ pending).
   `%TEMP%\shahin_snap_live17_20261226`. Note:
   `%TEMP%\shahin_snap_live18_20261226` / `snap_live18_hashes.txt` (17:45)
   predate refactor `0b2f9749` and are **not** the closure freeze.
-- **Full chains of record:** debug 5084/3/51 (earlier); release 5101/0/51,
+- **Full chains of record:** debug 5106/0/51 (2026-12-27 re-run,
+  `target/full_chain_debug_final.log`; earlier 5084/3/51); release 5101/0/51,
   330 targets, exit 0 (`target/full_chain_release_final.log`), after the m5
   counts and the release-safe `cli_drop_loss_injection` hook were fixed on
   2026-12-27. The earlier release failures (3 `m5_diagnostic_surface_baseline`
