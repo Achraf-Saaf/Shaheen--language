@@ -1,0 +1,127 @@
+{
+  "schema": 1,
+  "slice": "p4-s1-lsp-contract-2026-12-27",
+  "comment": "P4/S1: LSP contract slice. Five planned mutations from docs/compiler/AO-P4-S1-LSP-CONTRACT-PREREG-01.md section 3; each is killed by its named control in tests/p4_s1_lsp_contract_controls.rs.",
+  "mutations": [
+    {
+      "name": "p4s1-lsp-bin-never-runs",
+      "file": "src/bin/shahin_lsp.rs",
+      "find": "    if let Err(e) = transport.run_stdio().await {\r\n        eprintln!(\"shahin-lsp: {e}\");\r\n        std::process::exit(1);\r\n    }\r\n",
+      "replace": "    let _ = transport;\r\n",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p4_s1_lsp_contract_controls",
+        "p4_s1_exit_on_clean_eof",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p4_s1_exit_on_clean_eof"
+      ],
+      "note": "shahin-lsp binary exits without serving stdio; every protocol control that spawns it fails (killer: EOF test panics on broken-pipe send)."
+    },
+    {
+      "name": "p4s1-notification-gets-response",
+      "file": "src/lsp_server.rs",
+      "find": "                ) {\r\n                    self.server.handle_did_open(params).await;\r\n                }\r\n                Value::Null\r\n            }",
+      "replace": "                ) {\r\n                    self.server.handle_did_open(params).await;\r\n                }\r\n                serde_json::json!({ \"jsonrpc\": \"2.0\", \"id\": request.get(\"id\"), \"result\": Value::Null })\r\n            }",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p4_s1_lsp_contract_controls",
+        "p4_s1_notifications_get_no_response",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p4_s1_notifications_get_no_response"
+      ],
+      "note": "didOpen returns a JSON-RPC response object; the drain assertion in the notifications control sees an `id` member and fails."
+    },
+    {
+      "name": "p4s1-malformed-json-kills-server",
+      "file": "src/lsp_server.rs",
+      "find": "            let request: Value = match serde_json::from_str(&json) {\r\n                Ok(r) => r,\r\n                Err(_) => {\r\n                    Self::write_framed(\r\n                        &mut stdout,\r\n                        &serde_json::json!({\r\n                            \"jsonrpc\": \"2.0\",\r\n                            \"id\": Value::Null,\r\n                            \"error\": { \"code\": -32700, \"message\": \"Parse error\" }\r\n                        }),\r\n                    )\r\n                    .await?;\r\n                    continue;\r\n                }\r\n            };",
+      "replace": "            let request: Value = match serde_json::from_str(&json) {\r\n                Ok(r) => r,\r\n                Err(_) => return Err(\"invalid json\".into()),\r\n            };",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p4_s1_lsp_contract_controls",
+        "p4_s1_malformed_json_gets_32700_and_server_survives",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p4_s1_malformed_json_gets_32700_and_server_survives"
+      ],
+      "note": "A malformed frame returns a transport error instead of a -32700 response; the server dies and the control fails."
+    },
+    {
+      "name": "p4s1-document-symbol-byte-ranges",
+      "file": "src/lsp_server.rs",
+      "find": "                selection_range: pos_of(&converter, &name_span),",
+      "replace": "                selection_range: pos_of(&converter, &decl_span),",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p4_s1_lsp_contract_controls",
+        "p4_s1_document_symbol_utf16_and_normalized",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p4_s1_document_symbol_utf16_and_normalized"
+      ],
+      "note": "selectionRange covers the whole declaration instead of the name token; the UTF-16 column assertion fails."
+    },
+    {
+      "name": "p4s1-unadvertised-formatting-handled",
+      "file": "src/lsp_server.rs",
+      "find": "            Some(\"shutdown\") => {",
+      "replace": "            Some(\"textDocument/formatting\") => {\r\n                serde_json::json!({\r\n                    \"jsonrpc\": \"2.0\",\r\n                    \"id\": request.get(\"id\"),\r\n                    \"result\": Value::Null\r\n                })\r\n            }\r\n            Some(\"shutdown\") => {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p4_s1_lsp_contract_controls",
+        "p4_s1_unadvertised_methods_fail_closed",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p4_s1_unadvertised_methods_fail_closed"
+      ],
+      "note": "textDocument/formatting is answered even though it is not advertised; the fail-closed control sees a result instead of -32601."
+    },
+    {
+      "name": "p4s1-check-json-always-exit0",
+      "file": "src/main.rs",
+      "find": "    std::process::exit(if errors > 0 { 1 } else { 0 });",
+      "replace": "    std::process::exit(0);",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p4_s1_lsp_contract_controls",
+        "p4_s1_check_json_error_exit1_diagnostics",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p4_s1_check_json_error_exit1_diagnostics"
+      ],
+      "note": "--check --json exits 0 even with errors; the exit-code control fails."
+    }
+  ]
+}

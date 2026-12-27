@@ -427,59 +427,60 @@ impl LspServer {
             .map(crate::lsp::adapter::convert_hover)
     }
 
+    /// Parser-backed document symbols (P4/S1).
+    ///
+    /// Walks the real AST top level and emits `دالة`/`متغير` declarations
+    /// with UTF-16, 0-based ranges: `selection_range` covers the name token,
+    /// `range` covers the whole declaration span. The parser already folds
+    /// `ة→ه`, so `دالة` and `داله` spellings are identical here; matching is
+    /// done on AST node kinds, never on raw text.
     fn extract_symbols(&self, source: &str) -> Vec<DocumentSymbol> {
+        use crate::ast::{FunctionStatement, VarStatement};
+        use crate::lsp::unicode::Utf16Converter;
+        use crate::source_manager::FileId;
+
+        let converter = Utf16Converter::new(source);
+        let file_id = FileId::new();
+        let mut session = crate::compiler_session::CompilerSession::default();
+        let mut parser = crate::parser::Parser::new(
+            crate::lexer::Lexer::new(source),
+            &mut session,
+            file_id,
+        );
+        let program = parser.parse_program();
+
+        fn pos_of(conv: &Utf16Converter, span: &crate::source_manager::SourceSpan) -> Range {
+            let (sl, sc) = conv.byte_pos_to_utf16_pos(span.start);
+            let (el, ec) = conv.byte_pos_to_utf16_pos(span.end);
+            Range {
+                start: lsp_types::Position::new(sl, sc),
+                end: lsp_types::Position::new(el, ec),
+            }
+        }
+
         let mut symbols = Vec::new();
-
-        for (line_num, line) in source.lines().enumerate() {
-            if line.contains("داله") {
-                // Extract function name
-                let parts: Vec<&str> = line.split_whitespace().collect();
-                if parts.len() >= 2 {
-                    let name = parts[1].trim_end_matches('(');
-                    #[allow(deprecated)]
-                    symbols.push(DocumentSymbol {
-                        name: name.to_string(),
-                        kind: SymbolKind::FUNCTION,
-                        detail: Some("Function".to_string()),
-                        range: Range {
-                            start: lsp_types::Position::new(line_num as u32, 0),
-                            end: lsp_types::Position::new(line_num as u32, line.len() as u32),
-                        },
-                        selection_range: Range {
-                            start: lsp_types::Position::new(line_num as u32, 0),
-                            end: lsp_types::Position::new(line_num as u32, line.len() as u32),
-                        },
-                        children: None,
-                        deprecated: Some(false),
-                        tags: None,
-                    });
-                }
-            }
-
-            if line.contains("متغير") {
-                // Extract variable name
-                let parts: Vec<&str> = line.split_whitespace().collect();
-                if parts.len() >= 2 {
-                    let name = parts[1].trim_end_matches(':').trim_end_matches('=');
-                    #[allow(deprecated)]
-                    symbols.push(DocumentSymbol {
-                        name: name.to_string(),
-                        kind: SymbolKind::VARIABLE,
-                        detail: Some("Variable".to_string()),
-                        range: Range {
-                            start: lsp_types::Position::new(line_num as u32, 0),
-                            end: lsp_types::Position::new(line_num as u32, line.len() as u32),
-                        },
-                        selection_range: Range {
-                            start: lsp_types::Position::new(line_num as u32, 0),
-                            end: lsp_types::Position::new(line_num as u32, line.len() as u32),
-                        },
-                        children: None,
-                        deprecated: Some(false),
-                        tags: None,
-                    });
-                }
-            }
+        for stmt in &program.statements {
+            let any = stmt.as_any();
+            let (name, kind, detail, decl_span, name_span) = if let Some(f) =
+                any.downcast_ref::<FunctionStatement>()
+            {
+                (&f.name, SymbolKind::FUNCTION, "Function", f.span, f.name.span)
+            } else if let Some(v) = any.downcast_ref::<VarStatement>() {
+                (&v.name, SymbolKind::VARIABLE, "Variable", v.span, v.name.span)
+            } else {
+                continue;
+            };
+            #[allow(deprecated)]
+            symbols.push(DocumentSymbol {
+                name: name.value.clone(),
+                kind,
+                detail: Some(detail.to_string()),
+                range: pos_of(&converter, &decl_span),
+                selection_range: pos_of(&converter, &name_span),
+                children: None,
+                deprecated: Some(false),
+                tags: None,
+            });
         }
 
         symbols
@@ -544,8 +545,45 @@ impl LspTransport {
             let mut buffer = vec![0u8; length];
             reader.read_exact(&mut buffer).await?;
 
-            let json = String::from_utf8(buffer)?;
-            let request: Value = serde_json::from_str(&json)?;
+            let json = match String::from_utf8(buffer) {
+                Ok(j) => j,
+                Err(_) => {
+                    Self::write_framed(
+                        &mut stdout,
+                        &serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "id": Value::Null,
+                            "error": { "code": -32700, "message": "Parse error" }
+                        }),
+                    )
+                    .await?;
+                    continue;
+                }
+            };
+            let request: Value = match serde_json::from_str(&json) {
+                Ok(r) => r,
+                Err(_) => {
+                    Self::write_framed(
+                        &mut stdout,
+                        &serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "id": Value::Null,
+                            "error": { "code": -32700, "message": "Parse error" }
+                        }),
+                    )
+                    .await?;
+                    continue;
+                }
+            };
+
+            // `exit` is a notification: flush pending diagnostics, then stop.
+            if request.get("method").and_then(|m| m.as_str()) == Some("exit") {
+                for notification in self.server.take_outbound_notifications() {
+                    Self::write_framed(&mut stdout, &notification).await?;
+                }
+                stdout.flush().await?;
+                break;
+            }
 
             // JSON-RPC notifications have no `id` and MUST NOT receive a response.
             // `handle_request` returns JSON null for notification methods; skip
@@ -556,33 +594,30 @@ impl LspTransport {
             // This also runs for didOpen/didChange/didClose notifications, whose
             // JSON-RPC response is intentionally absent.
             for notification in self.server.take_outbound_notifications() {
-                let notification_json = serde_json::to_string(&notification)?;
-                stdout.write_all(b"Content-Length: ").await?;
-                stdout
-                    .write_all(notification_json.len().to_string().as_bytes())
-                    .await?;
-                stdout.write_all(b"\r\n\r\n").await?;
-                stdout.write_all(notification_json.as_bytes()).await?;
-                stdout.flush().await?;
+                Self::write_framed(&mut stdout, &notification).await?;
             }
 
             if response.is_null() {
                 continue;
             }
 
-            // Send response
-            let response_json = serde_json::to_string(&response)?;
-            let response_bytes = response_json.as_bytes();
-
-            stdout.write_all(b"Content-Length: ").await?;
-            stdout
-                .write_all(response_bytes.len().to_string().as_bytes())
-                .await?;
-            stdout.write_all(b"\r\n\r\n").await?;
-            stdout.write_all(response_bytes).await?;
-            stdout.flush().await?;
+            Self::write_framed(&mut stdout, &response).await?;
         }
 
+        Ok(())
+    }
+
+    /// Write one JSON-RPC message with `Content-Length` framing.
+    async fn write_framed<W>(stdout: &mut W, message: &Value) -> Result<(), Box<dyn std::error::Error>>
+    where
+        W: AsyncWrite + Unpin,
+    {
+        let body = serde_json::to_string(message)?;
+        stdout.write_all(b"Content-Length: ").await?;
+        stdout.write_all(body.len().to_string().as_bytes()).await?;
+        stdout.write_all(b"\r\n\r\n").await?;
+        stdout.write_all(body.as_bytes()).await?;
+        stdout.flush().await?;
         Ok(())
     }
 
@@ -810,63 +845,15 @@ impl LspTransport {
                     }
                 }
             }
-            Some("textDocument/formatting") => {
-                match serde_json::from_value::<DocumentFormattingParams>(
-                    request.get("params").cloned().unwrap_or(Value::Null),
-                ) {
-                    Ok(params) => match self.server.handle_formatting(params).await {
-                        Ok(result) => {
-                            serde_json::json!({
-                                "jsonrpc": "2.0",
-                                "id": request.get("id"),
-                                "result": result
-                            })
-                        }
-                        Err(e) => {
-                            serde_json::json!({
-                                "jsonrpc": "2.0",
-                                "id": request.get("id"),
-                                "error": e
-                            })
-                        }
-                    },
-                    Err(_) => {
-                        serde_json::json!({
-                            "jsonrpc": "2.0",
-                            "id": request.get("id"),
-                            "error": { "code": -32700, "message": "Invalid params" }
-                        })
-                    }
-                }
-            }
-            Some("textDocument/codeAction") => {
-                match serde_json::from_value::<CodeActionParams>(
-                    request.get("params").cloned().unwrap_or(Value::Null),
-                ) {
-                    Ok(params) => match self.server.handle_code_action(params).await {
-                        Ok(result) => {
-                            serde_json::json!({
-                                "jsonrpc": "2.0",
-                                "id": request.get("id"),
-                                "result": result
-                            })
-                        }
-                        Err(e) => {
-                            serde_json::json!({
-                                "jsonrpc": "2.0",
-                                "id": request.get("id"),
-                                "error": e
-                            })
-                        }
-                    },
-                    Err(_) => {
-                        serde_json::json!({
-                            "jsonrpc": "2.0",
-                            "id": request.get("id"),
-                            "error": { "code": -32700, "message": "Invalid params" }
-                        })
-                    }
-                }
+            // ADR-IDE-ARCH-01 rule 2: only advertised methods are dispatched.
+            // `textDocument/formatting`, `textDocument/codeAction`, and every
+            // other unadvertised method fall through to -32601 below.
+            Some("shutdown") => {
+                serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": request.get("id"),
+                    "result": Value::Null
+                })
             }
             Some("textDocument/documentSymbol") => {
                 match serde_json::from_value::<DocumentSymbolParams>(

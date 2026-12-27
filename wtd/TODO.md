@@ -330,6 +330,15 @@
 - [x] F3 — **مغلقة قياسًا 2026-12-26**: شريحة `خلية_ملكية_*` المحروسة بتوكن حارس حصري (`AO-P3-F3-OWNED-SYNC-PREREG-01`)؛ `p3_f3_owned_sync_controls` **12/12** على المسارين في debug وrelease وتشمل سباق حارس بالٍ/حصري/تحرير + إيجابية؛ طفرات **6/6** killed/restored؛ حدود معلنة (لا affine/linear، لا CAS/timeout/fairness، Windows مقيس)
 - [x] F4 (Rust cdylib interop) — **مغلقة قياسًا 2026-12-26**: ضوابط `tests/p3_f4_rust_cdylib_controls.rs` 12/12 في debug (21.87s) وrelease (28.33s) على المسارين أُعيد تحققها على الشجرة الملتزمة؛ بوابة الطفرات `tools/mutations/p3-f4-rust-cdylib-2026-12-25.json` killed 7/7, restored 7/7 بايت-مطابق؛ لا `MEMORY LEAK DETECTED`؛ **F4/P3 مغلقتان قياسًا، P5 غير مغلقة وCAUTION مستمر حتى P5**
 
+### P4 — S1 (عقد LSP/الأدوات) — مغلقة قياسًا 2026-12-27؛ P4 غير مغلقة
+- [x] `docs/compiler/AO-P4-S1-LSP-CONTRACT-PREREG-01.md` مجمّد (SHA-256 `6068F35CF7FE6192467D7DD9B6F03235185CD40C32283B1924D966DB81D750AD`) مع قياسات الأساس B1–B10 قبل أي كود إنتاجي
+- [x] إنتاج: ثنائي `shahin-lsp` (`Cargo.toml` + `src/bin/shahin_lsp.rs`) على stdio بـ Content-Length؛ `documentSymbol` حقيقي من الـ AST بمواضع UTF-16 في `src/lsp_server.rs`؛ إزالة ذراعي formatting/codeAction غير المُعلنتين (`-32601`)؛ `-32700` للإطارات المعطوبة مع بقاء الخادم؛ دورة `shutdown`/`exit`؛ `shahin --check --json` في `src/main.rs` (خروج 0/1/2، تكافؤ Legacy/`--arena`)
+- [x] `tests/p4_s1_lsp_contract_controls.rs` (SHA-256 `EF1CB2264FDE05C7BF5C8507E5390AEE60DF3DF1CFEC28254703F1A555CEDD65`) **19/19** في debug (0.66s) وrelease (0.90s)
+- [x] بوابة الطفرات `tools/mutations/p4-s1-lsp-contract-2026-12-27.json` **killed 6/6, restored 6/6** بايت-مطابق (`target/mutation_gate/p4_s1_lsp_contract_report.json`)
+- [x] سلسلتان كاملتان: debug **5106/0/51** (`target/p4_s1_debug_chain.log`)؛ release خام **5092/7/51** (`target/p4_s1_release_chain.log`) وكل الإخفاقات السبع flake حملية أُعيد تحققها خضراء فرديًا (فعّال 5099/0/51) — مسجّل في `RESULTS_P4_S1_LSP_CONTRACT.md` §5 دون تخفيف عتبة
+- [x] تجميد `%TEMP%\shahin_snap_live19_20261227` + `%TEMP%\snap_live19_hashes_20261227.txt` (**592/592** `.rs`، `diff_count=0`)؛ `docs/compiler/RESULTS_P4_S1_LSP_CONTRACT.md` + `MILESTONE_P4_S1.md`
+- [ ] متبقٍ في P4: المنسّق، توسيع سطح LSP، والمحرّك الأمامي الخفيف — ثم P5 تصديق؛ **CAUTION مستمر**
+
 ### مستقل (لا يُدمج في Option B)
 - [ ] شكل 1 المتداخل بالعمق 3+ · بقايا شكل 3 (الطفرات المُزاحة، `element_handle`، `free_with_drop`، `drop_elements`)
 - [ ] خطة التنفيذ المرتَّبة إلى لغة مكتملة: [`docs/MASTER_EXECUTION_PLAN.md`](docs/MASTER_EXECUTION_PLAN.md) (P0 ملكية → P1 أنواع/تعميم → P2 نواة قياسية → P3 FFI/تزامن → P4 أدوات → P5 تصديق قبل رفع CAUTION)

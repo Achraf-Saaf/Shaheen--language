@@ -69,6 +69,14 @@ path = "src/bin/check_ast_to_mir_chars.rs"
 
 
 
+[[bin]]
+
+name = "shahin-lsp"
+
+path = "src/bin/shahin_lsp.rs"
+
+
+
 
 
 [lib]

@@ -319,6 +319,7 @@ fn validate_cli_args(args: &[String]) -> Result<(), String> {
         "--verbose",
         "--profile",
         "--metrics-json",
+        "--json",
         "--phase2",
         "--check",
         "--fuzz",
@@ -453,6 +454,106 @@ fn validate_cli_args(args: &[String]) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+/// P4/S1 — `shahin --check --json <FILE>`: machine-readable diagnostics.
+///
+/// Prints exactly one JSON document (schema version 1) to stdout and exits
+/// 0 (clean) / 1 (errors) / 2 (usage). Diagnostics come from the same
+/// `lsp::lint::analyze` channel the language server publishes; positions
+/// are UTF-16 code units, 0-based.
+fn run_check_json(args: &[String]) -> ! {
+    use shahin::lsp::ToolingSeverity;
+
+    const VALUE_FLAGS: &[&str] = &[
+        "--explain",
+        "--verify",
+        "--stop-after",
+        "--dump-before",
+        "--dump-after",
+        "--dump-observable",
+        "--crash-dir",
+        "--link-lib",
+        "--link-dir",
+        "--iterations",
+        "--corpus",
+        "--quality",
+        "--panic-audit",
+        "--dead-code-audit",
+        "--unsafe-audit",
+        "--pkg",
+        "--fmt",
+    ];
+
+    if args.iter().any(|a| a == "--fmt") {
+        eprintln!("error: --check --json cannot be combined with --fmt");
+        std::process::exit(2);
+    }
+
+    let mut positional: Vec<String> = Vec::new();
+    let mut i = 1;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if a.starts_with("--") {
+            i += if VALUE_FLAGS.contains(&a) { 2 } else { 1 };
+        } else {
+            positional.push(a.to_string());
+            i += 1;
+        }
+    }
+    if positional.len() != 1 {
+        eprintln!("error: --check --json expects exactly one <FILE>");
+        std::process::exit(2);
+    }
+    let path = &positional[0];
+    let source = match std::fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("error: cannot read '{path}': {e}");
+            std::process::exit(2);
+        }
+    };
+
+    let diags = shahin::lsp::lint::analyze(&source, path);
+
+    let mut errors = 0usize;
+    let mut warnings = 0usize;
+    let diagnostics: Vec<serde_json::Value> = diags
+        .iter()
+        .map(|d| {
+            let severity = match d.severity {
+                ToolingSeverity::Error => {
+                    errors += 1;
+                    "error"
+                }
+                ToolingSeverity::Warning => {
+                    warnings += 1;
+                    "warning"
+                }
+                ToolingSeverity::Note => "note",
+                ToolingSeverity::Help => "help",
+            };
+            serde_json::json!({
+                "code": d.code,
+                "severity": severity,
+                "message": d.message,
+                "range": {
+                    "start": { "line": d.range.start_line, "character": d.range.start_character },
+                    "end": { "line": d.range.end_line, "character": d.range.end_character },
+                },
+                "source": d.source,
+            })
+        })
+        .collect();
+
+    let out = serde_json::json!({
+        "version": 1,
+        "file": path,
+        "diagnostics": diagnostics,
+        "summary": { "errors": errors, "warnings": warnings },
+    });
+    println!("{}", serde_json::to_string(&out).unwrap());
+    std::process::exit(if errors > 0 { 1 } else { 0 });
 }
 
 fn real_main() {
@@ -672,6 +773,11 @@ fn real_main() {
                 std::process::exit(2);
             }
         }
+    }
+
+    // Handle --check --json <FILE> (P4/S1 machine-readable diagnostics)
+    if raw_args.iter().any(|a| a == "--check") && raw_args.iter().any(|a| a == "--json") {
+        run_check_json(&raw_args);
     }
 
     // Handle --fmt <FILE> [--check] (P4 Arabic/UTF-8 idempotent formatter)
@@ -3249,11 +3355,9 @@ fn real_main() {
     println!();
 
     println!("4cï¸âƒ£ Ø¬Ø§Ø±ÙŠ ØªØ­ÙˆÙŠÙ„ MIR Ø¥Ù„Ù‰ LLVM IR...");
-    // TEST-ONLY (debug builds): CLI non-vacuity fault injection for
-    // `tests/cli_drop_loss_injection.rs`. Inert unless `SHAHIN_INJECT_DROP_LOSS`
-    // is set; compiled out entirely in release (`cfg(debug_assertions)`), so the
-    // shipped compiler cannot be affected.
-    #[cfg(debug_assertions)]
+    // TEST-ONLY: CLI non-vacuity fault injection for
+    // `tests/cli_drop_loss_injection.rs`. Compiled in all profiles so the test
+    // runs in release too; inert unless `SHAHIN_INJECT_DROP_LOSS` is set.
     inject_drop_loss_for_test(&mut mir_functions);
 
     // [MANDATE] Ownership gate enforcement (Path B) - evaluate exact MIR before backend
@@ -3624,9 +3728,8 @@ fn real_main() {
 /// (`Unavailable` + `OGA-DROP-RECORD-GAP`) — proving the drop evidence check is
 /// non-vacuous on a *real* compiled program, not just a constructed unit fixture.
 ///
-/// Gated by `#[cfg(debug_assertions)]` at the call site, so release builds omit
-/// it; when present it is inert unless `SHAHIN_INJECT_DROP_LOSS` is set.
-#[cfg(debug_assertions)]
+/// Compiled in all profiles (debug and release) so the CLI tests have teeth in
+/// both. It is inert unless `SHAHIN_INJECT_DROP_LOSS` is set to a known mode.
 fn inject_drop_loss_for_test(funcs: &mut [mir::MirFunction]) {
     let mode = match std::env::var("SHAHIN_INJECT_DROP_LOSS") {
         Ok(m) if !m.is_empty() => m,
