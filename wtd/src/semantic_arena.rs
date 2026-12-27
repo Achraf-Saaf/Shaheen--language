@@ -10765,7 +10765,11 @@ impl ArenaVisitor for SemanticArena {
                         crate::diagnostic::error_codes::SEM_UNSUPPORTED_STDLIB,
                     );
                 } else {
-                    self.error(format!("متغير غير معرّف: {}", name_str), Some(id));
+                    self.error_coded(
+                        format!("متغير غير معرّف: {}", name_str),
+                        Some(id),
+                        crate::diagnostic::error_codes::SEM_UNDEFINED_VARIABLE,
+                    );
                 }
                 self.set_node_type(id, ArenaTypeKind::Unknown);
             }
@@ -10804,7 +10808,11 @@ impl ArenaVisitor for SemanticArena {
                         crate::diagnostic::error_codes::SEM_UNSUPPORTED_STDLIB,
                     );
                 } else {
-                    self.error(format!("متغير غير معرّف: {}", name_str), Some(id));
+                    self.error_coded(
+                        format!("متغير غير معرّف: {}", name_str),
+                        Some(id),
+                        crate::diagnostic::error_codes::SEM_UNDEFINED_VARIABLE,
+                    );
                 }
                 self.set_node_type(id, ArenaTypeKind::Unknown);
             }

@@ -1,0 +1,107 @@
+{
+  "schema": 1,
+  "slice": "p4-s2-cli-diag-truth-2026-12-27",
+  "comment": "P4/S2: CLI diagnostics truth. Five planned mutations from docs/compiler/AO-P4-S2-CLI-DIAG-TRUTH-PREREG-01.md section 3; each is killed by its named control.",
+  "mutations": [
+    {
+      "name": "p4s2-undefined-name-uncoded",
+      "file": "src/semantic_arena.rs",
+      "find": "self.error_coded(\r\n                        format!(\"متغير غير معرّف: {}\", name_str),\r\n                        Some(id),\r\n                        crate::diagnostic::error_codes::SEM_UNDEFINED_VARIABLE,\r\n                    );",
+      "replace": "self.error(format!(\"متغير غير معرّف: {}\", name_str), Some(id));",
+      "occurrences": 2,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p4_s2_cli_diag_truth_controls",
+        "p4_s2_arena_bullets_carry_code_and_position",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p4_s2_arena_bullets_carry_code_and_position"
+      ],
+      "note": "Reverts both undefined-name sites from error_coded(SEM_UNDEFINED_VARIABLE) to uncoded error(); arena bullets lose [E20001] -> control 2 fails."
+    },
+    {
+      "name": "p4s2-arena-bullet-drops-code",
+      "file": "src/main.rs",
+      "find": "let code = d.code.map(|c| c.to_string());",
+      "replace": "let code: Option<String> = None;",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p4_s2_cli_diag_truth_controls",
+        "p4_s2_arena_bullets_carry_code_and_position",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p4_s2_arena_bullets_carry_code_and_position"
+      ],
+      "note": "Arena bullet printer ignores d.code; coded diagnostics print without [E20001] -> control 2 fails."
+    },
+    {
+      "name": "p4s2-mojibake-banner-restored",
+      "file": "src/main.rs",
+      "find": "println!(\"❌ أخطاء التحليل الدلالي (Arena):\");",
+      "replace": "println!(\"âŒ Ø£Ø®Ø·Ø§Ø¡ Ø§Ù„ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ø¯Ù„Ø§Ù„ÙŠ (Arena):\");",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p4_s2_cli_diag_truth_controls",
+        "p4_s2_arena_banner_is_readable_arabic",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p4_s2_arena_banner_is_readable_arabic"
+      ],
+      "note": "Restores one double-encoded banner literal; output loses the Arabic banner and gains the mojibake signature -> controls 3/4 fail."
+    },
+    {
+      "name": "p4s2-lint-code-classifier-broken",
+      "file": "src/lsp/lint.rs",
+      "find": "fn arena_code(message: &str) -> String {\r\n    if message.contains(\"غير معرّف\") {\r\n        return \"E-UNKNOWN-NAME\".into();\r\n    }\r\n    if message.contains(\"تتطلب\")\r\n        || message.contains(\"لا يتطابق\")\r\n        || message.contains(\"أنواع\")\r\n        || message.contains(\"غير صالحة\")\r\n        || message.contains(\"غير صالح\")\r\n    {\r\n        return \"E-TYPE\".into();\r\n    }\r\n    if message.contains(\"اقتراض\") || message.contains(\"استعارة\") {\r\n        return \"E-BORROW-CONFLICT\".into();\r\n    }\r\n    if message.contains(\"نقل\") || message.contains(\"ملكية\") {\r\n        return \"E-OWNERSHIP\".into();\r\n    }\r\n    \"E-SEMANTIC\".into()\r\n}",
+      "replace": "fn arena_code(_message: &str) -> String {\r\n    \"E-SEMANTIC\".into()\r\n}",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "tooling_agreement",
+        "tooling_agreement_corpus",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "tooling_agreement_corpus"
+      ],
+      "note": "arena_code returns a constant; channels still agree but emit wrong codes, so the frozen expected-code assertion fails."
+    },
+    {
+      "name": "p4s2-legacy-position-dropped",
+      "file": "src/diagnostic_renderer.rs",
+      "find": "                    output.push_str(&format!(\n                        \"   --> {}:{}:{}\\n\",\n                        filename, span.start.line, span.start.column\n                    ));",
+      "replace": "                    output.push_str(&format!(\n                        \"   --> {}:{}:{}\\n\",\n                        filename, 1, 1\n                    ));",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p4_s2_cli_diag_truth_controls",
+        "p4_s2_legacy_positions_are_real",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p4_s2_legacy_positions_are_real"
+      ],
+      "note": "Human renderer prints a constant 1:1 position; control 1 requires --> probe.sha:2:10 and :3:10 and forbids 1:1."
+    }
+  ]
+}

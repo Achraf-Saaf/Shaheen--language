@@ -1,5 +1,5 @@
 fn main() {
-    let source_str = "Ù†Øµ";
+    let source_str = "نص";
     let arabic_str = "نص";
     eprintln!("source_str bytes: {:02x?}", source_str.as_bytes());
     eprintln!("arabic_str bytes: {:02x?}", arabic_str.as_bytes());

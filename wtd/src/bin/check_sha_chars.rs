@@ -3,7 +3,7 @@ fn main() {
     let lines: Vec<&str> = content.split('\n').collect();
     // Show chars for a function declaration line
     for (li, line) in lines.iter().enumerate() {
-        if line.contains("حالة_جديدة") || line.contains("Ù†Øµ") {
+        if line.contains("حالة_جديدة") || line.contains("نص") {
             eprintln!("Line {}: {}", li + 1, line);
             for (j, c) in line.chars().enumerate() {
                 if c as u32 > 127 {

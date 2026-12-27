@@ -824,13 +824,13 @@ fn real_main() {
                 }
 
                 Err(e) => {
-                    eprintln!("âŒ Failed to explain error: {}", e);
+                    eprintln!("❌ Failed to explain error: {}", e);
 
                     std::process::exit(1);
                 }
             }
         } else {
-            eprintln!("âŒ --explain requires an error code");
+            eprintln!("❌ --explain requires an error code");
 
             eprintln!("   Usage: shahin --explain E20001");
 
@@ -855,7 +855,7 @@ fn real_main() {
             }
 
             Err(e) => {
-                eprintln!("âŒ Failed to list errors: {}", e);
+                eprintln!("❌ Failed to list errors: {}", e);
 
                 std::process::exit(1);
             }
@@ -875,17 +875,17 @@ fn real_main() {
         let source = if let Some(path) = raw_args.iter().skip(1).find(|a| !a.starts_with("--")) {
             std::fs::read_to_string(path).unwrap_or_default()
         } else {
-            r#"Ø¯Ø§Ù„Ø© Ø±Ø¦ÙŠØ³ÙŠ() { Ø§Ø·Ø¨Ø¹("Ø³Ù„Ø§Ù…") }"#.to_string()
+            r#"دالة رئيسي() { اطبع("سلام") }"#.to_string()
         };
 
         if source.is_empty() {
-            eprintln!("âŒ Ù„Ø§ ÙŠÙˆØ¬Ø¯ ÙƒÙˆØ¯ Ù…ØµØ¯Ø± Ù„Ù„ØªØ¬Ù…ÙŠØ¹");
+            eprintln!("❌ لا يوجد كود مصدر للتجميع");
 
             std::process::exit(1);
         }
 
         eprint!(
-            "ðŸ” Ø¬Ø§Ø±ÙŠ Ø§Ø®ØªØ¨Ø§Ø± Determinism ({} ØªÙƒØ±Ø§Ø±)... ",
+            "🔍 جاري اختبار Determinism ({} تكرار)... ",
             iterations
         );
 
@@ -911,9 +911,9 @@ fn real_main() {
         }
 
         if all_equal {
-            println!("âœ… PASS");
+            println!("✅ PASS");
         } else {
-            println!("âŒ FAIL");
+            println!("❌ FAIL");
         }
 
         let fingerprint = shahin::compiler_fingerprint::collect_fingerprint();
@@ -928,7 +928,7 @@ fn real_main() {
         println!("{}", report.display());
 
         if std::fs::write("determinism.json", report.to_json()).is_ok() {
-            println!("âœ… ØªÙ… Ø­ÙØ¸ Ø§Ù„ØªÙ‚Ø±ÙŠØ± ÙÙŠ determinism.json");
+            println!("✅ تم حفظ التقرير في determinism.json");
         }
 
         return;
@@ -940,7 +940,7 @@ fn real_main() {
         let source = if let Some(path) = raw_args.iter().skip(1).find(|a| !a.starts_with("--")) {
             std::fs::read_to_string(path).unwrap_or_default()
         } else {
-            r#"Ø¯Ø§Ù„Ø© Ø±Ø¦ÙŠØ³ÙŠ() { Ø§Ø·Ø¨Ø¹("Ø³Ù„Ø§Ù…") }"#.to_string()
+            r#"دالة رئيسي() { اطبع("سلام") }"#.to_string()
         };
 
         let report = shahin::determinism::run_determinism_pipeline(&source);
@@ -954,7 +954,7 @@ fn real_main() {
         println!("{}", json);
 
         if std::fs::write("compiler_build.json", &json).is_ok() {
-            println!("âœ… ØªÙ… Ø­ÙØ¸ Ø¨ØµÙ…Ø© Ø§Ù„Ø¨Ù†Ø§Ø¡ ÙÙŠ compiler_build.json");
+            println!("✅ تم حفظ بصمة البناء في compiler_build.json");
         }
 
         return;
@@ -973,7 +973,7 @@ fn real_main() {
         let source = if let Some(path) = raw_args.iter().skip(1).find(|a| !a.starts_with("--")) {
             std::fs::read_to_string(path).unwrap_or_default()
         } else {
-            r#"Ø¯Ø§Ù„Ø© Ø±Ø¦ÙŠØ³ÙŠ() { Ø§Ø·Ø¨Ø¹("Ø³Ù„Ø§Ù…") }"#.to_string()
+            r#"دالة رئيسي() { اطبع("سلام") }"#.to_string()
         };
 
         let mut results = Vec::new();
@@ -987,7 +987,7 @@ fn real_main() {
 
             results.push(report);
 
-            eprint!("\rðŸ” Reproducibility check: {}/{}", i + 1, iterations);
+            eprint!("\r🔍 Reproducibility check: {}/{}", i + 1, iterations);
         }
 
         eprintln!();
@@ -1030,17 +1030,17 @@ fn real_main() {
 
         if reproducible {
             println!(
-                "âœ… ALL {} RUNS REPRODUCIBLE â€” Ø¬Ù…ÙŠØ¹ Ø§Ù„Ø­Ø³Ø§Ø¨Ø§Øª Ù…ØªÙ…Ø§Ø«Ù„Ø©",
+                "✅ ALL {} RUNS REPRODUCIBLE — جميع الحسابات متماثلة",
                 iterations
             );
         } else {
             println!(
-                "âŒ MISMATCHES FOUND ÙÙŠ {} ØªØ´ØºÙŠÙ„Ø§Øª",
+                "❌ MISMATCHES FOUND في {} تشغيلات",
                 mismatches.len()
             );
 
             for (run, stage) in &mismatches {
-                println!("   Run #{} â€” {} diff", run, stage);
+                println!("   Run #{} — {} diff", run, stage);
             }
         }
 
@@ -1055,7 +1055,7 @@ fn real_main() {
             "HOMEPATH",
         ];
 
-        println!("\nðŸ“‹ Environment snapshot for reproducibility:");
+        println!("\n📋 Environment snapshot for reproducibility:");
 
         for var in &env_vars {
             if let Ok(val) = std::env::var(var) {
@@ -1076,7 +1076,7 @@ fn real_main() {
         let json = serde_json::to_string_pretty(&fingerprint).unwrap_or_default();
 
         if std::fs::write("compiler_build.json", &json).is_ok() {
-            println!("âœ… ØªÙ… Ø­ÙØ¸ Ø¨ØµÙ…Ø© Ø§Ù„Ø¨Ù†Ø§Ø¡ ÙÙŠ compiler_build.json");
+            println!("✅ تم حفظ بصمة البناء في compiler_build.json");
         }
 
         return;
@@ -1101,7 +1101,7 @@ fn real_main() {
         );
 
         if shahin::quality_report::save_quality_report(&report, "quality_report.json").is_ok() {
-            println!("âœ… ØªÙ… Ø­ÙØ¸ Ø§Ù„ØªÙ‚Ø±ÙŠØ± ÙÙŠ quality_report.json");
+            println!("✅ تم حفظ التقرير في quality_report.json");
         }
 
         return;
@@ -1126,7 +1126,7 @@ fn real_main() {
         );
 
         if shahin::panic_audit::save_panic_audit(&report, "panic_audit.json").is_ok() {
-            println!("âœ… ØªÙ… Ø­ÙØ¸ Ø§Ù„ØªÙ‚Ø±ÙŠØ± ÙÙŠ panic_audit.json");
+            println!("✅ تم حفظ التقرير في panic_audit.json");
         }
 
         return;
@@ -1151,7 +1151,7 @@ fn real_main() {
         );
 
         if shahin::dead_code_audit::save_dead_code_report(&report, "dead_code_audit.json").is_ok() {
-            println!("âœ… ØªÙ… Ø­ÙØ¸ Ø§Ù„ØªÙ‚Ø±ÙŠØ± ÙÙŠ dead_code_audit.json");
+            println!("✅ تم حفظ التقرير في dead_code_audit.json");
         }
 
         return;
@@ -1176,7 +1176,7 @@ fn real_main() {
         );
 
         if shahin::unsafe_audit::save_unsafe_audit(&report, "unsafe_audit.json").is_ok() {
-            println!("âœ… ØªÙ… Ø­ÙØ¸ Ø§Ù„ØªÙ‚Ø±ÙŠØ± ÙÙŠ unsafe_audit.json");
+            println!("✅ تم حفظ التقرير في unsafe_audit.json");
         }
 
         return;
@@ -1190,7 +1190,7 @@ fn real_main() {
         println!("{}", html);
 
         if shahin::health_dashboard::save_dashboard("health_dashboard.html").is_ok() {
-            println!("âœ… ØªÙ… Ø­ÙØ¸ Ø§Ù„ØªÙ‚Ø±ÙŠØ± ÙÙŠ health_dashboard.html");
+            println!("✅ تم حفظ التقرير في health_dashboard.html");
         }
 
         return;
@@ -1438,13 +1438,13 @@ fn real_main() {
             buf
         } else {
             std::fs::read_to_string(&input).unwrap_or_else(|_| {
-                eprintln!("âŒ Cannot read file: {}", input);
+                eprintln!("❌ Cannot read file: {}", input);
 
                 std::process::exit(1);
             })
         };
 
-        println!("ðŸ” Running dual-pipeline comparison...");
+        println!("🔍 Running dual-pipeline comparison...");
 
         println!();
 
@@ -1496,11 +1496,11 @@ fn real_main() {
 
         content.unwrap_or_else(|| {
             eprintln!(
-                "âŒ Ù„Ù… ÙŠØªÙ… Ø§Ù„Ø¹Ø«ÙˆØ± Ø¹Ù„Ù‰ Ù…Ù„Ù Ø§Ù„Ø§Ø®ØªØ¨Ø§Ø±: {}",
+                "❌ لم يتم العثور على ملف الاختبار: {}",
                 args[1]
             );
 
-            eprintln!("   Ø§Ù„Ù…Ø³Ø§Ø±Ø§Øª Ø§Ù„ØªÙŠ ØªÙ… ØªØ¬Ø±Ø¨ØªÙ‡Ø§:");
+            eprintln!("   المسارات التي تم تجربتها:");
 
             for p in &test_paths {
                 eprintln!("     - {}", p);
@@ -1512,28 +1512,28 @@ fn real_main() {
         std::fs::read_to_string("test_structs.sha").unwrap_or_else(|_| {
             r#"
 
-            Ø§Ø·Ø¨Ø¹("--- Ø§Ø®ØªØ¨Ø§Ø± Ø§Ù„Ù‡ÙŠØ§ÙƒÙ„ ÙˆØ§Ù„Ø·Ø±Ù‚ (Ø§ÙØªØ±Ø§Ø¶ÙŠ) ---")
+            اطبع("--- اختبار الهياكل والطرق (افتراضي) ---")
 
-            Ù‡ÙŠÙƒÙ„ Ù†Ù‚Ø·Ø© { Ø³: Ø¹Ø¯Ø¯, Øµ: Ø¹Ø¯Ø¯ }
+            هيكل نقطة { س: عدد, ص: عدد }
 
-            Ø¯Ø§Ù„Ø© Ø§Ø¨Ø¯Ø£() {
+            دالة ابدأ() {
 
-                Ù…ØªØºÙŠØ± Ù† = Ù†Ù‚Ø·Ø© { Ø³: 1, Øµ: 2 }
+                متغير ن = نقطة { س: 1, ص: 2 }
 
-                Ø§Ø·Ø¨Ø¹(Ù†.Ø³)
+                اطبع(ن.س)
 
             }
 
-            Ø§Ø¨Ø¯Ø£()
+            ابدأ()
 
             "#
             .to_string()
         })
     };
 
-    // ===== ØªØ­Ù…ÙŠÙ„ Ø§Ù„Ù…ÙƒØªØ¨Ø© Ø§Ù„Ù‚ÙŠØ§Ø³ÙŠØ© =====
+    // ===== تحميل المكتبة القياسية =====
 
-    println!("ðŸ“š Ø¬Ø§Ø±ÙŠ ØªØ­Ù…ÙŠÙ„ Ø§Ù„Ù…ÙƒØªØ¨Ø© Ø§Ù„Ù‚ÙŠØ§Ø³ÙŠØ©...");
+    println!("📚 جاري تحميل المكتبة القياسية...");
 
     let source_file_arg = args.get(1).cloned();
 
@@ -1552,8 +1552,8 @@ fn real_main() {
 
     if !stdlib_result.loaded_files.is_empty() {
         println!(
-            "   âœ… ØªÙ… ØªØ­Ù…ÙŠÙ„: {}",
-            stdlib_result.loaded_files.join("ØŒ ")
+            "   ✅ تم تحميل: {}",
+            stdlib_result.loaded_files.join("، ")
         );
     }
 
@@ -1589,12 +1589,12 @@ fn real_main() {
         let path = std::path::Path::new(source_path);
 
         if !incremental.get_cache().needs_recompilation(path) {
-            println!("â­ï¸  Ù„Ù… ÙŠØªØºÙŠØ± Ø§Ù„Ù…Ù„ÙØŒ Ø§Ø³ØªØ®Ø¯Ù… Ø§Ù„Ù†Ø§ØªØ¬ Ø§Ù„Ù…Ø®Ø¨Ø£.");
+            println!("⏭️  لم يتغير الملف، استخدم الناتج المخبأ.");
 
             if let Some(artifact) = incremental.get_cache().get_compiled_artifact(path) {
                 if artifact.output_path.exists() {
                     println!(
-                        "âœ… Ø§Ù„Ù…Ù„Ù Ø§Ù„ØªÙ†ÙÙŠØ°ÙŠ Ù…ÙØ®Ø¨Ø£: {:?}",
+                        "✅ الملف التنفيذي مُخبأ: {:?}",
                         artifact.output_path
                     );
                 }
@@ -1610,21 +1610,21 @@ fn real_main() {
 
     println!("========================================");
 
-    println!("      Ù…ØªØ±Ø¬Ù… Ù„ØºØ© Ø´Ø§Ù‡ÙŠÙ† (Shahin Compiler)");
+    println!("      مترجم لغة شاهين (Shahin Compiler)");
 
     println!("========================================");
 
     println!();
 
-    println!("Ø§Ù„ÙƒÙˆØ¯ Ø§Ù„Ù…ØµØ¯Ø±:");
+    println!("الكود المصدر:");
 
     println!("{}", input);
 
     println!("---");
 
-    // Ø§Ù„ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ù†Ø­ÙˆÙŠ (Lexing + Parsing)
+    // التحليل النحوي (Lexing + Parsing)
 
-    println!("1ï¸âƒ£  Ø¬Ø§Ø±ÙŠ Ø§Ù„ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ù†Ø­ÙˆÙŠ...");
+    println!("1️⃣  جاري التحليل النحوي...");
 
     let parse_sw = Stopwatch::start();
 
@@ -1636,7 +1636,7 @@ fn real_main() {
         input.clone(),
         args.get(1)
             .cloned()
-            .unwrap_or_else(|| "[Ù…Ø¯Ø®Ù„]".to_string()),
+            .unwrap_or_else(|| "[مدخل]".to_string()),
     );
 
     let mut p = Parser::new(l, &mut session, FileId::from_u32(file_id as u32));
@@ -1701,7 +1701,7 @@ fn real_main() {
     }
 
     if session.diagnostics.has_errors() {
-        println!("âŒ ÙˆØ§Ø¬Ù‡ Ø§Ù„Ù…Ø­Ù„Ù„ Ø§Ù„Ù†Ø­ÙˆÙŠ Ø£Ø®Ø·Ø§Ø¡:");
+        println!("❌ واجه المحلل النحوي أخطاء:");
 
         let renderer = DiagnosticRenderer::new(session.diagnostics.clone());
 
@@ -1710,26 +1710,26 @@ fn real_main() {
         std::process::exit(1);
     }
 
-    println!("âœ… ØªÙ… Ø¨Ù†Ø§Ø¡ Ø´Ø¬Ø±Ø© Ø§Ù„Ù†Ø­Ùˆ (AST) Ø¨Ù†Ø¬Ø§Ø­!");
+    println!("✅ تم بناء شجرة النحو (AST) بنجاح!");
 
     println!(
-        "   Ø§Ù„Ø¬Ù…Ù„ Ø§Ù„Ù…ÙˆØ¬ÙˆØ¯Ø©: {}",
+        "   الجمل الموجودة: {}",
         program.statements.len()
     );
 
-    // Ø§Ù„ØªØ­Ù‚Ù‚ Ù…Ù† ØµØ­Ø© Ø§Ù„Ø´Ø¬Ø±Ø©
+    // التحقق من صحة الشجرة
 
     println!();
 
-    println!("2ï¸âƒ£  Ø¬Ø§Ø±ÙŠ Ø§Ù„ØªØ­Ù‚Ù‚ Ù…Ù† ØµØ­Ø© Ø§Ù„Ø´Ø¬Ø±Ø©...");
+    println!("2️⃣  جاري التحقق من صحة الشجرة...");
 
     let validate_sw = Stopwatch::start();
 
     match validate_ast(&program) {
-        Ok(_) => println!("âœ… Ø§Ù„Ø´Ø¬Ø±Ø© Ø³Ù„ÙŠÙ…Ø©!"),
+        Ok(_) => println!("✅ الشجرة سليمة!"),
 
         Err(errors) => {
-            println!("âŒ Ø£Ø®Ø·Ø§Ø¡ ÙÙŠ Ø§Ù„Ø´Ø¬Ø±Ø©:");
+            println!("❌ أخطاء في الشجرة:");
 
             for e in errors {
                 println!("  - {}", e);
@@ -1743,31 +1743,31 @@ fn real_main() {
 
     metrics.collect_from_program(&program);
 
-    // Ø¥Ø­ØµØ§Ø¦ÙŠØ§Øª Ø§Ù„Ø´Ø¬Ø±Ø©
+    // إحصائيات الشجرة
 
     let stats = ASTStats::analyze(&program);
 
     println!();
 
-    println!("ðŸ“Š Ø¥Ø­ØµØ§Ø¦ÙŠØ§Øª Ø§Ù„Ø´Ø¬Ø±Ø©:");
+    println!("📊 إحصائيات الشجرة:");
 
-    println!("   - Ø¹Ø¯Ø¯ Ø§Ù„Ø¬Ù…Ù„: {}", stats.statement_count);
+    println!("   - عدد الجمل: {}", stats.statement_count);
 
-    println!("   - Ø¹Ø¯Ø¯ Ø§Ù„ØªØ¹Ø¨ÙŠØ±Ø§Øª: {}", stats.expression_count);
+    println!("   - عدد التعبيرات: {}", stats.expression_count);
 
-    println!("   - Ø¹Ø¯Ø¯ Ø§Ù„Ø¯ÙˆØ§Ù„: {}", stats.function_count);
+    println!("   - عدد الدوال: {}", stats.function_count);
 
-    println!("   - Ø¹Ø¯Ø¯ Ø§Ù„Ù‡ÙŠØ§ÙƒÙ„: {}", stats.struct_count);
+    println!("   - عدد الهياكل: {}", stats.struct_count);
 
-    println!("   - Ø¹Ø¯Ø¯ Ø§Ù„Ù…ØªØºÙŠØ±Ø§Øª: {}", stats.variable_count);
+    println!("   - عدد المتغيرات: {}", stats.variable_count);
 
-    println!("   - Ø¹Ù…Ù‚ Ø§Ù„Ø´Ø¬Ø±Ø©: {}", stats.depth);
+    println!("   - عمق الشجرة: {}", stats.depth);
 
-    // ØªØ­ÙˆÙŠÙ„ Ø¥Ù„Ù‰ JSON
+    // تحويل إلى JSON
 
     println!();
 
-    println!("3ï¸âƒ£  ØªÙ…Ø«ÙŠÙ„ Ø§Ù„Ø´Ø¬Ø±Ø© Ø¨ØµÙŠØºØ© JSON:");
+    println!("3️⃣  تمثيل الشجرة بصيغة JSON:");
 
     let json = program_to_json(&program);
 
@@ -1784,11 +1784,11 @@ fn real_main() {
     }
 
 
-    // ØªØ­ÙˆÙŠÙ„ Ø§Ù„Ø´Ø¬Ø±Ø© Ø¥Ù„Ù‰ Ø§Ù„Ø´ÙƒÙ„ Ø§Ù„Ù…ÙˆØ­Ø¯ (Normalization)
+    // تحويل الشجرة إلى الشكل الموحد (Normalization)
 
     println!();
 
-    println!("3.5ï¸âƒ£ Ø¬Ø§Ø±ÙŠ ØªÙˆØ­ÙŠØ¯ Ø´ÙƒÙ„ Ø§Ù„Ø´Ø¬Ø±Ø© (Normalization)...");
+    println!("3.5️⃣ جاري توحيد شكل الشجرة (Normalization)...");
 
     let norm_sw = Stopwatch::start();
 
@@ -1796,14 +1796,14 @@ fn real_main() {
 
     metrics.timers.normalization_ms = norm_sw.elapsed_ms();
 
-    println!("âœ… ØªÙ… ØªÙˆØ­ÙŠØ¯ Ø§Ù„Ø´Ø¬Ø±Ø© Ø¨Ù†Ø¬Ø§Ø­!");
+    println!("✅ تم توحيد الشجرة بنجاح!");
 
     // Arena AST path (experimental)
 
     if use_arena {
         println!();
 
-        println!("ðŸ”„ Ø¬Ø§Ø±ÙŠ ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ø´Ø¬Ø±Ø© Ø¨Ù†Ø¸Ø§Ù… Arena (ØªØ¬Ø±ÙŠØ¨ÙŠ)...");
+        println!("🔄 جاري تحليل الشجرة بنظام Arena (تجريبي)...");
 
         let arena_sw = Stopwatch::start();
 
@@ -1873,9 +1873,9 @@ fn real_main() {
             &CliSpanResolver(&span_source_manager),
         );
 
-        // C2.5-B: Shadow mode â€” run new Type Engine BEFORE pool moves to SemanticArena
+        // C2.5-B: Shadow mode — run new Type Engine BEFORE pool moves to SemanticArena
 
-        println!("ðŸ”„ Ø¬Ø§Ø±ÙŠ ØªØ´ØºÙŠÙ„ Type Engine Ø§Ù„Ø¬Ø¯ÙŠØ¯ (Shadow Mode)...");
+        println!("🔄 جاري تشغيل Type Engine الجديد (Shadow Mode)...");
 
         let mut shadow_registry =
             shahin::type_inference::trait_registry::build_std_trait_registry();
@@ -1884,7 +1884,7 @@ fn real_main() {
             shahin::shadow_mode::run_shadow(&arena, root, &session.interner, &mut shadow_registry);
 
         println!(
-            "   âœ… Type Engine Ø§Ù„Ø¬Ø¯ÙŠØ¯ Ø£ÙƒÙ…Ù„: {} Ø­Ù‚Ø§Ø¦Ù‚",
+            "   ✅ Type Engine الجديد أكمل: {} حقائق",
             shadow_result.new_facts.len()
         );
 
@@ -1953,9 +1953,9 @@ fn real_main() {
         };
 
         if sema.valid {
-            println!("âœ… Ø§Ù„ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ø¯Ù„Ø§Ù„ÙŠ (Arena) Ù†Ø§Ø¬Ø­!");
+            println!("✅ التحليل الدلالي (Arena) ناجح!");
         } else {
-            println!("âŒ Ø£Ø®Ø·Ø§Ø¡ Ø§Ù„ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ø¯Ù„Ø§Ù„ÙŠ (Arena):");
+            println!("❌ أخطاء التحليل الدلالي (Arena):");
 
             for d in &sema.diagnostics {
                 // M3 (D-3): the arena diagnostic carries the node it is about.
@@ -1993,14 +1993,14 @@ fn real_main() {
             }
 
             if !use_force {
-                println!("âš ï¸  Ø§Ø³ØªØ®Ø¯Ù… --force Ù„ØªØ¬Ø§Ù‡Ù„ Ø£Ø®Ø·Ø§Ø¡ Arena ÙˆØ§Ù„Ø§Ø³ØªÙ…Ø±Ø§Ø±");
+                println!("⚠️  استخدم --force لتجاهل أخطاء Arena والاستمرار");
 
                 std::process::exit(1);
             }
         }
 
         println!(
-            "   Ø§Ù„Ù†Ø·Ø§Ù‚Ø§Øª: {}, Ø§Ù„ØªØµØ±ÙŠØ­Ø§Øª: {}, Ø§Ù„Ø£Ù†ÙˆØ§Ø¹: {}",
+            "   النطاقات: {}, التصريحات: {}, الأنواع: {}",
             sema.scopes.len(),
             sema.declarations.len(),
             sema.types.len()
@@ -2010,7 +2010,7 @@ fn real_main() {
 
         println!();
 
-        println!("ðŸ”„ Ø¬Ø§Ø±ÙŠ ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ù…Ù„ÙƒÙŠØ© (Ownership Phase)...");
+        println!("🔄 جاري تحليل الملكية (Ownership Phase)...");
 
         let mut ownership = crate::ownership_pass::OwnershipPass::new();
 
@@ -2018,7 +2018,7 @@ fn real_main() {
 
         ownership.set_type_props(sema.type_prop_map.clone());
 
-        // Feed nodeâ†’type_id mapping for variable type resolution
+        // Feed node→type_id mapping for variable type resolution
 
         let node_type_ids: std::collections::HashMap<_, _> = sema
             .iter_node_type_ids()
@@ -2037,7 +2037,7 @@ fn real_main() {
         // or it refuses a later read of a field that still owns its array.
         ownership.set_deep_duplicated_field_reads(sema.deep_duplicated_field_read_nodes(&arena));
 
-        // Build symbolâ†’string mapping for debug messages
+        // Build symbol→string mapping for debug messages
 
         let mut symbol_strings: std::collections::HashMap<SymbolId, String> =
             std::collections::HashMap::new();
@@ -2078,9 +2078,9 @@ fn real_main() {
         );
 
         if ownership.valid() {
-            println!("âœ… ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ù…Ù„ÙƒÙŠØ© Ù†Ø§Ø¬Ø­!");
+            println!("✅ تحليل الملكية ناجح!");
         } else {
-            println!("âš ï¸  Ù†ØªØ§Ø¦Ø¬ ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ù…Ù„ÙƒÙŠØ©:");
+            println!("⚠️  نتائج تحليل الملكية:");
 
             for d in ownership.diagnostics() {
                 // SH-UNIFICATION-01 phase 4 / #117: render the ownership
@@ -2121,11 +2121,11 @@ fn real_main() {
             std::process::exit(1);
         }
 
-        // Arena AST â†’ MIR (Phase 5)
+        // Arena AST → MIR (Phase 5)
 
         println!();
 
-        println!("ðŸ”„ Ø¬Ø§Ø±ÙŠ ØªØ­ÙˆÙŠÙ„ Arena AST Ø¥Ù„Ù‰ MIR...");
+        println!("🔄 جاري تحويل Arena AST إلى MIR...");
 
         let arena_to_mir_sw = Stopwatch::start();
 
@@ -2142,11 +2142,11 @@ fn real_main() {
 
         if arena_mir_errors.is_empty() {
             println!(
-                "âœ… ØªÙ… ØªÙˆÙ„ÙŠØ¯ {} Ø¯Ø§Ù„Ø© MIR Ù…Ù† Arena",
+                "✅ تم توليد {} دالة MIR من Arena",
                 arena_mir_functions.len()
             );
         } else {
-            println!("âŒ Ø£Ø®Ø·Ø§Ø¡ ÙÙŠ ØªØ­ÙˆÙŠÙ„ Arena AST Ø¥Ù„Ù‰ MIR:");
+            println!("❌ أخطاء في تحويل Arena AST إلى MIR:");
 
             for e in &arena_mir_errors {
                 println!("  - {}", e);
@@ -2163,7 +2163,7 @@ fn real_main() {
 
         println!();
 
-        println!("ðŸ“Š MIR Summary (JSON):");
+        println!("📊 MIR Summary (JSON):");
 
         for func in &arena_mir_functions {
             println!("{}", func.to_json());
@@ -2178,7 +2178,7 @@ fn real_main() {
         if !mir_errors.is_empty() {
             println!();
 
-            println!("âŒ Ø£Ø®Ø·Ø§Ø¡ ÙÙŠ MIR:");
+            println!("❌ أخطاء في MIR:");
 
             for e in &mir_errors {
                 println!("  - {}", e);
@@ -2187,7 +2187,7 @@ fn real_main() {
             std::process::exit(1);
         }
 
-        println!("âœ… ØªÙ… ØªÙˆÙ„ÙŠØ¯ {} Ø¯Ø§Ù„Ø© MIR", mir_functions.len());
+        println!("✅ تم توليد {} دالة MIR", mir_functions.len());
 
         // AO-ARENA-DUMP-AFTER-NOOP-01 (follow-up): `--dump-before` is the MIR as
         // lowering handed it to the pipeline, so it has to be written HERE —
@@ -2345,7 +2345,7 @@ fn real_main() {
 
             if !result.valid && !result.errors.is_empty() {
                 println!(
-                    "  âŒ MIR Validation Failed: {} ({} Ø®Ø·Ø£)",
+                    "  ❌ MIR Validation Failed: {} ({} خطأ)",
                     name,
                     result.errors.len()
                 );
@@ -2358,16 +2358,16 @@ fn real_main() {
             }
 
             if !result.warnings.is_empty() {
-                println!("      {} ØªØ­Ø°ÙŠØ±: {}", name, result.warnings.len());
+                println!("      {} تحذير: {}", name, result.warnings.len());
 
                 for w in &result.warnings {
-                    println!("      - ØªØ­Ø°ÙŠØ±: {}", w);
+                    println!("      - تحذير: {}", w);
                 }
             }
         }
 
         if has_validation_errors && !use_force {
-            eprintln!("âŒ ÙØ´Ù„Øª Ø¹Ù…Ù„ÙŠØ© Ø§Ù„ØªØ­Ù‚Ù‚ Ù…Ù† ØµØ­Ø© MIR. ØªÙ… Ø¥ÙŠÙ‚Ø§Ù Ø§Ù„ØªØ¬Ù…ÙŠØ¹.");
+            eprintln!("❌ فشلت عملية التحقق من صحة MIR. تم إيقاف التجميع.");
 
             std::process::exit(1);
         }
@@ -2378,7 +2378,7 @@ fn real_main() {
             println!();
 
             println!(
-                "ðŸ” Ø¬Ø§Ø±ÙŠ Ø§Ù„ØªØ­Ù‚Ù‚ Ù…ØªØ¹Ø¯Ø¯ Ø§Ù„Ù…Ø³ØªÙˆÙŠØ§Øª (MIR Verification)..."
+                "🔍 جاري التحقق متعدد المستويات (MIR Verification)..."
             );
 
             let v_results =
@@ -2395,7 +2395,7 @@ fn real_main() {
             }
 
             if has_failure && !use_force {
-                eprintln!("âŒ ÙØ´Ù„ Ø§Ù„ØªØ­Ù‚Ù‚ Ù…Ù† MIR. Ø§Ø³ØªØ®Ø¯Ù… --force Ù„Ù„ØªØ¬Ø§Ù‡Ù„.");
+                eprintln!("❌ فشل التحقق من MIR. استخدم --force للتجاهل.");
 
                 std::process::exit(1);
             }
@@ -2418,7 +2418,7 @@ fn real_main() {
 
             if use_force {
                 println!(
-                    "  ðŸ“Š CFG {}: {}/{} reachable, {} loops, max depth {}",
+                    "  📊 CFG {}: {}/{} reachable, {} loops, max depth {}",
                     name,
                     reachable,
                     total,
@@ -2427,7 +2427,7 @@ fn real_main() {
                 );
 
                 if dead > 0 {
-                    println!("    âš ï¸  {} blocks dead", dead);
+                    println!("    ⚠️  {} blocks dead", dead);
                 }
             }
         }
@@ -2444,7 +2444,7 @@ fn real_main() {
 
         println!();
 
-        println!("ðŸ“Š Ø¬Ø§Ø±ÙŠ ØªØ´ØºÙŠÙ„ Pass Manager (Arena)...");
+        println!("📊 جاري تشغيل Pass Manager (Arena)...");
 
         {
             let mut pass_mgr = pass_manager::PassManager::new(mir_functions.len());
@@ -2480,7 +2480,7 @@ fn real_main() {
             let pre_val = pass_mgr.run_pass("mir-validate", &mut pm_ctx);
 
             if !pre_val.success && !use_force {
-                eprintln!("âŒ ÙØ´Ù„Øª Ø¹Ù…Ù„ÙŠØ© Ø§Ù„ØªØ­Ù‚Ù‚ Ù…Ù† ØµØ­Ø© MIR.");
+                eprintln!("❌ فشلت عملية التحقق من صحة MIR.");
 
                 for e in &pre_val.errors {
                     eprintln!("  - {}", e);
@@ -2544,7 +2544,7 @@ fn real_main() {
             let post_val = pass_mgr.run_pass("mir-validate", &mut pm_ctx);
 
             if !post_val.success && !use_force {
-                eprintln!("âŒ ÙØ´Ù„ Ø§Ù„ØªØ­Ù‚Ù‚ Ù…Ù† ØµØ­Ø© MIR Ø¨Ø¹Ø¯ Ø§Ù„ØªØ­Ø³ÙŠÙ†.");
+                eprintln!("❌ فشل التحقق من صحة MIR بعد التحسين.");
 
                 for e in &post_val.errors {
                     eprintln!("  - {}", e);
@@ -2571,7 +2571,7 @@ fn real_main() {
                         let name = func.name.as_deref().unwrap_or("<unknown>");
 
                         println!(
-                            "  ðŸ“Š CFG {}: {}/{} reachable, {} loops",
+                            "  📊 CFG {}: {}/{} reachable, {} loops",
                             name,
                             cfg.reachable.len(),
                             func.blocks.len(),
@@ -2608,7 +2608,7 @@ fn real_main() {
 
         println!();
 
-        println!("4cï¸âƒ£ Ø¬Ø§Ø±ÙŠ ØªØ­ÙˆÙŠÙ„ MIR Ø¥Ù„Ù‰ LLVM IR...");
+        println!("4c️⃣ جاري تحويل MIR إلى LLVM IR...");
         // [MANDATE] Arena borrow-conflict check (fail-closed) — before gate
         {
             use crate::borrow_check::ArenaBorrowConflictResult;
@@ -2848,7 +2848,7 @@ fn real_main() {
             return;
         }
 
-        println!("4cï¸âƒ£ Ø¬Ø§Ø±ÙŠ ØªØ­ÙˆÙŠÙ„ MIR Ø¥Ù„Ù‰ LLVM IR...");
+        println!("4c️⃣ جاري تحويل MIR إلى LLVM IR...");
 
         let mir_to_ir_sw = Stopwatch::start();
 
@@ -2869,7 +2869,7 @@ fn real_main() {
 
         println!();
 
-        println!("5ï¸âƒ£  Ø¬Ø§Ø±ÙŠ ØªÙˆÙ„ÙŠØ¯ ÙƒÙˆØ¯ LLVM IR (Ø¨Ø§Ø³ØªØ®Ø¯Ø§Ù… MIR)...");
+        println!("5️⃣  جاري توليد كود LLVM IR (باستخدام MIR)...");
 
         let ir_code = mir_ir;
 
@@ -2884,7 +2884,7 @@ fn real_main() {
 
         println!();
 
-        println!("6ï¸âƒ£  Ø¬Ø§Ø±ÙŠ ØªØ¬Ù…ÙŠØ¹ Ø§Ù„Ø¨Ø±Ù†Ø§Ù…Ø¬...");
+        println!("6️⃣  جاري تجميع البرنامج...");
 
         let exe_path = "output.exe";
 
@@ -2900,11 +2900,11 @@ fn real_main() {
             Ok(_) => {
                 metrics.timers.llvm_compile_ms = compile_sw.elapsed_ms();
 
-                println!("âœ… ØªÙ… ØªØ¬Ù…ÙŠØ¹ Ø§Ù„Ù…Ù„Ù Ø§Ù„ØªÙ†ÙÙŠØ°ÙŠ Ø¨Ù†Ø¬Ø§Ø­!");
+                println!("✅ تم تجميع الملف التنفيذي بنجاح!");
 
                 println!();
 
-                println!("ðŸ“º Ù…Ø®Ø±Ø¬Ø§Øª Ø§Ù„Ø¨Ø±Ù†Ø§Ù…Ø¬:");
+                println!("📺 مخرجات البرنامج:");
 
                 println!("==================");
 
@@ -2914,7 +2914,7 @@ fn real_main() {
                     }
 
                     Err(e) => {
-                        println!("âŒ Ø®Ø·Ø£ ÙÙŠ Ø§Ù„ØªØ´ØºÙŠÙ„: {}", e);
+                        println!("❌ خطأ في التشغيل: {}", e);
 
                         std::process::exit(1);
                     }
@@ -2926,7 +2926,7 @@ fn real_main() {
             Err(e) => {
                 metrics.timers.llvm_compile_ms = compile_sw.elapsed_ms();
 
-                println!("âŒ Ø®Ø·Ø£ ÙÙŠ Ø§Ù„ØªØ¬Ù…ÙŠØ¹: {}", e);
+                println!("❌ خطأ في التجميع: {}", e);
 
                 std::process::exit(1);
             }
@@ -2946,7 +2946,7 @@ fn real_main() {
 
         println!("========================================");
 
-        println!("         Ø§ÙƒØªÙ…Ù„ Ø§Ù„ØªØ­Ù„ÙŠÙ„ Ø¨Ù†Ø¬Ø§Ø­!");
+        println!("         اكتمل التحليل بنجاح!");
 
         println!("========================================");
 
@@ -2955,11 +2955,11 @@ fn real_main() {
         return;
     }
 
-    // Ø§Ù„ØªØ­Ù‚Ù‚ Ø§Ù„Ø¯Ù„Ø§Ù„ÙŠ (Semantic Analysis) â€” old path
+    // التحقق الدلالي (Semantic Analysis) — old path
 
     println!();
 
-    println!("4ï¸âƒ£  Ø¬Ø§Ø±ÙŠ Ø§Ù„ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ø¯Ù„Ø§Ù„ÙŠ (Type Checking + Scopes)...");
+    println!("4️⃣  جاري التحليل الدلالي (Type Checking + Scopes)...");
 
     let sema_sw = Stopwatch::start();
 
@@ -3028,7 +3028,7 @@ fn real_main() {
     if session.diagnostics.has_errors() {
         println!();
 
-        println!("âŒ Ø£Ø®Ø·Ø§Ø¡ Ø§Ù„ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ø¯Ù„Ø§Ù„ÙŠ:");
+        println!("❌ أخطاء التحليل الدلالي:");
 
         let renderer = DiagnosticRenderer::new(session.diagnostics.clone());
 
@@ -3044,14 +3044,14 @@ fn real_main() {
             std::process::exit(1);
         }
     } else {
-        println!("âœ… Ø§Ù„ÙƒÙˆØ¯ Ø³Ù„ÙŠÙ… Ø¯Ù„Ø§Ù„ÙŠØ§Ù‹!");
+        println!("✅ الكود سليم دلالياً!");
     }
 
-    // ØªØ­ÙˆÙŠÙ„ AST Ø¥Ù„Ù‰ MIR (Mid-level Intermediate Representation)
+    // تحويل AST إلى MIR (Mid-level Intermediate Representation)
 
     println!();
 
-    println!("4bï¸âƒ£ Ø¬Ø§Ø±ÙŠ ØªØ­ÙˆÙŠÙ„ AST Ø¥Ù„Ù‰ MIR...");
+    println!("4b️⃣ جاري تحويل AST إلى MIR...");
 
     // Build transitional views from SemanticArena (production path)
 
@@ -3146,7 +3146,7 @@ fn real_main() {
         diag.file_id = Some(file_id);
     }
 
-    println!("âœ… ØªÙ… ØªÙˆÙ„ÙŠØ¯ {} Ø¯Ø§Ù„Ø© MIR", mir_functions.len());
+    println!("✅ تم توليد {} دالة MIR", mir_functions.len());
 
     // Check for MIR/NLL errors
 
@@ -3167,7 +3167,7 @@ fn real_main() {
     if session.diagnostics.has_errors() {
         println!();
 
-        println!("âŒ Ø£Ø®Ø·Ø§Ø¡ ÙÙŠ MIR/NLL:");
+        println!("❌ أخطاء في MIR/NLL:");
 
         let renderer = DiagnosticRenderer::new(session.diagnostics.clone());
 
@@ -3186,7 +3186,7 @@ fn real_main() {
 
     println!();
 
-    println!("ðŸ“Š Ø¬Ø§Ø±ÙŠ ØªØ´ØºÙŠÙ„ Pass Manager...");
+    println!("📊 جاري تشغيل Pass Manager...");
 
     {
         let mut pass_mgr = pass_manager::PassManager::new(mir_functions.len());
@@ -3229,7 +3229,7 @@ fn real_main() {
 
         if !pre_val.success && !use_force {
             for e in &pre_val.errors {
-                eprintln!("  âš  ØªØ­Ø°ÙŠØ± Ø¨Ø¹Ø¯ canonicalize: {}", e);
+                eprintln!("  ⚠ تحذير بعد canonicalize: {}", e);
             }
         }
 
@@ -3291,7 +3291,7 @@ fn real_main() {
 
         if !post_val.success && !use_force {
             for e in &post_val.errors {
-                eprintln!("  âš  ØªØ­Ø°ÙŠØ± Ø¨Ø¹Ø¯ optimizations: {}", e);
+                eprintln!("  ⚠ تحذير بعد optimizations: {}", e);
             }
         }
 
@@ -3313,7 +3313,7 @@ fn real_main() {
                     let name = func.name.as_deref().unwrap_or("<unknown>");
 
                     println!(
-                        "  ðŸ“Š CFG {}: {}/{} reachable, {} loops",
+                        "  📊 CFG {}: {}/{} reachable, {} loops",
                         name,
                         cfg.reachable.len(),
                         func.blocks.len(),
@@ -3322,14 +3322,14 @@ fn real_main() {
                 }
             }
         }
-    } // pm_ctx and pass_mgr dropped here â€” mir_functions released
+    } // pm_ctx and pass_mgr dropped here — mir_functions released
 
     // Multi-level MIR verification
 
     if let Some(levels) = &verify_level {
         println!();
 
-        println!("ðŸ” Ø¬Ø§Ø±ÙŠ Ø§Ù„ØªØ­Ù‚Ù‚ Ù…ØªØ¹Ø¯Ø¯ Ø§Ù„Ù…Ø³ØªÙˆÙŠØ§Øª (MIR Verification)...");
+        println!("🔍 جاري التحقق متعدد المستويات (MIR Verification)...");
 
         let v_results = shahin::verifier::validate_all_at_levels(mir_functions.as_slice(), levels);
 
@@ -3344,17 +3344,17 @@ fn real_main() {
         }
 
         if has_failure && !use_force {
-            eprintln!("âŒ ÙØ´Ù„ Ø§Ù„ØªØ­Ù‚Ù‚ Ù…Ù† MIR. Ø§Ø³ØªØ®Ø¯Ù… --force Ù„Ù„ØªØ¬Ø§Ù‡Ù„.");
+            eprintln!("❌ فشل التحقق من MIR. استخدم --force للتجاهل.");
 
             std::process::exit(1);
         }
     }
 
-    // ØªØ­ÙˆÙŠÙ„ MIR Ø¥Ù„Ù‰ IR
+    // تحويل MIR إلى IR
 
     println!();
 
-    println!("4cï¸âƒ£ Ø¬Ø§Ø±ÙŠ ØªØ­ÙˆÙŠÙ„ MIR Ø¥Ù„Ù‰ LLVM IR...");
+    println!("4c️⃣ جاري تحويل MIR إلى LLVM IR...");
     // TEST-ONLY: CLI non-vacuity fault injection for
     // `tests/cli_drop_loss_injection.rs`. Compiled in all profiles so the test
     // runs in release too; inert unless `SHAHIN_INJECT_DROP_LOSS` is set.
@@ -3582,7 +3582,7 @@ fn real_main() {
         println!("[STOP-AFTER mir] stopping before LLVM IR generation");
         return;
     }
-    println!("4cï¸âƒ£ Ø¬Ø§Ø±ÙŠ ØªØ­ÙˆÙŠÙ„ MIR Ø¥Ù„Ù‰ LLVM IR...");
+    println!("4c️⃣ جاري تحويل MIR إلى LLVM IR...");
 
     let mir_to_ir_sw = Stopwatch::start();
 
@@ -3601,13 +3601,13 @@ fn real_main() {
 
     metrics.timers.mir_to_ir_ms = mir_to_ir_sw.elapsed_ms();
 
-    // Ø§Ø³ØªØ®Ø¯Ø§Ù… MIRâ†’IR Ù„Ù„ØªØ¬Ù…ÙŠØ¹ (Ø¨Ø¯ÙŠÙ„ Ø¹Ù† qamar)
+    // استخدام MIR→IR للتجميع (بديل عن qamar)
 
     println!();
 
-    println!("5ï¸âƒ£  Ø¬Ø§Ø±ÙŠ ØªÙˆÙ„ÙŠØ¯ ÙƒÙˆØ¯ LLVM IR (Ø¨Ø§Ø³ØªØ®Ø¯Ø§Ù… MIR)...");
+    println!("5️⃣  جاري توليد كود LLVM IR (باستخدام MIR)...");
 
-    // Ø§Ø³ØªØ®Ø¯Ø§Ù… MIR IR Ø§Ù„Ø¬Ø¯ÙŠØ¯ Ø¨Ø¯Ù„Ø§Ù‹ Ù…Ù† qamar
+    // استخدام MIR IR الجديد بدلاً من qamar
 
     let ir_code = mir_ir;
 
@@ -3626,13 +3626,13 @@ fn real_main() {
 
 
 
-    // ØªØ¬Ù…ÙŠØ¹ ÙˆØªØ´ØºÙŠÙ„ Ø§Ù„Ø¨Ø±Ù†Ø§Ù…Ø¬
+    // تجميع وتشغيل البرنامج
 
     println!();
 
-    println!("6ï¸âƒ£  Ø¬Ø§Ø±ÙŠ ØªØ¬Ù…ÙŠØ¹ Ø§Ù„Ø¨Ø±Ù†Ø§Ù…Ø¬...");
+    println!("6️⃣  جاري تجميع البرنامج...");
 
-    // ØªØ¬Ù…ÙŠØ¹ Ø§Ù„Ù€ IR Ø¥Ù„Ù‰ Ù…Ù„Ù ØªÙ†ÙÙŠØ°ÙŠ
+    // تجميع الـ IR إلى ملف تنفيذي
 
     let exe_path = "output.exe";
 
@@ -3642,13 +3642,13 @@ fn real_main() {
         Ok(_) => {
             metrics.timers.llvm_compile_ms = compile_sw.elapsed_ms();
 
-            println!("âœ… ØªÙ… ØªØ¬Ù…ÙŠØ¹ Ø§Ù„Ù…Ù„Ù Ø§Ù„ØªÙ†ÙÙŠØ°ÙŠ Ø¨Ù†Ø¬Ø§Ø­!");
+            println!("✅ تم تجميع الملف التنفيذي بنجاح!");
 
-            // ØªØ´ØºÙŠÙ„ Ø§Ù„Ø¨Ø±Ù†Ø§Ù…Ø¬
+            // تشغيل البرنامج
 
             println!();
 
-            println!("ðŸ“º Ù…Ø®Ø±Ø¬Ø§Øª Ø§Ù„Ø¨Ø±Ù†Ø§Ù…Ø¬:");
+            println!("📺 مخرجات البرنامج:");
 
             println!("==================");
 
@@ -3658,7 +3658,7 @@ fn real_main() {
                 }
 
                 Err(e) => {
-                    println!("âŒ Ø®Ø·Ø£ ÙÙŠ Ø§Ù„ØªØ´ØºÙŠÙ„: {}", e);
+                    println!("❌ خطأ في التشغيل: {}", e);
 
                     std::process::exit(1);
                 }
@@ -3670,7 +3670,7 @@ fn real_main() {
         Err(e) => {
             metrics.timers.llvm_compile_ms = compile_sw.elapsed_ms();
 
-            println!("âŒ Ø®Ø·Ø£ ÙÙŠ Ø§Ù„ØªØ¬Ù…ÙŠØ¹: {}", e);
+            println!("❌ خطأ في التجميع: {}", e);
 
             std::process::exit(1);
         }
@@ -3712,7 +3712,7 @@ fn real_main() {
 
     println!("========================================");
 
-    println!("         Ø§ÙƒØªÙ…Ù„ Ø§Ù„ØªØ­Ù„ÙŠÙ„ Ø¨Ù†Ø¬Ø§Ø­!");
+    println!("         اكتمل التحليل بنجاح!");
 
     println!("========================================");
 
