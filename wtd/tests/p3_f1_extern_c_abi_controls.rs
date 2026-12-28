@@ -1,3 +1,4 @@
+#![cfg(target_os = "windows")]
 //! P3/F1 — C-bound `خارجي` ABI controls.
 //! Frozen preregistration: docs/compiler/AO-P3-F1-EXTERN-C-ABI-PREREG-01.md.
 //!

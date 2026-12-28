@@ -622,8 +622,20 @@ fn llc_path() -> PathBuf {
     candidates.push(root.join(DIR));
     candidates.push(root.join(DIR).join(DIR));
     for base in candidates {
-        let llc = base.join("bin").join("llc.exe");
+        #[cfg(target_os = "windows")]
+        let name = "llc.exe";
+        #[cfg(not(target_os = "windows"))]
+        let name = "llc";
+        let llc = base.join("bin").join(name);
         if llc.is_file() {
+            return llc;
+        }
+    }
+    // Fall back to a system llc on PATH (Linux/POSIX).
+    #[cfg(not(target_os = "windows"))]
+    {
+        let llc = PathBuf::from("llc");
+        if std::process::Command::new(&llc).arg("--version").output().is_ok() {
             return llc;
         }
     }

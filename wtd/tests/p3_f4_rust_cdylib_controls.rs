@@ -1,3 +1,4 @@
+#![cfg(target_os = "windows")]
 //! P3/F4 — Rust `cdylib` interop controls.
 //! Frozen preregistration: docs/compiler/AO-P3-F4-RUST-CDYLIB-INTEROP-PREREG-01.md.
 //!
@@ -50,7 +51,7 @@ fn build_rust_lib(dir: &Path, name: &str, rust_src: &str) -> () {
     fs::write(
         src_dir.join("Cargo.toml"),
         format!(
-            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\ncrate-type = [\"cdylib\"]\n\n[dependencies]\n"
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n\n[lib]\ncrate-type = [\"cdylib\"]\n\n[dependencies]\n"
         ),
     )
     .expect("write Cargo.toml");
@@ -58,6 +59,9 @@ fn build_rust_lib(dir: &Path, name: &str, rust_src: &str) -> () {
 
     let mut cmd = Command::new("cargo");
     cmd.arg("build").arg("--release").current_dir(&src_dir);
+    // Build for the host target so the output lands in target/release,
+    // independent of CARGO_BUILD_TARGET set by the vcenv.
+    cmd.env_remove("CARGO_BUILD_TARGET");
     let out = cmd.output().expect("cargo build");
     assert!(
         out.status.success(),

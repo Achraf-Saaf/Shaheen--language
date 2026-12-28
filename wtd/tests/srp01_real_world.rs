@@ -524,6 +524,7 @@ fn generic_identity_legacy_runtime_executes() {
 }
 
 #[test]
+#[cfg(target_os = "windows")]
 fn arena_generic_identity_with_concrete_copy_type_passes_drop_gate() {
     let _guard = RUNTIME_LOCK.lock().expect("runtime lock");
     let output = run_local_runtime(

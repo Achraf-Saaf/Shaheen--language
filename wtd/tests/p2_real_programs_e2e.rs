@@ -37,7 +37,12 @@ fn run_sha_program(name: &str, source: &str, extra_args: &[&str], use_arena: boo
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
     if !extra_args.is_empty() {
-        let exe_path = dir.path().join("output.exe");
+        let exe_path = if cfg!(target_os = "windows") {
+            dir.path().join("output.exe")
+        } else {
+            let p = dir.path().join("output");
+            if p.exists() { p } else { dir.path().join("output.exe") }
+        };
         if exe_path.exists() {
             let run = Command::new(&exe_path)
                 .args(extra_args)
@@ -229,7 +234,7 @@ fn p2_05_os_cwd_and_utf8_env() {
         "p2_05_os_cwd_and_utf8_env",
         src,
         &[],
-        &["Windows", "CWD_OK", "قيمة_عربية", "ENV_REMOVED_OK"],
+        &[if cfg!(target_os = "windows") { "Windows" } else { "Linux" }, "CWD_OK", "قيمة_عربية", "ENV_REMOVED_OK"],
     );
 }
 

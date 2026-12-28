@@ -1,3 +1,4 @@
+#![cfg(target_os = "windows")]
 //! Integer-width audit controls (P3).
 //!
 //! These controls pin the LLVM IR width conversions that the earlier G4/F1

@@ -3828,7 +3828,29 @@ int64_t shahin_argc(void) {
     LocalFree(argv);
     return (int64_t)argc;
 #else
-    return 0;
+    /* POSIX: read /proc/self/cmdline (Linux) which is NUL-separated.
+       Note: proc files report size 0, so read in a loop until EOF. */
+    FILE* f = fopen("/proc/self/cmdline", "rb");
+    if (!f) return 0;
+    int64_t count = 0;
+    int prev_nul = 1;
+    int c;
+    while ((c = fgetc(f)) != EOF) {
+        if (c == 0) {
+            if (!prev_nul) count++;
+            prev_nul = 1;
+        } else {
+            prev_nul = 0;
+        }
+    }
+    if (!prev_nul) count++;
+    fclose(f);
+    if (count == 0) {
+        /* Fallback: use argc from a global? Use argv-based count via sysconf? 
+           On non-Linux POSIX, fall back to 1. */
+        return 1;
+    }
+    return count;
 #endif
 }
 
@@ -3842,8 +3864,67 @@ char* shahin_argv(int64_t index) {
     LocalFree(argv);
     return out;
 #else
-    (void)index;
-    return shahin_strdup("");
+    if (index < 0) return shahin_strdup("");
+    FILE* f = fopen("/proc/self/cmdline", "rb");
+    if (!f) return shahin_strdup("");
+    /* Read entire file in a loop (proc files report size 0). */
+    size_t cap = 4096;
+    size_t rd = 0;
+    char* buf = (char*)malloc(cap);
+    if (!buf) { fclose(f); return shahin_strdup(""); }
+    size_t n;
+    while ((n = fread(buf + rd, 1, cap - rd, f)) > 0) {
+        rd += n;
+        if (rd == cap) {
+            cap *= 2;
+            char* nb = (char*)realloc(buf, cap);
+            if (!nb) { free(buf); fclose(f); return shahin_strdup(""); }
+            buf = nb;
+        }
+    }
+    fclose(f);
+    /* ensure null terminator */
+    if (rd + 1 > cap) { cap = rd + 1; buf = (char*)realloc(buf, cap); }
+    buf[rd] = 0;
+    /* Count args and find the requested one. */
+    int64_t cur = 0;
+    char* p = buf;
+    char* end = buf + rd;
+    char* found = NULL;
+    size_t found_len = 0;
+    /* We need to handle trailing empties: iterate NUL-separated tokens. */
+    char* tok_start = buf;
+    /* Walk through buffer splitting on NUL. */
+    size_t i = 0;
+    /* Build list of token pointers. */
+    /* Use a simple approach: scan. */
+    /* First, count tokens. */
+    /* We'll just find the index-th non-empty? Windows includes all. Keep empties consistent with split. */
+    /* Simpler: split strictly on NUL. */
+    int64_t idx = 0;
+    char* s = buf;
+    while (s < end) {
+        char* nul = memchr(s, 0, end - s);
+        size_t len = nul ? (size_t)(nul - s) : (size_t)(end - s);
+        if (idx == index) {
+            found = s;
+            found_len = len;
+            break;
+        }
+        idx++;
+        if (nul) s = nul + 1; else break;
+        /* skip consecutive NULs? Windows CommandLineToArgvW skips; but /proc has single NULs. */
+        if (s >= end) break;
+    }
+    char* out = (char*)shahin_malloc(found_len + 1);
+    if (out != NULL) {
+        if (found_len > 0 && found != NULL) memcpy(out, found, found_len);
+        out[found_len] = 0;
+    } else {
+        out = shahin_strdup("");
+    }
+    free(buf);
+    return out;
 #endif
 }
 

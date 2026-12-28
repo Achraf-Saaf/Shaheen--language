@@ -838,20 +838,21 @@ mod tests {
 
     /// Build a fake but structurally valid LLVM toolchain (all five tools + lib/).
     fn fake_llvm(root: &Path) {
-        for tool in [
-            "lld-link.exe",
-            "llc.exe",
-            "clang.exe",
-            "llvm-lib.exe",
-            "llvm-mc.exe",
-        ] {
+        #[cfg(target_os = "windows")]
+        let tools = ["lld-link.exe", "llc.exe", "clang.exe", "llvm-lib.exe", "llvm-mc.exe"];
+        #[cfg(not(target_os = "windows"))]
+        let tools = ["llc", "clang"];
+        for tool in tools {
             touch(&root.join("bin").join(tool));
         }
         fs::create_dir_all(root.join("lib")).expect("lib dir");
     }
 
     fn fake_w64devkit(root: &Path) {
+        #[cfg(target_os = "windows")]
         touch(&root.join("bin").join("gcc.exe"));
+        #[cfg(not(target_os = "windows"))]
+        touch(&root.join("bin").join("gcc"));
     }
 
     #[test]
@@ -899,7 +900,10 @@ mod tests {
             .unwrap_or_else(|| std::path::Path::new("."));
         let tmp = tempfile::tempdir_in(parent).expect("tempdir");
         let root = tmp.path().join("clang+llvm-18.1.0");
+        #[cfg(target_os = "windows")]
         touch(&root.join("bin").join("llc.exe"));
+        #[cfg(not(target_os = "windows"))]
+        touch(&root.join("bin").join("llc"));
 
         assert!(
             find_toolchain_from(tmp.path(), "clang+llvm-", &is_llvm_toolchain).is_none(),

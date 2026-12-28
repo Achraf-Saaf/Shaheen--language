@@ -1,3 +1,4 @@
+#![cfg(target_os = "windows")]
 //! P3/F4 — Python cdylib interop controls (deferred second half of F4).
 //! Frozen preregistration: docs/compiler/AO-P3-F4-PYTHON-CDYLIB-INTEROP-PREREG-01.md.
 //!

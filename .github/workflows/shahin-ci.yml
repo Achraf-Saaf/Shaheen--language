@@ -191,6 +191,55 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  linux-posix:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@1.100.1
+
+      - name: Install POSIX toolchain dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends             build-essential clang llvm python3
+          gcc --version
+          clang --version
+          llc --version
+
+      - name: Cache cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            wtd/target
+          key: ${{ runner.os }}-shahin-posix-cargo-${{ hashFiles('wtd/Cargo.lock') }}
+
+      - name: Run full debug test chain (POSIX)
+        working-directory: wtd
+        run: |
+          set -o pipefail
+          cargo test --no-fail-fast 2>&1 | tee linux-debug.log
+
+      - name: Run full release test chain (POSIX)
+        working-directory: wtd
+        run: |
+          set -o pipefail
+          cargo test --release --no-fail-fast 2>&1 | tee linux-release.log
+
+      - name: Upload failed test logs and artifacts
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: shahin-ci-failed-logs-linux-posix
+          path: |
+            wtd/*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
   actionlint:
     runs-on: ubuntu-latest
     steps:

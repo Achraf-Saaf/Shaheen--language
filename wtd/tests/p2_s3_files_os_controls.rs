@@ -380,6 +380,7 @@ fn p2_s3_args_utf8_argv_and_argc() {
 
 // ─── Control 10: OS name and working directory ───
 #[test]
+#[cfg(target_os = "windows")]
 fn p2_s3_cwd_and_os_name_windows() {
     let src = r#"
 دالة رئيسية() -> عدد {
@@ -496,7 +497,35 @@ fn p2_s3_routes_parity_combined_files_pipeline() {
     assert_both_routes(
         "p2_s3_pipeline",
         src,
-        "Windows\nCWD_OK\n22\n12\nمرحبا\nEMPTY_LINE_OK\nشاهين\n0\n0\nقيمة\n0\nأهلا بكم\nPIPE_DEL_OK",
+        if cfg!(target_os = "windows") {
+            "Windows
+CWD_OK
+22
+12
+مرحبا
+EMPTY_LINE_OK
+شاهين
+0
+0
+قيمة
+0
+أهلا بكم
+PIPE_DEL_OK"
+        } else {
+            "Linux
+CWD_OK
+22
+12
+مرحبا
+EMPTY_LINE_OK
+شاهين
+0
+0
+قيمة
+0
+أهلا بكم
+PIPE_DEL_OK"
+        },
     );
 }
 
