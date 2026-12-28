@@ -41,6 +41,8 @@
 
 Linux support is **unverified**. Windows CI is the only verified gate.
 
+Measured on 2026-12-28 via WSL Ubuntu (copy at `/root/shahin`, ext4): full release chain **332 result lines, 5091 passed, 22 failed, 51 ignored** (`/root/shahin/linux_release.log`). All 22 failures are test-harness/environment issues, not compiler failures: 10 `p3_f4_python_cdylib_controls`, 11 `p3_f4_rust_cdylib_controls` (shared-library loader path / inner cargo target dir), and `tooling_agreement_corpus` (LSP URI formatting on POSIX). Focused reruns of all three targets pass on Linux after the harness fixes (12 + 12 + 1). The compiler itself was not changed by these fixes.
+
 Unverified steps:
 - WSL and Ubuntu were installed, but the system still needs a reboot before Ubuntu can run.
 - No `cargo xtask certify --fast` run has completed on Linux.
@@ -48,7 +50,7 @@ Unverified steps:
 - The Windows-only integration tests that were cfg-gated in `f6401718` were ported to Linux on 2026-12-28 (`p3_f1_extern_c_abi_controls`, `p3_f4_python_cdylib_controls`, `p3_f4_rust_cdylib_controls`, `p3_integer_width_audit_controls`, `p3_pointer_type_audit_controls`, `p2_s3_files_os_controls` control 10, and `srp01_real_world` drop-gate cell). They compile and pass on Windows; their Linux run is not yet measured (the `linux-posix` CI job must confirm it). `p3_f4_python_cdylib_controls` needs Python 3 development headers and library on Linux.
 - `src/qamar/runtime.c` and the hello program have not been compiled and linked on Linux.
 
-Do not treat a green Windows job as proof that Linux works.
+Do not treat a green Windows job as proof that Linux works. **CAUTION remains in force.**
 
 ## P5
 

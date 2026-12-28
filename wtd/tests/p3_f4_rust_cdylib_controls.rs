@@ -53,6 +53,9 @@ fn build_rust_lib(dir: &Path, name: &str, rust_src: &str) -> () {
     // Build for the host target so the output lands in target/release,
     // independent of CARGO_BUILD_TARGET set by the vcenv.
     cmd.env_remove("CARGO_BUILD_TARGET");
+    // Keep the inner build's artifacts in src_dir/target even when the outer
+    // test run sets CARGO_TARGET_DIR (e.g. Linux CI).
+    cmd.env("CARGO_TARGET_DIR", src_dir.join("target"));
     let out = cmd.output().expect("cargo build");
     assert!(
         out.status.success(),
@@ -116,6 +119,10 @@ fn compile_in(dir: &Path, arena: bool, source: &str, extra_args: &[&str]) -> (i3
         cmd.arg(a);
     }
     set_toolchain_env(&mut cmd);
+    cmd.env(
+        common::toolchain::shared_lib_env(),
+        common::toolchain::join_path_list(&[dir]),
+    );
     let out = cmd.output().expect("run shahin");
     (out.status.code().unwrap_or(-99), combined_output(&out))
 }

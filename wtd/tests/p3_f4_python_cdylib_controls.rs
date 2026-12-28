@@ -209,7 +209,7 @@ fn compile_in(
     let py = python_paths();
     let lib_dir = Path::new(&py.libs);
     let base_dir = Path::new(&py.base);
-    let value = common::toolchain::join_path_list(&[lib_dir, base_dir]);
+    let value = common::toolchain::join_path_list(&[dir, lib_dir, base_dir]);
     cmd.env(common::toolchain::shared_lib_env(), value);
     let out = cmd.output().expect("run shahin");
     (out.status.code().unwrap_or(-99), combined_output(&out))

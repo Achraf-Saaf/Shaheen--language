@@ -311,8 +311,9 @@ impl LspClient {
 }
 
 fn uri_for(dir: &std::path::Path, file: &str) -> String {
-    let abs = dir.join(file);
-    format!("file:///{}", abs.to_string_lossy().replace('\\', "/"))
+    let abs = dir.to_string_lossy().replace('\\', "/");
+    let abs = format!("{}/{}", abs.trim_end_matches('/'), file);
+    format!("file:///{}", abs.trim_start_matches('/'))
 }
 
 // ── controls ─────────────────────────────────────────────────────────────
