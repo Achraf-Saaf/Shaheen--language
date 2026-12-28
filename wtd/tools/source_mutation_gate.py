@@ -45,6 +45,10 @@ FAILED_TEST_RE = re.compile(r"^test (.+?) \.\.\. FAILED\s*$", re.MULTILINE)
 RESULT_RE = re.compile(
     r"^test result: (ok|FAILED)\. (\d+) passed; (\d+) failed;", re.MULTILINE
 )
+# Node test-runner TAP output (`--test-reporter=tap`): failures are
+# `not ok N - <name>` and totals are `# pass N` / `# fail N`.
+NODE_FAILED_TEST_RE = re.compile(r"^not ok \d+ - (.+?)\s*$", re.MULTILINE)
+NODE_TOTAL_RE = re.compile(r"^# (pass|fail) (\d+)\s*$", re.MULTILINE)
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -128,14 +132,24 @@ def run_entry(entry: dict, *, dry_run: bool) -> dict:
         raise SystemExit(f"[{entry['name']}] replacement changed nothing")
     path.write_bytes(mutated.encode("utf-8"))
 
-    cmd = ["cargo", *entry.get("cargo", ["test", "--offline", "-j", "2"])]
+    # `runner` defaults to cargo; "node" entries carry a `node` argv array
+    # and an optional repo-relative `cwd` (P4/S4 frontend mutations).
+    runner = entry.get("runner", "cargo")
+    if runner == "node":
+        cmd = ["node", "--test-reporter=tap", *entry.get("node", [])]
+        run_cwd = REPO_ROOT / entry.get("cwd", "shahin_ide")
+    elif runner == "cargo":
+        cmd = ["cargo", *entry.get("cargo", ["test", "--offline", "-j", "2"])]
+        run_cwd = REPO_ROOT
+    else:
+        raise SystemExit(f"[{entry['name']}] unknown runner: {runner}")
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     log_path = REPORT_DIR / f"{entry['name']}.log"
     started = time.time()
     try:
         proc = subprocess.run(
             cmd,
-            cwd=REPO_ROOT,
+            cwd=run_cwd,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -145,9 +159,15 @@ def run_entry(entry: dict, *, dry_run: bool) -> dict:
         log_path.write_text(output, encoding="utf-8")
         record["exit_code"] = proc.returncode
         record["log"] = str(log_path.relative_to(REPO_ROOT))
-        passed, failed = parse_result_totals(output)
-        record["passed"], record["failed"] = passed, failed
-        failed_tests = parse_failed_tests(output)
+        if runner == "node":
+            totals = {k: int(v) for k, v in NODE_TOTAL_RE.findall(output)}
+            passed, failed = totals.get("pass", 0), totals.get("fail", 0)
+            record["passed"], record["failed"] = passed, failed
+            failed_tests = set(NODE_FAILED_TEST_RE.findall(output))
+        else:
+            passed, failed = parse_result_totals(output)
+            record["passed"], record["failed"] = passed, failed
+            failed_tests = parse_failed_tests(output)
         record["failed_tests"] = sorted(failed_tests)
         matched = [
             t

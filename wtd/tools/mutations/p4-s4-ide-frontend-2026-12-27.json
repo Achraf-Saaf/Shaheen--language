@@ -1,0 +1,80 @@
+{
+  "schema": 1,
+  "slice": "p4-s4-ide-frontend-2026-12-27",
+  "comment": "P4/S4: IDE frontend (M3 part 1). Four planned mutations from docs/compiler/AO-P4-S4-IDE-FRONTEND-PREREG-01.md section 3. runner=node entries execute `node --test-reporter=tap --experimental-strip-types --test scripts/<file>` with cwd=shahin_ide; plain node needs no VC env.",
+  "mutations": [
+    {
+      "name": "p4s4-debounce-disabled",
+      "file": "shahin_ide/src/lspSession.ts",
+      "find": "      if (existing) clearTimeout(existing.timer);",
+      "replace": "      // mutation: pending timers are never cancelled — every edit sends",
+      "occurrences": 1,
+      "runner": "node",
+      "cwd": "shahin_ide",
+      "node": [
+        "--experimental-strip-types",
+        "--test",
+        "scripts/lsp-session.test.mjs"
+      ],
+      "killer_tests": [
+        "session_debounce_coalesces_rapid_edits"
+      ],
+      "note": "Stale debounce timers are not cancelled, so N rapid edits produce N didChange calls instead of one coalesced call -> control 5 fails."
+    },
+    {
+      "name": "p4s4-lint-offset-off-by-one",
+      "file": "shahin_ide/src/shahinLsp.ts",
+      "find": "  const from = Math.min(lineFrom.from + d.range.start.character, lineFrom.to);",
+      "replace": "  const from = Math.min(lineFrom.from, lineFrom.to); // mutation: UTF-16 offset dropped",
+      "occurrences": 1,
+      "runner": "node",
+      "cwd": "shahin_ide",
+      "node": [
+        "--experimental-strip-types",
+        "--test",
+        "scripts/lsp-cm.test.mjs"
+      ],
+      "killer_tests": [
+        "lint_utf16_range_on_arabic_emoji_line"
+      ],
+      "note": "LSP character offset is dropped; on a line where an emoji precedes the identifier the underline lands at the wrong doc offset -> control 7 fails."
+    },
+    {
+      "name": "p4s4-hover-html-unsanitized",
+      "file": "shahin_ide/src/shahinLsp.ts",
+      "find": "    .replace(/</g, \"&lt;\")",
+      "replace": "    .replace(/</g, \"<\") // mutation: markup HTML is not escaped",
+      "occurrences": 1,
+      "runner": "node",
+      "cwd": "shahin_ide",
+      "node": [
+        "--experimental-strip-types",
+        "--test",
+        "scripts/lsp-cm.test.mjs"
+      ],
+      "killer_tests": [
+        "hover_shows_type_and_sanitizes_html"
+      ],
+      "note": "Raw <script>/<img onerror> from the server reaches innerHTML unescaped -> control 12 fails."
+    },
+    {
+      "name": "p4s4-local-completion-not-suppressed",
+      "file": "shahin_ide/src/shahinCodeMirror.ts",
+      "find": "    getBinding?.()?.session.status === \"ready\" ? null : completeShahin(context);",
+      "replace": "    completeShahin(context); // mutation: local lexicon answers even when LSP is ready",
+      "occurrences": 1,
+      "runner": "node",
+      "cwd": "shahin_ide",
+      "node": [
+        "--experimental-strip-types",
+        "--test",
+        "scripts/lsp-cm.test.mjs"
+      ],
+      "killer_tests": [
+        "completion_lsp_replaces_local_when_ready",
+        "completion_no_duplicates"
+      ],
+      "note": "Local lexicon is no longer gated off while the session is ready; override sources are merged, so local items leak into the popup -> controls 9/11 fail."
+    }
+  ]
+}

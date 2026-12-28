@@ -37,6 +37,14 @@ import type { DecorationSet, ViewUpdate } from "@codemirror/view";
 import type { Text } from "@codemirror/state";
 import { blockCommentStartStates, scanBidiLine } from "./bidiRanges.js";
 import { BUILTINS, classifyWord, normalizeArabic } from "./shahinLexicon.js";
+import {
+  lspBindingFacet,
+  lspCompletionSource,
+  lspHoverSource,
+  lspLintExtensions,
+  type LspBinding,
+  type LspBindingSource,
+} from "./shahinLsp.ts";
 
 // CodeMirror offsets are UTF-16; the status bar should count user-perceived
 // characters (grapheme clusters), especially Arabic combining marks and emoji.
@@ -310,7 +318,22 @@ const shahinTheme = EditorView.theme({
   ".cm-shahin-bidi": { unicodeBidi: "isolate" },
 }, { dark: true });
 
-export function createShahinExtensions() {
+export function createShahinExtensions(
+  options?: { lsp?: LspBinding | LspBindingSource },
+) {
+  const lspOption = options?.lsp;
+  // The session arrives asynchronously; normalize to a lazy resolver so
+  // extensions built at mount see the live binding once it exists.
+  const getBinding: LspBindingSource | undefined =
+    lspOption == null
+      ? undefined
+      : typeof lspOption === "function"
+        ? lspOption
+        : () => lspOption;
+  // M3.2: while the LSP session is ready the server is the completion
+  // authority; the local lexicon answers only when it is not (fallback).
+  const gatedCompleteShahin = (context: CompletionContext) =>
+    getBinding?.()?.session.status === "ready" ? null : completeShahin(context);
   return [
     shahinLanguage,
     syntaxHighlighting(shahinHighlight),
@@ -328,7 +351,20 @@ export function createShahinExtensions() {
     indentOnInput(),
     indentUnit.of("    "),
     EditorView.lineWrapping,
-    autocompletion({ override: [completeShahin], activateOnTyping: true }),
+    ...(getBinding
+      ? [
+          lspBindingFacet.of(getBinding),
+          ...lspLintExtensions(getBinding),
+        ]
+      : []),
+    autocompletion({
+      override: [
+        ...(getBinding ? [lspCompletionSource(getBinding)] : []),
+        gatedCompleteShahin,
+      ],
+      activateOnTyping: true,
+    }),
+    ...(getBinding ? [lspHoverSource(getBinding)] : []),
     keymap.of([
       ...closeBracketsKeymap,
       ...defaultKeymap,

@@ -16,6 +16,9 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { createLspSession, type LspSession } from "./lspSession";
+import type { LspBinding } from "./shahinLsp.ts";
 import "./App.css";
 
 const starterCode = `// برنامج الترحيب بلغة شاهين
@@ -23,6 +26,15 @@ const starterCode = `// برنامج الترحيب بلغة شاهين
     اطبع("مرحباً بك في بيئة تطوير شاهين!")
     أرجع 0
 }`;
+
+/** file:/// URI the backend echoes in publishDiagnostics — must be built
+ *  the same way for didOpen/didChange and diagnosticsFor lookups. */
+function workspaceFileUri(workspaceDir: string, relPath: string): string {
+  if (!workspaceDir || !relPath) return "";
+  const joined = `${workspaceDir}/${relPath}`.replace(/\\/g, "/");
+  if (joined.startsWith("file:///")) return joined;
+  return `file:///${joined.replace(/^\/+/, "")}`;
+}
 
 // One problem as the compiler stated it. Every field is the compiler's own:
 // `code` is null on the path that prints no code, `line`/`column` are null on
@@ -362,9 +374,45 @@ function App() {
   const [arena, setArena] = useState(false);
   const [compilerInfo, setCompilerInfo] = useState<CompilerStatus | null>(null);
   const [isBuilding, setIsBuilding] = useState(false);
+  const [lspSession, setLspSession] = useState<LspSession | null>(null);
   const savedCode = useRef(starterCode);
   const codeRef = useRef(starterCode);
   const workspaceRef = useRef("");
+  const fileRef = useRef("");
+  fileRef.current = currentFile;
+  const lspSessionRef = useRef<LspSession | null>(null);
+  const lspBindingRef = useRef<LspBinding | null>(null);
+
+  // P4/S4: one LSP session per app lifetime. Workspace and file are
+  // resolved lazily through refs so the binding identity stays stable —
+  // the editor builds its extensions once at mount.
+  useEffect(() => {
+    if (!isDesktopRuntime) return;
+    const session = createLspSession({
+      invoke: (command, args) => invoke(command, args),
+      listen: (event, handler) => listen(event, (e) => handler(e.payload)),
+      workspaceDir: () => workspaceRef.current,
+    });
+    lspSessionRef.current = session;
+    lspBindingRef.current = {
+      session,
+      getUri: () => workspaceFileUri(workspaceRef.current, fileRef.current),
+    };
+    setLspSession(session);
+    return () => {
+      session.dispose();
+      lspSessionRef.current = null;
+      lspBindingRef.current = null;
+      setLspSession(null);
+    };
+  }, [isDesktopRuntime]);
+
+  /** (Re)start the sidecar for the currently selected workspace. */
+  const startLsp = () => {
+    void lspSessionRef.current?.start().catch((error) => {
+      setOutput(`تعذّر تشغيل خادم اللغة (LSP):\n${String(error)}`);
+    });
+  };
   const workspaceEpoch = useRef(0);
   const fileReadSequence = useRef(0);
   const fileListSequence = useRef(0);
@@ -415,6 +463,7 @@ function App() {
         if (requestEpoch !== workspaceEpoch.current) return;
         workspaceRef.current = dirPath;
         setWorkspaceDir(dirPath);
+        startLsp();
         await fetchFiles(dirPath);
         if (requestEpoch !== workspaceEpoch.current) return;
         setOutput(`المشروع الحالي: ${dirPath.replace(/^\\\\\?\\/, "")}`);
@@ -437,6 +486,7 @@ function App() {
 
     const savePath = currentFile;
     const contentToSave = code;
+    lspSessionRef.current?.flushChanges();
     setIsSaving(true);
     try {
       await invoke("save_file", {
@@ -598,6 +648,12 @@ function App() {
         !(await confirm("لديك تعديلات غير محفوظة. هل تريد تجاهلها وفتح المشروع الآخر؟", { title: "تأكيد تغيير المشروع", kind: "warning", okLabel: "تجاهل التعديلات", cancelLabel: "إلغاء" }))
       ) return;
 
+      const lsp = lspSessionRef.current;
+      if (lsp) {
+        const prevUri = workspaceFileUri(workspaceRef.current, currentFile);
+        if (prevUri) void lsp.closeDocument(prevUri).catch(() => {});
+      }
+
       workspaceEpoch.current++;
       fileReadSequence.current++;
       workspaceRef.current = selected;
@@ -609,6 +665,7 @@ function App() {
       setCode(starterCode);
       setIsDirty(false);
       setOutput(`تم فتح مجلد المشروع: ${selected}`);
+      startLsp();
       await fetchFiles(selected);
     } catch (error) {
       setOutput(`تعذر فتح مجلد المشروع:\n${String(error)}`);
@@ -621,6 +678,7 @@ function App() {
       return;
     }
     if (!workspaceDir || fileName === currentFile) return;
+    const previousFile = currentFile;
     const selectedWorkspace = workspaceRef.current;
     const requestEpoch = workspaceEpoch.current;
     const requestId = ++fileReadSequence.current;
@@ -641,6 +699,15 @@ function App() {
       setIsDirty(false);
       setCursor({ line: 1, column: 1 });
       setOutput(`تم فتح الملف: ${fileName}`);
+      const lsp = lspSessionRef.current;
+      if (lsp && selectedWorkspace) {
+        const prevUri = workspaceFileUri(selectedWorkspace, previousFile);
+        const nextUri = workspaceFileUri(selectedWorkspace, fileName);
+        if (prevUri && prevUri !== nextUri) {
+          void lsp.closeDocument(prevUri).catch(() => {});
+        }
+        if (nextUri) void lsp.openDocument(nextUri, content).catch(() => {});
+      }
     } catch (error) {
       if (requestId !== fileReadSequence.current || selectedWorkspace !== workspaceRef.current) return;
       setOutput(`فشل فتح الملف:\n${String(error)}`);
@@ -689,6 +756,15 @@ function App() {
       setCursor({ line: 1, column: 1 });
       setIsNewFileDialogOpen(false);
       setOutput(`تم إنشاء الملف: ${fileName}`);
+      const lsp = lspSessionRef.current;
+      if (lsp) {
+        const prevUri = workspaceFileUri(selectedWorkspace, currentFile);
+        const nextUri = workspaceFileUri(selectedWorkspace, fileName);
+        if (prevUri && prevUri !== nextUri) {
+          void lsp.closeDocument(prevUri).catch(() => {});
+        }
+        if (nextUri) void lsp.openDocument(nextUri, "").catch(() => {});
+      }
     } catch (error) {
       if (requestEpoch === workspaceEpoch.current && selectedWorkspace === workspaceRef.current) {
         setOutput(`تعذر إنشاء الملف:\n${String(error)}`);
@@ -840,8 +916,16 @@ function App() {
             onChange={(nextCode) => {
               setCode(nextCode);
               setIsDirty(Boolean(currentFile) && nextCode !== savedCode.current);
+              const uri = workspaceFileUri(workspaceRef.current, fileRef.current);
+              if (uri) lspSessionRef.current?.changeDocument(uri, nextCode);
             }}
             onCursorChange={setCursor}
+            lsp={
+              isDesktopRuntime
+                ? () => lspBindingRef.current ?? undefined
+                : undefined
+            }
+            lspSession={lspSession}
           />
         </div>
 

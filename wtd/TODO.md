@@ -358,6 +358,14 @@
 - [x] تجميد `%TEMP%\shahin_snap_live21_20261227` + `%TEMP%\snap_live21_hashes_20261227.txt` (**608/608** `.rs`، `diff_count=0`)؛ `docs/compiler/RESULTS_P4_S3_IDE_TRANSPORT.md` + `MILESTONE_P4_S3.md`
 - [ ] متبقٍ في P4: تكامل الواجهة (M3: CodeMirror)، توسيع سطح LSP، then P5 تصديق؛ **CAUTION مستمر**
 
+### P4 — S4 (واجهة IDE: ربط CodeMirror بـ LSP — M3 الجزء 1) — مغلقة قياسًا 2026-12-29؛ P4 غير مغلقة
+- [x] `docs/compiler/AO-P4-S4-IDE-FRONTEND-PREREG-01.md` مجمّد (SHA-256 `B76D5620BBEC1B87DC7E37E350E9FCB91B645F851452A2F667332E6A91DFA8E4`) قبل أي كود إنتاجي
+- [x] إنتاج داخل `shahin_ide/` فقط (+ حقل `runner` في `tools/source_mutation_gate.py`): `src/lspSession.ts` (جلسة محقونة invoke/listen: دورة حياة، didOpen/Change/Close، debounce 300ms + flush، مخزن تشخيصات لكل URI + onDiagnostics, whenReady) و`src/shahinLsp.ts` (مصانع كسولة عبر `LspBindingSource`/`lspBindingFacet`: lint UTF-16→CM، إكمال يستبدل المعجم المحلي عند ready، hover بتعقيم HTML أولًا) + ربط `createShahinExtensions`/`ShahinCodeMirrorEditor`/`App.tsx`
+- [x] ضوابط `scripts/lsp-session.test.mjs` (8) + `scripts/lsp-cm.test.mjs` (7) = **15/15** تغطي ضوابط prereg 1–13؛ `npm test` **60/60**؛ `npm run build` (tsc+vite) أخضر؛ `npm run test:tauri` انحدار 26+14 أخضر
+- [x] بوابة الطفرات `tools/mutations/p4-s4-ide-frontend-2026-12-27.json` **killed 4/4, restored 4/4** بايت-مطابق عبر `runner:"node"` الجديد؛ أول تشغيلة كشفت ضابط إكمال vacuous (بادئة لا يجيب عليها المعجم المحلي) — قُوّي إلى `دال` ثم قُتل كما صُمم
+- [x] تجميد `%TEMP%\shahin_snap_live22_20261229` + `%TEMP%\snap_live22_hashes_20261229.txt` (**610/610** `.rs`، `diff_count=0`)؛ بصمات ملفات الواجهة في `RESULTS_P4_S4_IDE_FRONTEND.md` §6؛ `MILESTONE_P4_S4.md`
+- [ ] متبقٍ في P4: M3 الجزء 2 (S5: rename/WorkspaceEdit، مراجع، outline، شريط حالة) + E2E يدوي داخل Tauri، توسيع سطح LSP، then P5 تصديق؛ **CAUTION مستمر**
+
 ### مستقل (لا يُدمج في Option B)
 - [ ] شكل 1 المتداخل بالعمق 3+ · بقايا شكل 3 (الطفرات المُزاحة، `element_handle`، `free_with_drop`، `drop_elements`)
 - [ ] خطة التنفيذ المرتَّبة إلى لغة مكتملة: [`docs/MASTER_EXECUTION_PLAN.md`](docs/MASTER_EXECUTION_PLAN.md) (P0 ملكية → P1 أنواع/تعميم → P2 نواة قياسية → P3 FFI/تزامن → P4 أدوات → P5 تصديق قبل رفع CAUTION)

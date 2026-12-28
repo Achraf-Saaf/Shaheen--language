@@ -2,6 +2,8 @@ import { useEffect, useRef } from "react";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { createShahinExtensions, logicalColumn } from "./shahinCodeMirror";
+import { refreshLspLint, type LspBinding, type LspBindingSource } from "./shahinLsp.ts";
+import type { LspSession } from "./lspSession";
 
 type CursorPosition = {
   line: number;
@@ -12,12 +14,20 @@ type ShahinCodeMirrorEditorProps = {
   value: string;
   onChange: (value: string) => void;
   onCursorChange: (cursor: CursorPosition) => void;
+  /** P4/S4: optional live LSP binding (session + uri resolver), or a
+   *  lazy resolver for it — the session arrives after mount. */
+  lsp?: LspBinding | LspBindingSource;
+  /** The live session object once created; drives the diagnostics
+   *  repaint subscription. */
+  lspSession?: LspSession | null;
 };
 
 export function ShahinCodeMirrorEditor({
   value,
   onChange,
   onCursorChange,
+  lsp,
+  lspSession,
 }: ShahinCodeMirrorEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -25,9 +35,11 @@ export function ShahinCodeMirrorEditor({
   const initialValueRef = useRef(value);
   const onChangeRef = useRef(onChange);
   const onCursorChangeRef = useRef(onCursorChange);
+  const lspRef = useRef(lsp);
 
   onChangeRef.current = onChange;
   onCursorChangeRef.current = onCursorChange;
+  lspRef.current = lsp;
 
   useEffect(() => {
     const host = hostRef.current;
@@ -50,7 +62,7 @@ export function ShahinCodeMirrorEditor({
     const createState = (doc: string) =>
       EditorState.create({
         doc,
-        extensions: [...createShahinExtensions(), updateListener],
+        extensions: [...createShahinExtensions({ lsp: lspRef.current }), updateListener],
       });
     createStateRef.current = createState;
 
@@ -69,6 +81,14 @@ export function ShahinCodeMirrorEditor({
       createStateRef.current = null;
     };
   }, []);
+
+  // New publishDiagnostics must repaint the gutter without an edit.
+  // Runs when the session object appears (created asynchronously).
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || !lspSession) return;
+    return lspSession.onDiagnostics(() => refreshLspLint(view));
+  }, [lspSession]);
 
   useEffect(() => {
     const view = viewRef.current;
