@@ -1,13 +1,12 @@
-#![cfg(target_os = "windows")]
 //! P3/F4 — Python cdylib interop controls (deferred second half of F4).
 //! Frozen preregistration: docs/compiler/AO-P3-F4-PYTHON-CDYLIB-INTEROP-PREREG-01.md.
 //!
-//! Each control builds a small C-ABI shim DLL in a unique temp directory with
-//! the bundled MinGW `gcc`, against the installed Python 3 headers and import
-//! library, and calls its exports from Shahin through the existing
+//! Each control builds a small C-ABI shim shared library in a unique temp
+//! directory with the host C toolchain, against the installed Python 3 headers
+//! and library, and calls its exports from Shahin through the existing
 //! `خارجي "<symbol>" ...` + `--link-dir`/`--link-lib` path. The shim embeds
-//! Python and exports the C symbols. No shim source, DLL, import library, or
-//! Python file is added to the repository.
+//! Python and exports the C symbols. No shim source, shared library, import
+//! library, or Python file is added to the repository.
 //!
 //! CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY remains in force.
 
@@ -22,6 +21,9 @@ struct PyPaths {
     include: String,
     libs: String,
     base: String,
+    /// Link name for the Python library: `python311` on Windows (`-lpython311`
+    /// against `python311.lib`) or `python3.11` on POSIX (`-lpython3.11`
+    /// against `libpython3.11.so` / `.a`).
     lib_stem: String,
 }
 
@@ -34,17 +36,21 @@ from pathlib import Path
 print(Path(sysconfig.get_paths()['include']).as_posix())
 print(Path(sysconfig.get_config_var('LIBDIR')).as_posix())
 print(Path(sys.base_prefix).as_posix())
-print(Path(sysconfig.get_config_var('LDLIBRARY')).stem)
+if sys.platform == 'win32':
+    print(Path(sysconfig.get_config_var('LDLIBRARY')).stem)
+else:
+    print('python' + (sysconfig.get_config_var('LDVERSION') or sysconfig.get_config_var('VERSION')))
 "#;
-        let out = Command::new("python")
-            .args(["-c", script])
-            .output()
-            .expect("run python to locate headers/libs");
-        assert!(
-            out.status.success(),
-            "python probe failed:\n{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        let mut out = None;
+        for exe in ["python3", "python"] {
+            if let Ok(o) = Command::new(exe).args(["-c", script]).output() {
+                if o.status.success() {
+                    out = Some(o);
+                    break;
+                }
+            }
+        }
+        let out = out.expect("run python3/python to locate headers/libs");
         let text = String::from_utf8_lossy(&out.stdout).replace('\r', "");
         let mut lines = text.lines();
         let include = lines.next().expect("include path").trim().to_string();
@@ -53,11 +59,16 @@ print(Path(sysconfig.get_config_var('LDLIBRARY')).stem)
         let lib_stem = lines.next().expect("lib stem").trim().to_string();
         assert!(
             Path::new(&include).join("Python.h").is_file(),
-            "Python.h not found in {include}"
+            "Python.h not found in {include} (install the Python development headers)"
         );
+        let candidates: Vec<String> = if cfg!(target_os = "windows") {
+            vec![format!("{lib_stem}.lib")]
+        } else {
+            vec![format!("lib{lib_stem}.so"), format!("lib{lib_stem}.a")]
+        };
         assert!(
-            Path::new(&libs).join(format!("{lib_stem}.lib")).is_file(),
-            "import library {lib_stem}.lib not found in {libs}"
+            candidates.iter().any(|c| Path::new(&libs).join(c).is_file()),
+            "Python library ({candidates:?}) not found in {libs} (install the Python development library)"
         );
         PyPaths {
             include,
@@ -66,10 +77,6 @@ print(Path(sysconfig.get_config_var('LDLIBRARY')).stem)
             lib_stem,
         }
     })
-}
-
-fn python_base_win() -> String {
-    python_paths().base.replace('/', "\\")
 }
 
 fn shahin_bin() -> PathBuf {
@@ -82,14 +89,7 @@ fn set_toolchain_env(cmd: &mut Command) {
 }
 
 fn gcc_tool() -> PathBuf {
-    let bundled = PathBuf::from(common::toolchain::w64devkit())
-        .join("bin")
-        .join("gcc.exe");
-    if bundled.is_file() {
-        bundled
-    } else {
-        PathBuf::from("gcc")
-    }
+    common::toolchain::c_tool("gcc")
 }
 
 fn combined_output(out: &Output) -> String {
@@ -105,6 +105,10 @@ const PRELUDE: &str = r#"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifndef _WIN32
+#define __declspec(x) __attribute__((visibility("default")))
+#endif
 
 static void py_ensure(void) {
     if (!Py_IsInitialized()) Py_Initialize();
@@ -134,27 +138,55 @@ fn build_python_shim(dir: &Path, extra_c: &str) {
     let name = "pyshim";
     let src_path = dir.join(format!("{name}.c"));
     fs::write(&src_path, format!("{PRELUDE}\n{extra_c}\n")).expect("write shim source");
-    let dll = dir.join(format!("{name}.dll"));
-    let implib = dir.join(format!("lib{name}.a"));
-    let out = Command::new(gcc_tool())
-        .arg("-shared")
-        .arg("-o")
-        .arg(&dll)
-        .arg(&src_path)
-        .arg(format!("-I{}", py.include))
-        .arg(format!("-L{}", py.libs))
-        .arg(format!("-l{}", py.lib_stem))
-        .arg(format!("-Wl,--out-implib,{}", implib.display()))
-        .output()
-        .expect("run gcc for python shim");
-    assert!(
-        out.status.success(),
-        "gcc shim build failed:\n{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(dll.is_file(), "shim dll not produced");
-    assert!(implib.is_file(), "shim import library not produced");
+
+    #[cfg(target_os = "windows")]
+    {
+        let dll = dir.join(format!("{name}.dll"));
+        let implib = dir.join(format!("lib{name}.a"));
+        let out = Command::new(gcc_tool())
+            .arg("-shared")
+            .arg("-o")
+            .arg(&dll)
+            .arg(&src_path)
+            .arg(format!("-I{}", py.include))
+            .arg(format!("-L{}", py.libs))
+            .arg(format!("-l{}", py.lib_stem))
+            .arg(format!("-Wl,--out-implib,{}", implib.display()))
+            .output()
+            .expect("run gcc for python shim");
+        assert!(
+            out.status.success(),
+            "gcc shim build failed:\n{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(dll.is_file(), "shim dll not produced");
+        assert!(implib.is_file(), "shim import library not produced");
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let so = dir.join(format!("lib{name}.so"));
+        let out = Command::new(gcc_tool())
+            .arg("-shared")
+            .arg("-fPIC")
+            .arg("-o")
+            .arg(&so)
+            .arg(&src_path)
+            .arg(format!("-I{}", py.include))
+            .arg(format!("-L{}", py.libs))
+            .arg(format!("-l{}", py.lib_stem))
+            .arg(format!("-Wl,-rpath,{}", py.libs))
+            .output()
+            .expect("run gcc for python shim");
+        assert!(
+            out.status.success(),
+            "gcc shim build failed:\n{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(so.is_file(), "shim shared library not produced");
+    }
 }
 
 fn compile_in(
@@ -174,8 +206,11 @@ fn compile_in(
         cmd.arg(a);
     }
     set_toolchain_env(&mut cmd);
-    let path = std::env::var("PATH").unwrap_or_default();
-    cmd.env("PATH", format!("{};{}", python_base_win(), path));
+    let py = python_paths();
+    let lib_dir = Path::new(&py.libs);
+    let base_dir = Path::new(&py.base);
+    let value = common::toolchain::join_path_list(&[lib_dir, base_dir]);
+    cmd.env(common::toolchain::shared_lib_env(), value);
     let out = cmd.output().expect("run shahin");
     (out.status.code().unwrap_or(-99), combined_output(&out))
 }
@@ -185,13 +220,15 @@ fn run_exe(dir: &Path) -> (i32, String) {
     if !exe.is_file() {
         return (-99, "no output.exe".to_string());
     }
+    let py = python_paths();
     let mut cmd = Command::new(&exe);
     cmd.current_dir(dir);
-    let path = std::env::var("PATH").unwrap_or_default();
-    cmd.env(
-        "PATH",
-        format!("{};{};{}", dir.display(), python_base_win(), path),
-    );
+    let value = common::toolchain::join_path_list(&[
+        dir,
+        Path::new(&py.libs),
+        Path::new(&py.base),
+    ]);
+    cmd.env(common::toolchain::shared_lib_env(), value);
     let out = cmd.output().expect("run exe");
     (
         out.status.code().unwrap_or(-99),
@@ -205,12 +242,22 @@ fn run_exe(dir: &Path) -> (i32, String) {
 
 fn link_args(dir: &Path) -> Vec<String> {
     let ds = dir.to_string_lossy().to_string();
-    vec![
+    let py = python_paths();
+    let mut args = vec![
         "--link-dir".to_string(),
         ds,
         "--link-lib".to_string(),
         "pyshim".to_string(),
-    ]
+    ];
+    // POSIX: the final link must also resolve the Python library that the shim
+    // depends on, and the loader needs the Python library directory at run time.
+    if !cfg!(target_os = "windows") {
+        args.push("--link-dir".to_string());
+        args.push(py.libs.clone());
+        args.push("--link-lib".to_string());
+        args.push(py.lib_stem.clone());
+    }
+    args
 }
 
 fn stdout_lines(out: &str) -> Vec<String> {

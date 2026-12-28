@@ -1,4 +1,3 @@
-#![cfg(target_os = "windows")]
 //! P3/F1 — C-bound `خارجي` ABI controls.
 //! Frozen preregistration: docs/compiler/AO-P3-F1-EXTERN-C-ABI-PREREG-01.md.
 //!
@@ -26,15 +25,7 @@ fn set_toolchain_env(cmd: &mut Command) {
 }
 
 fn c_tool(name: &str) -> PathBuf {
-    let bundled = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("w64devkit")
-        .join("bin")
-        .join(format!("{name}.exe"));
-    if bundled.is_file() {
-        bundled
-    } else {
-        PathBuf::from(name)
-    }
+    common::toolchain::c_tool(name)
 }
 
 fn combined_output(out: &Output) -> String {

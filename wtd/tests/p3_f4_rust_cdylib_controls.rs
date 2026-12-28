@@ -1,4 +1,3 @@
-#![cfg(target_os = "windows")]
 //! P3/F4 — Rust `cdylib` interop controls.
 //! Frozen preregistration: docs/compiler/AO-P3-F4-RUST-CDYLIB-INTEROP-PREREG-01.md.
 //!
@@ -25,15 +24,7 @@ fn set_toolchain_env(cmd: &mut Command) {
 }
 
 fn c_tool(name: &str) -> PathBuf {
-    let bundled = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("w64devkit")
-        .join("bin")
-        .join(format!("{name}.exe"));
-    if bundled.is_file() {
-        bundled
-    } else {
-        PathBuf::from(name)
-    }
+    common::toolchain::c_tool(name)
 }
 
 fn combined_output(out: &Output) -> String {
@@ -69,32 +60,48 @@ fn build_rust_lib(dir: &Path, name: &str, rust_src: &str) -> () {
         String::from_utf8_lossy(&out.stderr)
     );
 
-    let dll = src_dir.join("target").join("release").join(format!("{name}.dll"));
-    assert!(dll.is_file(), "dll not produced for {name}");
-    fs::copy(&dll, dir.join(format!("{name}.dll"))).expect("copy dll");
+    let target_dir = src_dir.join("target").join("release");
 
-    let gendef = c_tool("gendef");
-    let dlltool = c_tool("dlltool");
-    let dll_dest = dir.join(format!("{name}.dll"));
-    let status = Command::new(&gendef)
-        .arg(&dll_dest)
-        .current_dir(dir)
-        .status()
-        .expect("gendef");
-    assert!(status.success(), "gendef failed for {name}");
-    let status = Command::new(&dlltool)
-        .args([
-            "-d",
-            &format!("{name}.def"),
-            "-D",
-            &format!("{name}.dll"),
-            "-l",
-            &format!("lib{name}.a"),
-        ])
-        .current_dir(dir)
-        .status()
-        .expect("dlltool");
-    assert!(status.success(), "dlltool failed for {name}");
+    // Windows: the cdylib is a DLL; gendef + dlltool build the import library
+    // that the MinGW link step consumes.
+    #[cfg(target_os = "windows")]
+    {
+        let dll = target_dir.join(format!("{name}.dll"));
+        assert!(dll.is_file(), "dll not produced for {name}");
+        fs::copy(&dll, dir.join(format!("{name}.dll"))).expect("copy dll");
+
+        let gendef = c_tool("gendef");
+        let dlltool = c_tool("dlltool");
+        let dll_dest = dir.join(format!("{name}.dll"));
+        let status = Command::new(&gendef)
+            .arg(&dll_dest)
+            .current_dir(dir)
+            .status()
+            .expect("gendef");
+        assert!(status.success(), "gendef failed for {name}");
+        let status = Command::new(&dlltool)
+            .args([
+                "-d",
+                &format!("{name}.def"),
+                "-D",
+                &format!("{name}.dll"),
+                "-l",
+                &format!("lib{name}.a"),
+            ])
+            .current_dir(dir)
+            .status()
+            .expect("dlltool");
+        assert!(status.success(), "dlltool failed for {name}");
+    }
+
+    // POSIX: the cdylib is lib{name}.so; `-L <dir> -l{name}` links it directly
+    // and no import library is needed.
+    #[cfg(not(target_os = "windows"))]
+    {
+        let so = target_dir.join(format!("lib{name}.so"));
+        assert!(so.is_file(), "shared library not produced for {name}");
+        fs::copy(&so, dir.join(format!("lib{name}.so"))).expect("copy shared library");
+    }
 }
 
 fn compile_in(dir: &Path, arena: bool, source: &str, extra_args: &[&str]) -> (i32, String) {
@@ -120,9 +127,10 @@ fn run_exe(dir: &Path) -> (i32, String) {
     }
     let mut cmd = Command::new(&exe);
     cmd.current_dir(dir);
-    let mut path = std::env::var("PATH").unwrap_or_default();
-    path = format!("{};{}", dir.display(), path);
-    cmd.env("PATH", path);
+    cmd.env(
+        common::toolchain::shared_lib_env(),
+        common::toolchain::join_path_list(&[dir]),
+    );
     let out = cmd.output().expect("run exe");
     (
         out.status.code().unwrap_or(-99),

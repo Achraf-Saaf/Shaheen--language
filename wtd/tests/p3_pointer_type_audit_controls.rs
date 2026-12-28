@@ -1,6 +1,6 @@
-#![cfg(target_os = "windows")]
+mod common;
+
 use std::fs;
-use std::path::PathBuf;
 use std::process::Command;
 
 fn compile(
@@ -42,14 +42,13 @@ fn build_c_lib(dir: &std::path::Path) {
          char* make_text(void) { return shahin_strdup(\"hello\"); }\n",
     )
     .expect("write C");
-    let w64 = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("w64devkit");
-    let status = Command::new(w64.join("bin").join("gcc.exe"))
+    let status = Command::new(common::toolchain::c_tool("gcc"))
         .args(["-c", "ptrlib.c", "-o", "ptrlib.o"])
         .current_dir(dir)
         .status()
         .expect("gcc");
     assert!(status.success(), "gcc failed to build pointer C library");
-    let status = Command::new(w64.join("bin").join("ar.exe"))
+    let status = Command::new(common::toolchain::c_tool("ar"))
         .args(["rcs", "libptrlib.a", "ptrlib.o"])
         .current_dir(dir)
         .status()

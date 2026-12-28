@@ -45,6 +45,7 @@ Unverified steps:
 - WSL and Ubuntu were installed, but the system still needs a reboot before Ubuntu can run.
 - No `cargo xtask certify --fast` run has completed on Linux.
 - No Linux CI job has passed end to end.
+- The Windows-only integration tests that were cfg-gated in `f6401718` were ported to Linux on 2026-12-28 (`p3_f1_extern_c_abi_controls`, `p3_f4_python_cdylib_controls`, `p3_f4_rust_cdylib_controls`, `p3_integer_width_audit_controls`, `p3_pointer_type_audit_controls`, `p2_s3_files_os_controls` control 10, and `srp01_real_world` drop-gate cell). They compile and pass on Windows; their Linux run is not yet measured (the `linux-posix` CI job must confirm it). `p3_f4_python_cdylib_controls` needs Python 3 development headers and library on Linux.
 - `src/qamar/runtime.c` and the hello program have not been compiled and linked on Linux.
 
 Do not treat a green Windows job as proof that Linux works.
@@ -71,6 +72,7 @@ Certification is strong, but blockers remain:
 - Full debug/release suites have been run for the P2 closure and P3/F1/F2 (latest S4 chains: debug 313 result lines, 4979 passed, 0 failed; release 313 result lines, 4972 passed, 2 failed — only the `cli_drop_loss_injection` pair (hook debug-only then; fixed 2026-12-27); P3/F1 chains: debug 324 result lines/5036 passed/3 failed/51 ignored; release 325 result lines/5030 passed/16 failed/51 ignored — F1 tests all green; P3/F2 chains 2026-12-26: debug 327 result lines/5073 passed/3 failed/51 ignored; release 327 result lines/5066 passed/5 failed/51 ignored — F2 controls 12/12 in both profiles; at the time the P3/F3+F4 chains were debug 5084/3/51 and release 5077/5/51 — the failures were the 3 `m5_diagnostic_surface_baseline` gap tests plus 2 `cli_drop_loss_injection` tests, both fixed on 2026-12-27; latest debug chain: 330 targets, 5106 passed, 0 failed, 51 ignored, exit 0, `target/full_chain_debug_final.log`; latest release chain: 330 targets, 5101 passed, 0 failed, 51 ignored, exit 0, `target/full_chain_release_final.log`), but P5 re-certification after the 2026-12-22/23/25/26 P2/P3 additions has not yet been run. The `m5_diagnostic_surface_baseline` counts now match the measured 34/8 (they were fixed in the test expectations, not by relaxing a threshold).
 - No explicit approval to lift CAUTION has been recorded.
 - P5 re-certification on current HEAD `9c1a7b6e` (2026-12-28) failed at `full_test_suite`: Level 0 — Build only, Overall FAIL (exit 4). The failing test target must be fixed and the certificate re-run before CAUTION can be reviewed.
+- The ported Windows-only integration tests pass on Windows only; Linux behavior is still unmeasured, so no production-readiness claim is made for Linux.
 
 CAUTION is not lifted.
 

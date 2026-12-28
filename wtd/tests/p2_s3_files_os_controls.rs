@@ -380,25 +380,34 @@ fn p2_s3_args_utf8_argv_and_argc() {
 
 // ─── Control 10: OS name and working directory ───
 #[test]
-#[cfg(target_os = "windows")]
-fn p2_s3_cwd_and_os_name_windows() {
-    let src = r#"
-دالة رئيسية() -> عدد {
-    إذا (مقارنة_نصوص(نظام_اسم(), "Windows") == 0) { اطبع_نص("OS_WINDOWS_OK") } وإلا { اطبع_نص("OS_BAD") }
+fn p2_s3_cwd_and_os_name() {
+    // The OS name comes from the host, so the expected name is platform-aware:
+    // `Windows` on Windows and `Linux` on Linux. An absolute path contains a
+    // drive colon on Windows and starts with `/` on POSIX.
+    let (os_name, abs_probe, abs_ok) = if cfg!(target_os = "windows") {
+        ("Windows", "نص_ابحث(ح1, \":\") >= 0", "CWD_ABS_OK")
+    } else {
+        ("Linux", "نص_ابحث(ح1, \"/\") == 0", "CWD_ABS_OK")
+    };
+    let src = format!(
+        r#"
+دالة رئيسية() -> عدد {{
+    إذا (مقارنة_نصوص(نظام_اسم(), "{os_name}") == 0) {{ اطبع_نص("OS_OK") }} وإلا {{ اطبع_نص("OS_BAD") }}
     متغير ح1 = مسار_التشغيل_الحالي()
     متغير ح2 = نظام_مسار_العمل()
     متغير ح3 = _احصل_مسار_حالي_c()
-    إذا (نص_فارغ(ح1)) { اطبع_نص("CWD_EMPTY_BAD") } وإلا { اطبع_نص("CWD_NONEMPTY_OK") }
-    إذا (نص_ابحث(ح1, ":") >= 0) { اطبع_نص("CWD_ABS_OK") } وإلا { اطبع_نص("CWD_ABS_BAD") }
-    إذا (مقارنة_نصوص(ح1, ح2) == 0) { اطبع_نص("CWD_SAME_OK") } وإلا { اطبع_نص("CWD_SAME_BAD") }
-    إذا (مقارنة_نصوص(ح1, ح3) == 0) { اطبع_نص("CWD_C_SAME_OK") } وإلا { اطبع_نص("CWD_C_SAME_BAD") }
+    إذا (نص_فارغ(ح1)) {{ اطبع_نص("CWD_EMPTY_BAD") }} وإلا {{ اطبع_نص("CWD_NONEMPTY_OK") }}
+    إذا ({abs_probe}) {{ اطبع_نص("{abs_ok}") }} وإلا {{ اطبع_نص("CWD_ABS_BAD") }}
+    إذا (مقارنة_نصوص(ح1, ح2) == 0) {{ اطبع_نص("CWD_SAME_OK") }} وإلا {{ اطبع_نص("CWD_SAME_BAD") }}
+    إذا (مقارنة_نصوص(ح1, ح3) == 0) {{ اطبع_نص("CWD_C_SAME_OK") }} وإلا {{ اطبع_نص("CWD_C_SAME_BAD") }}
     رجع 0
-}
-"#;
+}}
+"#
+    );
     assert_both_routes(
         "p2_s3_cwd",
-        src,
-        "OS_WINDOWS_OK\nCWD_NONEMPTY_OK\nCWD_ABS_OK\nCWD_SAME_OK\nCWD_C_SAME_OK",
+        &src,
+        "OS_OK\nCWD_NONEMPTY_OK\nCWD_ABS_OK\nCWD_SAME_OK\nCWD_C_SAME_OK",
     );
 }
 

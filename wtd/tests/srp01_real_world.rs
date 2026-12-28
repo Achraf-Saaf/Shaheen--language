@@ -57,12 +57,13 @@ fn run_local_runtime(file: &str, extra_args: &[&str]) -> Output {
     ]
     .into_iter()
     .flatten()
-    .find(|p| p.join("bin").is_dir())
-    .unwrap_or_else(|| {
-        panic!(
-            "bundled LLVM toolchain not found: set SHAHIN_LLVM_PREFIX or extract {LLVM_DIR}"
-        )
-    });
+    .find(|p| p.join("bin").is_dir());
+    // POSIX hosts use the LLVM tools on PATH when SHAHIN_LLVM_PREFIX is unset;
+    // Windows requires the bundled toolchain.
+    #[cfg(target_os = "windows")]
+    let llvm = Some(llvm.unwrap_or_else(|| {
+        panic!("bundled LLVM toolchain not found: set SHAHIN_LLVM_PREFIX or extract {LLVM_DIR}")
+    }));
     let w64 = [std::env::var_os("SHAHIN_W64DEVKIT").map(PathBuf::from)]
         .into_iter()
         .flatten()
@@ -78,40 +79,51 @@ fn run_local_runtime(file: &str, extra_args: &[&str]) -> Output {
                 })
                 .map(|e| e.path()),
         )
-        .find(|p| p.join("bin").is_dir())
-        .unwrap_or_else(|| {
-            panic!("bundled w64devkit not found: set SHAHIN_W64DEVKIT to a root containing bin")
-        });
+        .find(|p| p.join("bin").is_dir());
+    #[cfg(target_os = "windows")]
+    let w64 = Some(w64.unwrap_or_else(|| {
+        panic!("bundled w64devkit not found: set SHAHIN_W64DEVKIT to a root containing bin")
+    }));
 
     fs::create_dir_all(&work).expect("create SRP-01 runtime directory");
-    assert!(
-        llvm.join("bin").is_dir(),
-        "bundled LLVM bin directory is missing: {}",
-        llvm.display()
-    );
-    assert!(
-        w64.join("bin").is_dir(),
-        "bundled w64devkit bin directory is missing: {}",
-        w64.display()
-    );
+    let mut path_entries: Vec<PathBuf> = Vec::new();
+    if let Some(llvm) = &llvm {
+        assert!(
+            llvm.join("bin").is_dir(),
+            "bundled LLVM bin directory is missing: {}",
+            llvm.display()
+        );
+        path_entries.push(llvm.join("bin"));
+    }
+    if let Some(w64) = &w64 {
+        assert!(
+            w64.join("bin").is_dir(),
+            "bundled w64devkit bin directory is missing: {}",
+            w64.display()
+        );
+        path_entries.push(w64.join("bin"));
+    }
 
     let old_path = env::var_os("PATH").unwrap_or_default();
-    let mut path_entries = vec![llvm.join("bin"), w64.join("bin")];
     path_entries.extend(env::split_paths(&old_path));
     let path = env::join_paths(path_entries).expect("compose runtime PATH");
 
     let source = root.join("tests").join("srp01").join(file);
-    Command::new(env!("CARGO_BIN_EXE_shahin"))
-        .arg(&source)
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_shahin"));
+    cmd.arg(&source)
         .args(extra_args)
         .current_dir(&work)
-        .env("SHAHIN_LLVM_PREFIX", &llvm)
-        .env("SHAHIN_W64DEVKIT", &w64)
         .env("PATH", path)
         .env("TEMP", &work)
         .env("TMP", &work)
-        .env("TMPDIR", &work)
-        .output()
+        .env("TMPDIR", &work);
+    if let Some(llvm) = &llvm {
+        cmd.env("SHAHIN_LLVM_PREFIX", llvm);
+    }
+    if let Some(w64) = &w64 {
+        cmd.env("SHAHIN_W64DEVKIT", w64);
+    }
+    cmd.output()
         .expect("run Shahin SRP-01 local runtime cell")
 }
 
@@ -524,7 +536,6 @@ fn generic_identity_legacy_runtime_executes() {
 }
 
 #[test]
-#[cfg(target_os = "windows")]
 fn arena_generic_identity_with_concrete_copy_type_passes_drop_gate() {
     let _guard = RUNTIME_LOCK.lock().expect("runtime lock");
     let output = run_local_runtime(

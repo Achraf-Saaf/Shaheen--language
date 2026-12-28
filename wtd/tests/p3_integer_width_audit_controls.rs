@@ -1,4 +1,3 @@
-#![cfg(target_os = "windows")]
 //! Integer-width audit controls (P3).
 //!
 //! These controls pin the LLVM IR width conversions that the earlier G4/F1
@@ -14,8 +13,9 @@
 //!
 //! Every control runs on both routes (`--arena` off and on).
 
+mod common;
+
 use std::fs;
-use std::path::PathBuf;
 use std::process::Command;
 
 fn compile_and_run(
@@ -65,14 +65,13 @@ fn build_c_int32_lib(dir: &std::path::Path) {
         "#include <stdint.h>\nint32_t shahin_add32(int32_t a, int32_t b) { return a + b; }\n",
     )
     .expect("write C");
-    let w64 = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("w64devkit");
-    let status = Command::new(w64.join("bin").join("gcc.exe"))
+    let status = Command::new(common::toolchain::c_tool("gcc"))
         .args(["-c", "int32_audit.c", "-o", "int32_audit.o"])
         .current_dir(dir)
         .status()
         .expect("gcc");
     assert!(status.success(), "gcc failed to build the int32 C library");
-    let status = Command::new(w64.join("bin").join("ar.exe"))
+    let status = Command::new(common::toolchain::c_tool("ar"))
         .args(["rcs", "libshahin_i32_audit.a", "int32_audit.o"])
         .current_dir(dir)
         .status()
