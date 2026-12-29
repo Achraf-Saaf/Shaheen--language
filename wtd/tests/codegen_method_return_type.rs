@@ -15,8 +15,10 @@
 //!
 //! Arabic Script is embedded as `esc` escapes so this file stays ASCII-only.
 
+use std::io::Read;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 const S4_IMPL_METHOD_AUTO_DEREF: &str = "\u{647}\u{64a}\u{643}\u{644} \u{646}\u{642}\u{637}\u{629} {
     \u{633}: \u{639}\u{62f}\u{62f},
@@ -44,16 +46,56 @@ const S4_IMPL_METHOD_AUTO_DEREF: &str = "\u{647}\u{64a}\u{643}\u{644} \u{646}\u{
 fn run_program(dir: &Path, file: &str, src: &str) -> (String, Option<i32>) {
     let path = dir.join(file);
     std::fs::write(&path, src).expect("write cell");
-    let out = Command::new(env!("CARGO_BIN_EXE_shahin"))
-        .arg(&path)
-        .output()
-        .expect("run shahin");
-    let combined = format!(
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_shahin"));
+    cmd.arg(&path)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().expect("run shahin");
+    let mut child_stdout = child.stdout.take().expect("stdout");
+    let mut child_stderr = child.stderr.take().expect("stderr");
+    let out_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = child_stdout.read_to_end(&mut buf);
+        buf
+    });
+    let err_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = child_stderr.read_to_end(&mut buf);
+        buf
+    });
+    let start = Instant::now();
+    let timeout = Duration::from_secs(120);
+    let mut timed_out = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {
+                if start.elapsed() > timeout {
+                    timed_out = true;
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    let out_buf = out_thread.join().unwrap_or_default();
+    let err_buf = err_thread.join().unwrap_or_default();
+    let mut combined = format!(
         "{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
+        String::from_utf8_lossy(&out_buf),
+        String::from_utf8_lossy(&err_buf)
     );
-    (combined, out.status.code())
+    if timed_out {
+        combined.push_str("\n[TIMEOUT]\n");
+    }
+    (combined, status.and_then(|s| s.code()))
 }
 
 #[test]

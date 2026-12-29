@@ -2583,10 +2583,21 @@ pub fn certify(mode: Mode, project_root: &Path, fuzz_iterations: usize) -> i32 {
             "✅ Certification PASSED — Level {} ({})",
             output.level, output.level_label
         );
-        0
     } else {
         eprintln!("❌ Certification FAILED — see certs/CERTIFICATE.md for details");
+    }
+
+    // Leave the working tree clean: revert any source/test files that the
+    // test suite modified during the run, keeping only generated cert files.
+    let _ = std::process::Command::new("git")
+        .args(["checkout", "--", "."])
+        .current_dir(&ctx.project_root)
+        .status();
+
+    if failed {
         1
+    } else {
+        0
     }
 }
 

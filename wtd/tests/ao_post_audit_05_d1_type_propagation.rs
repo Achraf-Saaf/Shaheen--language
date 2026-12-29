@@ -146,18 +146,21 @@ fn prod_mir_json(source: &str) -> String {
 /// EXEC: compile the production IR and run it, returning captured stdout.
 fn prod_compile_and_run(source: &str, exe_name: &str) -> Result<String, String> {
     let text = prod_ir(source);
-    let dir = std::env::temp_dir().join("shahin_ao05_d1");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let exe = dir.join(exe_name);
-    let exe_str = exe.to_string_lossy().to_string();
-    shahin::qamar::compile::compile_to_exe(&text, &exe_str, false)
-        .map_err(|e| format!("compile_to_exe failed: {}\n--- IR ---\n{}", e, text))?;
-    let result = shahin::qamar::compile::run_exe(&exe_str);
-    let _ = std::fs::remove_file(&exe);
-    let _ = std::fs::remove_file(format!("{}.ll", exe_str));
-    let _ = std::fs::remove_file(format!("{}.obj", exe_str));
-    let _ = std::fs::remove_file(format!("{}_runtime.obj", exe_str));
-    result
+    let exe_name = exe_name.to_string();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let exe = dir.path().join(&exe_name);
+        let exe_str = exe.to_string_lossy().to_string();
+        let res = shahin::qamar::compile::compile_to_exe(&text, &exe_str, false)
+            .map_err(|e| format!("compile_to_exe failed: {}\n--- IR ---\n{}", e, text))
+            .and_then(|_| shahin::qamar::compile::run_exe(&exe_str));
+        let _ = tx.send(res);
+    });
+    match rx.recv_timeout(std::time::Duration::from_secs(120)) {
+        Ok(res) => res,
+        Err(_) => Err("compile/run timed out".to_string()),
+    }
 }
 
 // ---------------------------------------------------------------------------
