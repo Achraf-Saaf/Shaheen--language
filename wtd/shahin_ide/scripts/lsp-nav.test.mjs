@@ -142,9 +142,12 @@ test("nav_references_reports_and_selects", async () => {
   assert.equal(view.state.selection.main.head, view.state.doc.line(1).from + 4);
 });
 
+const PREP_RANGE = { start: { line: 0, character: 0 }, end: { line: 0, character: 4 } };
+
 test("nav_rename_applies_workspace_edit_atomically", async () => {
   const session = fakeSession({
     responses: {
+      lsp_prepare_rename: PREP_RANGE,
       lsp_rename: {
         changes: {
           [URI]: [
@@ -165,8 +168,9 @@ test("nav_rename_applies_workspace_edit_atomically", async () => {
   view.dispatch({ selection: EditorSelection.cursor(1) });
   assert.equal(lspRenameSymbol(view), true);
   await sleep(40);
-  assert.equal(session.requests[0].command, "lsp_rename");
-  assert.equal(session.requests[0].args.newName, "جديد");
+  assert.equal(session.requests[0].command, "lsp_prepare_rename");
+  assert.equal(session.requests[1].command, "lsp_rename");
+  assert.equal(session.requests[1].args.newName, "جديد");
   const after = view.state.doc.toString();
   assert.ok(after.includes("جديد"), "rename applied");
   assert.ok(!after.includes("alfa"), "old name gone");
@@ -176,7 +180,7 @@ test("nav_rename_applies_workspace_edit_atomically", async () => {
 });
 
 test("nav_rename_cancel_sends_nothing", async () => {
-  const session = fakeSession({});
+  const session = fakeSession({ responses: { lsp_prepare_rename: PREP_RANGE } });
   const binding = {
     session,
     getUri: () => URI,
@@ -186,7 +190,11 @@ test("nav_rename_cancel_sends_nothing", async () => {
   view.dispatch({ selection: EditorSelection.cursor(8) });
   assert.equal(lspRenameSymbol(view), true);
   await sleep(30);
-  assert.equal(session.requests.length, 0, "no request on cancel");
+  assert.equal(
+    session.requests.filter((r) => r.command === "lsp_rename").length,
+    0,
+    "no rename request on cancel",
+  );
   assert.equal(view.state.doc.toString(), "دالة alfa() {}\n");
 });
 
@@ -194,6 +202,7 @@ test("nav_rename_cross_file_uses_apply_file_edits", async () => {
   const applied = [];
   const session = fakeSession({
     responses: {
+      lsp_prepare_rename: PREP_RANGE,
       lsp_rename: {
         changes: {
           [URI]: [
@@ -311,6 +320,93 @@ test("applyTextEditsToString_offsets", () => {
   // lspRangeToCm sanity on a real doc
   const state = EditorState.create({ doc: "0123456789" });
   assert.deepEqual(lspRangeToCm(state.doc, { start: { line: 0, character: 2 }, end: { line: 0, character: 5 } }), { from: 2, to: 5 });
+});
+
+// ── P4/S6: prepareRename pre-check ──────────────────────────────────────
+
+test("nav_rename_prepare_null_aborts_before_prompt", async () => {
+  let prompted = 0;
+  const session = fakeSession({ responses: { lsp_prepare_rename: null } });
+  const notices = [];
+  const binding = {
+    session,
+    getUri: () => URI,
+    promptRename: async () => {
+      prompted++;
+      return "x";
+    },
+    notify: (m) => notices.push(m),
+  };
+  const view = tracked("دالة alfa() {}\n", binding);
+  view.dispatch({ selection: EditorSelection.cursor(8) });
+  assert.equal(lspRenameSymbol(view), true);
+  await sleep(30);
+  assert.equal(prompted, 0, "prompt must not fire when prepare says null");
+  assert.equal(
+    session.requests.filter((r) => r.command === "lsp_rename").length,
+    0,
+  );
+  assert.ok(notices.some((m) => m.includes("لا يمكن إعادة تسمية")));
+});
+
+test("nav_rename_prepare_range_selects_and_prefills", async () => {
+  const seen = [];
+  const session = fakeSession({
+    responses: {
+      // authoritative token range differs from the cursor word
+      lsp_prepare_rename: {
+        start: { line: 0, character: 3 },
+        end: { line: 0, character: 7 },
+      },
+      lsp_rename: { changes: {} },
+    },
+  });
+  const binding = {
+    session,
+    getUri: () => URI,
+    promptRename: async (current) => {
+      seen.push(current);
+      return null; // cancel after prefill observed
+    },
+  };
+  const view = tracked("xx alfa yy\n", binding);
+  view.dispatch({ selection: EditorSelection.cursor(7) });
+  assert.equal(lspRenameSymbol(view), true);
+  await sleep(30);
+  assert.deepEqual(seen, ["alfa"], "prefill is the prepare range text");
+  const sel = view.state.selection.main;
+  assert.equal(sel.head, 7);
+  assert.equal(sel.anchor, 3);
+});
+
+test("nav_rename_prepare_error_aborts", async () => {
+  let prompted = 0;
+  const session = fakeSession({});
+  session.request = async (command) => {
+    session.requests.push({ command });
+    if (command === "lsp_prepare_rename") throw new Error("sidecar gone");
+    return null;
+  };
+  const notices = [];
+  const binding = {
+    session,
+    getUri: () => URI,
+    promptRename: async () => {
+      prompted++;
+      return "x";
+    },
+    notify: (m) => notices.push(m),
+  };
+  const view = tracked("دالة alfa() {}\n", binding);
+  view.dispatch({ selection: EditorSelection.cursor(8) });
+  assert.equal(lspRenameSymbol(view), true);
+  await sleep(30);
+  assert.equal(prompted, 0);
+  assert.equal(
+    session.requests.filter((r) => r.command === "lsp_rename").length,
+    0,
+  );
+  assert.ok(notices.some((m) => m.includes("فشل فحص إعادة التسمية")));
 });
 
 after(() => {

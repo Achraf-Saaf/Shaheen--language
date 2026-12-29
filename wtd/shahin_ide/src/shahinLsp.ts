@@ -455,7 +455,34 @@ export const lspRenameSymbol: Command = (view) => {
   const uri = binding.getUri();
   const position = lspPositionAt(view, view.state.selection.main.head);
   void (async () => {
-    const newName = await binding.promptRename!(word.text);
+    // P4/S6: server-side prepareRename is the authority on whether this
+    // position is renameable — checked BEFORE prompting (fail-closed:
+    // null result or request error both abort with zero prompts/requests).
+    let prefill = word.text;
+    try {
+      const prep = await binding.session.request<
+        { range?: LspRange } | LspRange | null
+      >("lsp_prepare_rename", { uri, position });
+      const prepRange =
+        prep != null && typeof prep === "object" && "range" in prep
+          ? (prep as { range?: LspRange }).range
+          : (prep as LspRange | null);
+      if (prep == null || prepRange == null || prepRange.start == null) {
+        binding.notify?.("لا يمكن إعادة تسمية هذا الرمز.");
+        return;
+      }
+      const span = lspRangeToCm(view.state.doc, prepRange);
+      view.dispatch({
+        selection: { anchor: span.from, head: span.to },
+        scrollIntoView: true,
+      });
+      const sliced = view.state.doc.sliceString(span.from, span.to);
+      if (sliced) prefill = sliced;
+    } catch (e) {
+      binding.notify?.(`فشل فحص إعادة التسمية: ${String(e)}`);
+      return;
+    }
+    const newName = await binding.promptRename!(prefill);
     if (newName == null || newName === "") return; // cancel: nothing sent
     const result = await binding.session.request<{
       changes?: WorkspaceEditChanges;

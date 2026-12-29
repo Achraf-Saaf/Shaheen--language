@@ -241,7 +241,13 @@ fn p4_s1_initialize_capabilities_only_implemented() {
     assert_eq!(caps["hoverProvider"], json!(true));
     assert_eq!(caps["definitionProvider"], json!(true));
     assert_eq!(caps["referencesProvider"], json!(true));
-    assert_eq!(caps["renameProvider"], json!(true));
+    // P4/S6: renameProvider is now an options object advertising
+    // prepareProvider (prepareRename is implemented + gated).
+    assert_eq!(
+        caps["renameProvider"]["prepareProvider"],
+        json!(true),
+        "renameProvider: {caps}"
+    );
     assert_eq!(caps["documentSymbolProvider"], json!(true));
     c.shutdown_exit();
 }

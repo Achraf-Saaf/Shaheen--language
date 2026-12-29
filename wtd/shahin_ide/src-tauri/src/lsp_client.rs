@@ -930,6 +930,18 @@ impl LspManager {
         )
     }
 
+    pub fn prepare_rename(
+        &self,
+        uri_or_path: &str,
+        position: Value,
+    ) -> Result<Value, String> {
+        self.doc_request(
+            uri_or_path,
+            "textDocument/prepareRename",
+            json!({ "position": position }),
+        )
+    }
+
     pub fn rename(
         &self,
         uri_or_path: &str,

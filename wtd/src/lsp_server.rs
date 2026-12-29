@@ -55,7 +55,12 @@ impl LspServer {
                 hover_provider: Some(HoverProviderCapability::Simple(true)),
                 definition_provider: Some(OneOf::Left(true)),
                 references_provider: Some(OneOf::Left(true)),
-                rename_provider: Some(OneOf::Left(true)),
+                // P4/S6: prepareProvider is honest — handle_prepare_rename
+                // and the dispatcher arm already exist and are gated.
+                rename_provider: Some(OneOf::Right(RenameOptions {
+                    prepare_provider: Some(true),
+                    work_done_progress_options: Default::default(),
+                })),
                 // ADR-IDE-ARCH-01 rule 2: advertise ONLY methods that are
                 // implemented. Formatting, code actions, semantic tokens,
                 // range formatting, workspace symbols, and executeCommand are

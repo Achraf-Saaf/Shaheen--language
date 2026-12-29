@@ -1492,6 +1492,16 @@ async fn lsp_references(
 }
 
 #[tauri::command]
+async fn lsp_prepare_rename(
+    state: tauri::State<'_, Arc<LspManager>>,
+    uri: String,
+    position: Value,
+) -> Result<Value, String> {
+    let manager = state.inner().clone();
+    lsp_blocking(manager, move |m| m.prepare_rename(&uri, position)).await
+}
+
+#[tauri::command]
 async fn lsp_rename(
     state: tauri::State<'_, Arc<LspManager>>,
     uri: String,
@@ -1534,6 +1544,7 @@ pub fn run() {
             lsp_hover,
             lsp_definition,
             lsp_references,
+            lsp_prepare_rename,
             lsp_rename,
             lsp_symbols
         ])

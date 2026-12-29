@@ -366,6 +366,20 @@
 - [x] تجميد `%TEMP%\shahin_snap_live22_20261229` + `%TEMP%\snap_live22_hashes_20261229.txt` (**610/610** `.rs`، `diff_count=0`)؛ بصمات ملفات الواجهة في `RESULTS_P4_S4_IDE_FRONTEND.md` §6؛ `MILESTONE_P4_S4.md`
 - [ ] متبقٍ في P4: M3 الجزء 2 (S5: rename/WorkspaceEdit، مراجع، outline، شريط حالة) + E2E يدوي داخل Tauri، توسيع سطح LSP، then P5 تصديق؛ **CAUTION مستمر**
 
+### P4 — S5 (واجهة IDE الجزء 2: تنقّل/إعادة تسمية/outline/شريط حالة — M3.4–M3.7) — مغلقة قياسًا 2026-12-29؛ P4 غير مغلقة
+- [x] `docs/compiler/AO-P4-S5-IDE-FRONTEND-2-PREREG-01.md` مجمّد (SHA-256 `CF4AA37E1806C69DC10E7F69E262087755B21DD7563CAA06DCC1D5A61B37A44F`) قبل أي كود إنتاجي
+- [x] F12 تعريف / Shift+F12 مراجع / F2 إعادة تسمية بـ WorkspaceEdit معاملة واحدة + `applyFileEdits` للملفات الأخرى، outline من `lsp_symbols` (متداخل ومسطح)، شريط حالة بالحالات الأربع + latency + «التحليل غير متاح»
+- [x] ضوابط `scripts/lsp-nav.test.mjs` 11/11 + `npm test` 71/71 + `tsc && vite build` أخضر + `test:tauri` 26+14 أخضر؛ طفرات 3/3 killed/restored بايت-مطابق؛ تجميد `live23` (630/630 `.rs`، `diff_count=0`)
+- [x] `docs/compiler/RESULTS_P4_S5_IDE_FRONTEND_2.md` + `MILESTONE_P4_S5.md`؛ الالتزام `b391013a`
+
+### P4 — S6 (سطح LSP 1: prepareRename end-to-end) — مغلقة قياسًا 2026-12-29؛ P4 غير مغلقة
+- [x] `docs/compiler/AO-P4-S6-LSP-SURFACE-1-PREREG-01.md` مجمّد (SHA-256 `77AC65DB046E036986AECB2622885E8BE00D7AB7D59DDCB6B918031CA420ADA5`) قبل أي كود إنتاجي
+- [x] `renameProvider` يعلن `prepareProvider:true`؛ `LspManager::prepare_rename` + أمر `lsp_prepare_rename`؛ `lspRenameSymbol` يفحص prepare قبل الطلب — `null`/خطأ ⇒ إجهاض fail-closed بلا طلب rename
+- [x] ضوابط `p4_s6_prepare_rename_controls` 4/4 debug+release؛ `p4_s1` 19/19 (pin محدَّث)؛ `lsp_transport` 15/15؛ `lsp-nav` 14/14؛ `npm test` 74/74؛ طفرات 3/3 killed/restored بايت-مطابق
+- [x] سلسلتا debug **5135/0/51 EXIT=0** (`target/p4_s6_debug_chain.log`) وrelease **5168/0/51 EXIT=0** (`target/p4_s6_release_chain.log`) — انظر `RESULTS_P4_S6_LSP_SURFACE_1.md` §5؛ تجميد `live25` (633/633 `.rs`)
+- [x] حادثة موثّقة: `git stash` لوكيل موازٍ ابتلع الشغل غير الملتزم — استُعيد انتقائيًا من `stash@{0}`/`^3` (B30 مُلتزم في `4590e11f` فلم يُستعد)؛ `RESULTS §4`
+- [ ] متبقٍ في P4: E2E يدوي داخل Tauri (معيار خروج M3)، توسيع سطح LSP حسب حاجة حقيقية + M6 bundling، then P5 إعادة تصديق للـHEAD؛ **CAUTION مستمر**
+
 ### مستقل (لا يُدمج في Option B)
 - [ ] شكل 1 المتداخل بالعمق 3+ · بقايا شكل 3 (الطفرات المُزاحة، `element_handle`، `free_with_drop`، `drop_elements`)
 - [ ] خطة التنفيذ المرتَّبة إلى لغة مكتملة: [`docs/MASTER_EXECUTION_PLAN.md`](docs/MASTER_EXECUTION_PLAN.md) (P0 ملكية → P1 أنواع/تعميم → P2 نواة قياسية → P3 FFI/تزامن → P4 أدوات → P5 تصديق قبل رفع CAUTION)

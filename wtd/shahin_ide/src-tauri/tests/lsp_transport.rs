@@ -525,6 +525,7 @@ fn p4s3_doc_requests_route_and_return_lsp_payloads() {
         ("completion", manager.completion("prog.sha", pos.clone())),
         ("symbols", manager.symbols("prog.sha")),
         ("references", manager.references("prog.sha", pos.clone())),
+        ("prepare_rename", manager.prepare_rename("prog.sha", pos.clone())),
         ("rename", manager.rename("prog.sha", pos, "مجموع")),
     ] {
         match result {
@@ -532,5 +533,34 @@ fn p4s3_doc_requests_route_and_return_lsp_payloads() {
             Err(e) => assert!(!transport_err(&e), "{name} transport failure: {e}"),
         }
     }
+    manager.stop().unwrap();
+}
+
+#[test]
+fn p4s6_prepare_rename_routes_and_returns_payload() {
+    let (manager, ws, _rx) = started_manager("prepare");
+    let file = ws.join("prog.sha");
+    write_file(&file, PROG_SRC);
+    manager.did_open("prog.sha", PROG_SRC).unwrap();
+
+    // Cursor inside the `جمع` call — prepareRename must return the
+    // server's range payload (or null), never a transport error.
+    let pos = json!({ "line": 4, "character": 15 });
+    let result = manager
+        .prepare_rename("prog.sha", pos)
+        .expect("prepare_rename transport");
+    assert!(
+        result.is_object() || result.is_null(),
+        "prepareRename payload must be a range object or null: {result}"
+    );
+
+    // Same containment rule as every document command.
+    let err = manager
+        .prepare_rename("../escape.sha", json!({ "line": 0, "character": 0 }))
+        .expect_err("outside-workspace URI must be rejected");
+    assert!(
+        err.contains("خارج") || err.contains("الخروج") || err.contains("workspace"),
+        "{err}"
+    );
     manager.stop().unwrap();
 }
