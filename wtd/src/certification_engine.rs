@@ -1301,7 +1301,10 @@ fn check_full_test_suite(ctx: &CertificationContext) -> CheckResult {
     let (_, out, err) = run_command(&["cargo", "test", "--quiet"], &ctx.project_root);
     println!("  ✔ Full cargo test suite finished.");
     let _ = std::io::stdout().flush();
-    let (ok, passed) = parse_test_summary(&format!("{}\n{}", out, err));
+    let combined = format!("{}\n{}", out, err);
+    let log_path = ctx.project_root.join("full_test_suite.log");
+    let _ = std::fs::write(&log_path, &combined);
+    let (ok, passed) = parse_test_summary(&combined);
     if ok {
         CheckResult::pass(
             "full_test_suite",
@@ -1314,7 +1317,7 @@ fn check_full_test_suite(ctx: &CertificationContext) -> CheckResult {
             "full_test_suite",
             Category::UnitTests,
             "cargo test suite has failures",
-            format!("{} tests passed; run `cargo test` for details", passed),
+            format!("{} tests passed; output saved to {}", passed, log_path.display()),
         )
     }
 }
