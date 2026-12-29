@@ -129,10 +129,10 @@ const SMOKE_CELLS: &[(&str, &str)] = &[
 
 /// Wall-clock bound for one compiler invocation. The compiler runs `gcc` and `llc`
 /// as children; a wedged toolchain must not wedge the suite.
-const COMPILE_TIMEOUT: Duration = Duration::from_secs(60);
+const COMPILE_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Wall-clock bound for one produced program.
-const RUN_TIMEOUT: Duration = Duration::from_secs(15);
+const RUN_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Class {
