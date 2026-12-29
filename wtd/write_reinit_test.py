@@ -1,4 +1,0 @@
-src = '\u0647\u064a\u0643\u0644 \u062b\u0644\u0627\u062b\u064a {\n    \u0623: \u0646\u0635,\n    \u0628: \u0646\u0635,\n    \u062c: \u0646\u0635,\n}\n\n\u062f\u0627\u0644\u0629 foo() -> \u0639\u062f\u062f {\n    \u0645\u062a\u063a\u064a\u0631 \u0643 = \u062b\u0644\u0627\u062b\u064a { \u0623: "\u0633", \u0628: "\u0635", \u062c: "\u0639" }\n    \u0645\u062a\u063a\u064a\u0631 \u0639 = \u0643.\u0623\n    \u0643.\u0623 = "\u062c\u062f\u064a\u062f"\n    \u0631\u062c\u0639 0\n}\n'
-with open('A:\\wtd\\wtd\\test_reinit.sha', 'w', encoding='utf-8') as f:
-    f.write(src)
-print("Written to test_reinit.sha")
