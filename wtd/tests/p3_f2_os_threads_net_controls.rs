@@ -47,6 +47,13 @@ impl RunResult {
 
 fn run_with_timeout(cmd: &mut Command, timeout: Duration) -> RunResult {
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    // POSIX: put the child in its own process group so a timeout can kill the
+    // whole tree (compiler plus any gcc/llc/compiled program children).
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
@@ -80,11 +87,24 @@ fn run_with_timeout(cmd: &mut Command, timeout: Duration) -> RunResult {
                 if start.elapsed() > timeout {
                     timed_out = true;
                     // Kill the whole tree (the CLI may have spawned the
-                    // compiled output.exe); an orphaned blocked executable
-                    // would otherwise keep running after the timeout.
-                    let _ = Command::new("taskkill")
-                        .args(["/PID", &child.id().to_string(), "/T", "/F"])
-                        .output();
+                    // compiled output executable); an orphaned blocked
+                    // executable would otherwise keep running after the timeout.
+                    #[cfg(windows)]
+                    {
+                        let _ = Command::new("taskkill")
+                            .args(["/PID", &child.id().to_string(), "/T", "/F"])
+                            .output();
+                    }
+                    #[cfg(unix)]
+                    {
+                        extern "C" {
+                            fn kill(pid: i32, sig: i32) -> i32;
+                        }
+                        // Negative pid = the process group created at spawn.
+                        unsafe {
+                            kill(-(child.id() as i32), 9);
+                        }
+                    }
                     let _ = child.kill();
                     let _ = child.wait();
                     break None;
