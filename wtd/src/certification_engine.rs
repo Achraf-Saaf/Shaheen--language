@@ -2587,10 +2587,11 @@ pub fn certify(mode: Mode, project_root: &Path, fuzz_iterations: usize) -> i32 {
         eprintln!("❌ Certification FAILED — see certs/CERTIFICATE.md for details");
     }
 
-    // Leave the working tree clean: revert any source/test files that the
-    // test suite modified during the run, keeping only generated cert files.
+    // Revert only source/test files that the test suite may have modified
+    // during the run. Other tracked paths (docs, configs, certificates) keep
+    // any unrelated edits, so a run never discards someone else's work.
     let _ = std::process::Command::new("git")
-        .args(["checkout", "--", "."])
+        .args(["checkout", "--", "src", "tests"])
         .current_dir(&ctx.project_root)
         .status();
 
