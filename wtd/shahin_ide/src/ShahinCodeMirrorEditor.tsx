@@ -20,6 +20,9 @@ type ShahinCodeMirrorEditorProps = {
   /** The live session object once created; drives the diagnostics
    *  repaint subscription. */
   lspSession?: LspSession | null;
+  /** Cross-file navigation target: select `line`/`character` (1-based
+   *  line, UTF-16 char offset) whenever `nonce` changes. */
+  jumpRequest?: { line: number; character: number; nonce: number } | null;
 };
 
 export function ShahinCodeMirrorEditor({
@@ -28,6 +31,7 @@ export function ShahinCodeMirrorEditor({
   onCursorChange,
   lsp,
   lspSession,
+  jumpRequest,
 }: ShahinCodeMirrorEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -103,6 +107,20 @@ export function ShahinCodeMirrorEditor({
     view.scrollDOM.scrollLeft = 0;
     onCursorChangeRef.current({ line: 1, column: 1 });
   }, [value]);
+
+  // Cross-file go-to-definition / outline click: select the target
+  // position. Runs after the value-sync effect so it lands on the
+  // freshly created state when a file switch and a jump coincide.
+  const jumpNonce = jumpRequest?.nonce ?? 0;
+  useEffect(() => {
+    const req = jumpRequest;
+    const view = viewRef.current;
+    if (!req || req.nonce !== jumpNonce || !view) return;
+    const line = view.state.doc.line(Math.min(Math.max(req.line, 1), view.state.doc.lines));
+    const pos = Math.min(line.from + Math.max(req.character, 0), line.to);
+    view.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jumpNonce]);
 
   return <div ref={hostRef} className="shahin-cm-editor h-full w-full" />;
 }

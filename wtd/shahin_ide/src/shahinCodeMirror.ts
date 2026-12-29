@@ -40,8 +40,11 @@ import { BUILTINS, classifyWord, normalizeArabic } from "./shahinLexicon.js";
 import {
   lspBindingFacet,
   lspCompletionSource,
+  lspFindReferences,
+  lspGotoDefinition,
   lspHoverSource,
   lspLintExtensions,
+  lspRenameSymbol,
   type LspBinding,
   type LspBindingSource,
 } from "./shahinLsp.ts";
@@ -371,6 +374,15 @@ export function createShahinExtensions(
       ...historyKeymap,
       ...completionKeymap,
       indentWithTab,
+      // M3.4: navigation keys exist only when an LSP binding is wired;
+      // the commands themselves re-check readiness per invocation.
+      ...(getBinding
+        ? [
+            { key: "F12", run: lspGotoDefinition },
+            { key: "Shift-F12", run: lspFindReferences },
+            { key: "F2", run: lspRenameSymbol },
+          ]
+        : []),
     ]),
     EditorView.contentAttributes.of({
       spellcheck: "false",

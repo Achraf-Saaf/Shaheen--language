@@ -17,8 +17,15 @@ import {
 } from "lucide-react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { createLspSession, type LspSession } from "./lspSession";
-import type { LspBinding } from "./shahinLsp.ts";
+import { createLspSession, type LspSession, type LspStatus } from "./lspSession";
+import {
+  applyTextEditsToString,
+  flattenSymbols,
+  lspStatusText,
+  type LspBinding,
+  type LspTextEdit,
+  type OutlineRow,
+} from "./shahinLsp.ts";
 import "./App.css";
 
 const starterCode = `// برنامج الترحيب بلغة شاهين
@@ -34,6 +41,16 @@ function workspaceFileUri(workspaceDir: string, relPath: string): string {
   const joined = `${workspaceDir}/${relPath}`.replace(/\\/g, "/");
   if (joined.startsWith("file:///")) return joined;
   return `file:///${joined.replace(/^\/+/, "")}`;
+}
+
+/** Inverse of workspaceFileUri for navigation/edit callbacks: a
+ *  file:/// URI → workspace-relative path, or null when outside. */
+function workspaceRelFromUri(workspaceDir: string, uri: string): string | null {
+  if (!workspaceDir || !uri.startsWith("file:///")) return null;
+  const p = uri.slice("file:///".length).replace(/\\/g, "/");
+  const ws = workspaceDir.replace(/\\/g, "/").replace(/\/+$/, "");
+  if (!p.startsWith(`${ws}/`)) return null;
+  return p.slice(ws.length + 1);
 }
 
 // One problem as the compiler stated it. Every field is the compiler's own:
@@ -375,6 +392,28 @@ function App() {
   const [compilerInfo, setCompilerInfo] = useState<CompilerStatus | null>(null);
   const [isBuilding, setIsBuilding] = useState(false);
   const [lspSession, setLspSession] = useState<LspSession | null>(null);
+  const [lspUi, setLspUi] = useState<{ status: LspStatus; latencyMs: number }>({
+    status: "stopped",
+    latencyMs: 0,
+  });
+  const [renamePrompt, setRenamePrompt] = useState<{ current: string } | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const renameResolverRef = useRef<((value: string | null) => void) | null>(null);
+  const [jumpRequest, setJumpRequest] = useState<{
+    line: number;
+    character: number;
+    nonce: number;
+  } | null>(null);
+  const jumpNonceRef = useRef(0);
+  const [symbols, setSymbols] = useState<{ uri: string; rows: OutlineRow[] }>({
+    uri: "",
+    rows: [],
+  });
+  const symbolsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fileOpsRef = useRef<{
+    openFile: (path: string) => Promise<void>;
+    applyEdits: (uri: string, edits: LspTextEdit[]) => Promise<void>;
+  }>({ openFile: async () => {}, applyEdits: async () => {} });
   const savedCode = useRef(starterCode);
   const codeRef = useRef(starterCode);
   const workspaceRef = useRef("");
@@ -397,6 +436,30 @@ function App() {
     lspBindingRef.current = {
       session,
       getUri: () => workspaceFileUri(workspaceRef.current, fileRef.current),
+      navigate: (uri, range) => {
+        const rel = workspaceRelFromUri(workspaceRef.current, uri);
+        if (!rel) {
+          setOutput(`التعريف في ملف خارج مساحة العمل: ${uri}`);
+          return;
+        }
+        void fileOpsRef.current.openFile(rel).then(() => {
+          setJumpRequest({
+            line: range.start.line + 1,
+            character: range.start.character,
+            nonce: ++jumpNonceRef.current,
+          });
+        });
+      },
+      promptRename: (current) =>
+        new Promise<string | null>((resolve) => {
+          renameResolverRef.current = resolve;
+          setRenameValue(current);
+          setRenamePrompt({ current });
+        }),
+      notify: (message) => {
+        setOutput((prev) => (prev ? `${prev}\n${message}` : message));
+      },
+      applyFileEdits: (uri, edits) => fileOpsRef.current.applyEdits(uri, edits),
     };
     setLspSession(session);
     return () => {
@@ -412,6 +475,59 @@ function App() {
     void lspSessionRef.current?.start().catch((error) => {
       setOutput(`تعذّر تشغيل خادم اللغة (LSP):\n${String(error)}`);
     });
+  };
+
+  // Status bar mirror: the session is mutable state, so subscribe to
+  // transitions instead of polling.
+  useEffect(() => {
+    if (!lspSession) return;
+    const update = () =>
+      setLspUi({ status: lspSession.status, latencyMs: lspSession.lastLatencyMs });
+    update();
+    return lspSession.onStatus(update);
+  }, [lspSession]);
+
+  // When the sidecar becomes ready, refresh the outline for the open file.
+  useEffect(() => {
+    if (lspUi.status === "ready") void refreshSymbols();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lspUi.status]);
+
+  const answerRename = (value: string | null) => {
+    renameResolverRef.current?.(value);
+    renameResolverRef.current = null;
+    setRenamePrompt(null);
+  };
+
+  /** Cross-file WorkspaceEdit chunk: read → apply → save inside the
+   *  workspace (same containment rule as every document command). */
+  const applyLspFileEdits = async (uri: string, edits: LspTextEdit[]) => {
+    const workspace = workspaceRef.current;
+    const rel = workspaceRelFromUri(workspace, uri);
+    if (!rel) throw new Error(`rename target outside workspace: ${uri}`);
+    if (rel === fileRef.current) return; // current doc is edited in-editor
+    const content = await invoke<string>("read_file", {
+      workspaceDir: workspace,
+      path: rel,
+    });
+    const next = applyTextEditsToString(content, edits);
+    await invoke("save_file", { workspaceDir: workspace, path: rel, content: next });
+    setOutput(`طُبّقت إعادة التسمية على ${rel}.`);
+  };
+
+  const refreshSymbols = async () => {
+    const session = lspSessionRef.current;
+    const uri = workspaceFileUri(workspaceRef.current, fileRef.current);
+    if (!session || session.status !== "ready" || !uri) {
+      setSymbols({ uri: "", rows: [] });
+      return;
+    }
+    try {
+      const result = await session.request("lsp_symbols", { uri });
+      setSymbols({ uri, rows: flattenSymbols(result) });
+    } catch {
+      setSymbols({ uri: "", rows: [] });
+    }
   };
   const workspaceEpoch = useRef(0);
   const fileReadSequence = useRef(0);
@@ -708,6 +824,7 @@ function App() {
         }
         if (nextUri) void lsp.openDocument(nextUri, content).catch(() => {});
       }
+      void refreshSymbols();
     } catch (error) {
       if (requestId !== fileReadSequence.current || selectedWorkspace !== workspaceRef.current) return;
       setOutput(`فشل فتح الملف:\n${String(error)}`);
@@ -783,6 +900,15 @@ function App() {
     });
   };
 
+  fileOpsRef.current = {
+    openFile: (path) => handleFileSelect(path),
+    applyEdits: applyLspFileEdits,
+  };
+
+  const lspUiText = lspStatusText(isDesktopRuntime ? lspUi.status : "browser");
+  const currentFileUri = workspaceFileUri(workspaceRef.current, fileRef.current);
+  const outlineRows = symbols.uri === currentFileUri ? symbols.rows : [];
+
   return (
     <div dir="rtl" lang="ar" className="flex h-screen overflow-hidden bg-gray-900 font-arabic text-gray-300">
       <aside className="flex w-72 shrink-0 flex-col border-l border-gray-800 bg-gray-950">
@@ -844,6 +970,34 @@ function App() {
             </div>
           )}
         </div>
+        {outlineRows.length > 0 && (
+          <div className="border-t border-gray-800">
+            <div className="px-3 pb-1 pt-2 text-[11px] font-bold text-gray-400">
+              الرموز ({outlineRows.length})
+            </div>
+            <div className="ide-scrollbar max-h-44 overflow-y-auto px-2 pb-2">
+              {outlineRows.map((row, index) => (
+                <button
+                  key={`${row.line}-${row.character}-${index}`}
+                  type="button"
+                  onClick={() =>
+                    setJumpRequest({
+                      line: row.line,
+                      character: row.character,
+                      nonce: ++jumpNonceRef.current,
+                    })
+                  }
+                  className="flex w-full items-center gap-1 rounded px-1 py-0.5 text-right text-xs text-gray-300 transition-colors hover:bg-gray-800"
+                  style={{ paddingRight: `${row.depth * 12 + 4}px` }}
+                  title={`${row.kind} — سطر ${row.line}`}
+                >
+                  <span className="truncate font-code" dir="ltr">{row.name}</span>
+                  <span className="mr-auto shrink-0 text-[10px] text-gray-500">{row.kind}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <div className="border-t border-gray-800 px-3 py-2 text-[11px] text-gray-500">
           {files.length} ملف شاهين
         </div>
@@ -918,6 +1072,8 @@ function App() {
               setIsDirty(Boolean(currentFile) && nextCode !== savedCode.current);
               const uri = workspaceFileUri(workspaceRef.current, fileRef.current);
               if (uri) lspSessionRef.current?.changeDocument(uri, nextCode);
+              if (symbolsTimerRef.current) clearTimeout(symbolsTimerRef.current);
+              symbolsTimerRef.current = setTimeout(() => void refreshSymbols(), 800);
             }}
             onCursorChange={setCursor}
             lsp={
@@ -926,7 +1082,22 @@ function App() {
                 : undefined
             }
             lspSession={lspSession}
+            jumpRequest={jumpRequest}
           />
+        </div>
+
+        <div className="flex h-7 shrink-0 items-center gap-3 border-t border-gray-800 bg-gray-950 px-4 text-[11px]">
+          <span className={lspUiText.unavailable ? "text-amber-400" : "text-green-400"}>
+            {lspUiText.label}
+          </span>
+          {lspUi.status === "ready" && (
+            <span className="text-gray-500" dir="ltr">
+              latency {lspUi.latencyMs}ms
+            </span>
+          )}
+          {lspUiText.unavailable && (
+            <span className="text-gray-500">المعجم المحلي فقط</span>
+          )}
         </div>
 
         <section className="flex h-56 shrink-0 flex-col border-t border-gray-800 bg-black">
@@ -1093,6 +1264,58 @@ function App() {
                 className="rounded bg-blue-700 px-4 py-2 text-sm text-white hover:bg-blue-600 disabled:opacity-40"
               >
                 إنشاء
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {renamePrompt && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) answerRename(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="rename-dialog-title"
+            className="w-full max-w-md rounded-lg border border-gray-700 bg-gray-900 p-5 shadow-2xl"
+          >
+            <h2 id="rename-dialog-title" className="mb-4 text-base font-bold text-gray-100">
+              إعادة تسمية «{renamePrompt.current}»
+            </h2>
+            <label htmlFor="rename-input" className="mb-2 block text-sm text-gray-300">
+              الاسم الجديد
+            </label>
+            <input
+              id="rename-input"
+              autoFocus
+              dir="ltr"
+              value={renameValue}
+              onChange={(event) => setRenameValue(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") answerRename(renameValue.trim() || null);
+                if (event.key === "Escape") answerRename(null);
+              }}
+              className="w-full rounded border border-gray-700 bg-gray-950 px-3 py-2 text-left font-code text-sm text-gray-100 outline-none focus:border-blue-500"
+            />
+            <div className="mt-5 flex justify-start gap-2">
+              <button
+                type="button"
+                onClick={() => answerRename(null)}
+                className="rounded border border-gray-700 px-4 py-2 text-sm text-gray-300 hover:bg-gray-800"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                onClick={() => answerRename(renameValue.trim() || null)}
+                disabled={!renameValue.trim()}
+                className="rounded bg-blue-700 px-4 py-2 text-sm text-white hover:bg-blue-600 disabled:opacity-40"
+              >
+                إعادة تسمية
               </button>
             </div>
           </div>

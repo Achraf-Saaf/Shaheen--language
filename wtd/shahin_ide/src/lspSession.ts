@@ -55,6 +55,8 @@ export type LspSession = {
   allDiagnostics(): ReadonlyMap<string, readonly LspDiagnostic[]>;
   /** Fires after each publishDiagnostics store update; returns unsubscribe. */
   onDiagnostics(cb: (uri: string) => void): () => void;
+  /** Fires after every status transition; returns unsubscribe. */
+  onStatus(cb: (ev: StatusEvent) => void): () => void;
   /** Resolves once the session reports ready; used to gate document
    *  notifications so didOpen cannot race initialize. */
   whenReady(): Promise<void>;
@@ -76,9 +78,20 @@ export function createLspSession(options: LspSessionOptions): LspSession {
   const logLines: string[] = [];
   const pendingChanges = new Map<string, { text: string; timer: ReturnType<typeof setTimeout> }>();
   const diagnosticsListeners = new Set<(uri: string) => void>();
+  const statusListeners = new Set<(ev: StatusEvent) => void>();
   let readyWaiters: Array<() => void> = [];
   let disposed = false;
   const unlisten: Array<() => void> = [];
+
+  function emitStatus(ev: StatusEvent) {
+    for (const cb of statusListeners) {
+      try {
+        cb(ev);
+      } catch {
+        /* listener errors must not break the session */
+      }
+    }
+  }
 
   function notifyReady() {
     if (status !== "ready") return;
@@ -127,6 +140,7 @@ export function createLspSession(options: LspSessionOptions): LspSession {
       status = ev.state as LspStatus;
       if (typeof ev.latency_ms === "number") lastLatencyMs = ev.latency_ms;
       pushLog(`lsp status: ${status}`);
+      emitStatus({ state: status, latency_ms: lastLatencyMs });
       notifyReady();
     });
     unlisten.push(typeof offStatus === "function" ? offStatus : () => {});
@@ -168,6 +182,7 @@ export function createLspSession(options: LspSessionOptions): LspSession {
       const r = result as { state?: string; latency_ms?: number } | null;
       if (r && typeof r.state === "string") {
         status = r.state as LspStatus;
+        emitStatus({ state: status, latency_ms: lastLatencyMs });
         notifyReady();
       }
       return result;
@@ -178,6 +193,7 @@ export function createLspSession(options: LspSessionOptions): LspSession {
       pendingChanges.clear();
       await invoke("lsp_stop");
       status = "stopped";
+      emitStatus({ state: status, latency_ms: lastLatencyMs });
     },
 
     async refreshStatus() {
@@ -186,6 +202,7 @@ export function createLspSession(options: LspSessionOptions): LspSession {
       if (result && typeof result.state === "string") {
         status = result.state as LspStatus;
         if (typeof result.latency_ms === "number") lastLatencyMs = result.latency_ms;
+        emitStatus({ state: status, latency_ms: lastLatencyMs });
       }
       return status;
     },
@@ -246,6 +263,11 @@ export function createLspSession(options: LspSessionOptions): LspSession {
     onDiagnostics(cb: (uri: string) => void) {
       diagnosticsListeners.add(cb);
       return () => diagnosticsListeners.delete(cb);
+    },
+
+    onStatus(cb: (ev: StatusEvent) => void) {
+      statusListeners.add(cb);
+      return () => statusListeners.delete(cb);
     },
 
     whenReady() {
