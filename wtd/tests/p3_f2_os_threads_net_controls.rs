@@ -1112,3 +1112,57 @@ fn p3_f2_existing_net_sync_surface_unaffected_both_routes() {
         );
     }
 }
+
+/// Linux guard for the POSIX timeout path: a forced timeout must kill the
+/// whole spawned tree (the direct child AND any grandchild it started), not
+/// just the direct child. Only runs on Linux, where the wrapper puts the child
+/// in its own process group and sends SIGKILL to that group.
+#[cfg(target_os = "linux")]
+#[test]
+fn forced_timeout_kills_spawned_process_tree() {
+    let dir = tempfile::tempdir().expect("workspace");
+    let pid_file = dir.path().join("grandchild.pid");
+    let mut cmd = Command::new("sh");
+    cmd.arg("-c").arg(format!(
+        "sleep 30 & echo $! > '{}'; wait",
+        pid_file.display()
+    ));
+    let res = run_with_timeout(&mut cmd, Duration::from_millis(600));
+    assert!(res.timed_out, "forced timeout did not fire");
+
+    let raw = fs::read_to_string(&pid_file).expect("grandchild pid file");
+    let grandchild: i32 = raw.trim().parse().expect("grandchild pid");
+
+    extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+
+    // The grandchild must be gone (or a zombie, once reaped). Give the kernel
+    // a moment to tear the process group down.
+    let mut gone = false;
+    for _ in 0..100 {
+        match fs::read_to_string(format!("/proc/{grandchild}/stat")) {
+            Err(_) => {
+                gone = true;
+                break;
+            }
+            Ok(stat) => {
+                let state = stat
+                    .rsplit_once(')')
+                    .and_then(|(_, rest)| rest.split_whitespace().next())
+                    .unwrap_or("");
+                if state == "Z" {
+                    gone = true;
+                    break;
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if !gone {
+        unsafe {
+            kill(grandchild, 9);
+        }
+        panic!("grandchild process {grandchild} survived the timeout kill");
+    }
+}
