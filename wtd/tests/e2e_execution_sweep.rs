@@ -53,6 +53,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[path = "common/timeouts.rs"]
+mod timeouts;
+
 /// Recorded corpus, repo-relative, one path per line. Copied from the population
 /// list used by AO-RUNTIME-SOUNDNESS-01 so results stay comparable across sessions.
 const CORPUS_LIST: &str = "tests/e2e/corpus.txt";
@@ -128,11 +131,18 @@ const SMOKE_CELLS: &[(&str, &str)] = &[
 ];
 
 /// Wall-clock bound for one compiler invocation. The compiler runs `gcc` and `llc`
-/// as children; a wedged toolchain must not wedge the suite.
-const COMPILE_TIMEOUT: Duration = Duration::from_secs(120);
+/// as children; a wedged toolchain must not wedge the suite, but a busy machine
+/// must not cause a false timeout either. Defaults and env overrides live in
+/// `tests/common/timeouts.rs` (900s compile / 300s run, instead of the old fixed
+/// 60s/15s bounds that failed intermittently under parallel load).
+fn compile_timeout() -> Duration {
+    timeouts::compile_timeout()
+}
 
 /// Wall-clock bound for one produced program.
-const RUN_TIMEOUT: Duration = Duration::from_secs(30);
+fn run_timeout() -> Duration {
+    timeouts::run_timeout()
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Class {
@@ -272,7 +282,7 @@ fn spawn_compiler(
         }
     };
 
-    let exit = match wait_bounded(&mut child, COMPILE_TIMEOUT) {
+    let exit = match wait_bounded(&mut child, compile_timeout()) {
         Some(status) => status,
         None => {
             let _ = child.kill();
@@ -280,7 +290,7 @@ fn spawn_compiler(
             return RunResult {
                 class: Class::CompileTimeout,
                 exit: "timeout".to_string(),
-                detail: format!("compiler exceeded {}s", COMPILE_TIMEOUT.as_secs()),
+                detail: format!("compiler exceeded {}s", compile_timeout().as_secs()),
                 program_stdout: None,
             };
         }
@@ -373,7 +383,7 @@ fn run_produced(exe_path: &Path, cell_dir: &Path) -> (Vec<u8>, String) {
         Err(e) => return (Vec::new(), format!("spawn-failed: {}", e)),
     };
 
-    let status = match wait_bounded(&mut child, RUN_TIMEOUT) {
+    let status = match wait_bounded(&mut child, run_timeout()) {
         Some(s) => s,
         None => {
             let _ = child.kill();

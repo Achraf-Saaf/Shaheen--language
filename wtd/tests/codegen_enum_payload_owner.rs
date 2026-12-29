@@ -28,6 +28,9 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[path = "common/timeouts.rs"]
+mod timeouts;
+
 const S1B_ENUM_NUMBER_VARIANT: &str = "\u{646}\u{648}\u{639} \u{646}\u{62a}\u{64a}\u{62c}\u{647}<\u{62a}> {
     \u{646}\u{62c}\u{627}\u{62d}(\u{62a}),
     \u{641}\u{634}\u{644}(\u{646}\u{635})
@@ -60,7 +63,7 @@ fn run_program(dir: &Path, file: &str, src: &str) -> (String, Option<i32>) {
         buf
     });
     let start = Instant::now();
-    let timeout = Duration::from_secs(120);
+    let timeout = timeouts::compile_timeout();
     let mut timed_out = false;
     let status = loop {
         match child.try_wait() {

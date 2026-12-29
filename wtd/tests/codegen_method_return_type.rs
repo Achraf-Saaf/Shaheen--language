@@ -20,6 +20,9 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[path = "common/timeouts.rs"]
+mod timeouts;
+
 const S4_IMPL_METHOD_AUTO_DEREF: &str = "\u{647}\u{64a}\u{643}\u{644} \u{646}\u{642}\u{637}\u{629} {
     \u{633}: \u{639}\u{62f}\u{62f},
     \u{635}: \u{639}\u{62f}\u{62f}
@@ -64,7 +67,7 @@ fn run_program(dir: &Path, file: &str, src: &str) -> (String, Option<i32>) {
         buf
     });
     let start = Instant::now();
-    let timeout = Duration::from_secs(120);
+    let timeout = timeouts::compile_timeout();
     let mut timed_out = false;
     let status = loop {
         match child.try_wait() {

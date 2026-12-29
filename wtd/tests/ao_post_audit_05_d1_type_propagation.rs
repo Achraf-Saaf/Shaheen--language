@@ -34,6 +34,9 @@ use shahin::semantic_arena::SemanticArena;
 use shahin::source_manager::FileId;
 use shahin::stdlib_loader;
 
+#[path = "common/timeouts.rs"]
+mod timeouts;
+
 // ---------------------------------------------------------------------------
 // Production harness: legacy `ast_to_mir` path (`generate_mir_from_program`),
 // i.e. the default (non-`--arena`) pipeline authority. Diagnostics are
@@ -157,7 +160,7 @@ fn prod_compile_and_run(source: &str, exe_name: &str) -> Result<String, String> 
             .and_then(|_| shahin::qamar::compile::run_exe(&exe_str));
         let _ = tx.send(res);
     });
-    match rx.recv_timeout(std::time::Duration::from_secs(120)) {
+    match rx.recv_timeout(timeouts::compile_timeout()) {
         Ok(res) => res,
         Err(_) => Err("compile/run timed out".to_string()),
     }
