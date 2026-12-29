@@ -128,10 +128,11 @@ fn engine_renders_a_stable_code_and_clean_text() {
     let uam = walked
         .diagnostics
         .iter()
-        .find(|d| d.code() == "E-USE-AFTER-MOVE")
+        .find(|d| d.code() == "E30003")
         .expect("the use-after-move must be a recognised finding");
 
     assert_eq!(uam.kind, OwnershipDiagKind::UseAfterMove);
+    assert_eq!(uam.kind.message_key(), "use-after-move");
     let text = uam.display_message(&walked.sym_strs);
     assert_eq!(
         text, "لا يمكن استخدام المتغير «ا» بعد نقله (استخدام بعد النقل).",
@@ -155,14 +156,14 @@ fn cli_engine_and_editor_agree_on_code_message_and_position() {
     let engine = walked
         .diagnostics
         .iter()
-        .find(|d| d.code() == "E-USE-AFTER-MOVE")
+        .find(|d| d.code() == "E30003")
         .expect("engine must report use-after-move");
     let engine_text = engine.display_message(&walked.sym_strs);
 
     let lsp = shahin::lsp::lint::analyze(FIX_05, "file:///05.sha");
     let editor = lsp
         .iter()
-        .find(|d| d.code.as_deref() == Some("E-USE-AFTER-MOVE"))
+        .find(|d| d.code.as_deref() == Some("E30003"))
         .expect("editor must report the same code");
 
     assert_eq!(
@@ -175,7 +176,7 @@ fn cli_engine_and_editor_agree_on_code_message_and_position() {
     // `أطبع_نص(أ.قيمة)`.
     assert_eq!(
         (engine.node.is_some(), engine.code()),
-        (true, "E-USE-AFTER-MOVE")
+        (true, "E30003")
     );
     assert_eq!(
         (editor.range.start_line, editor.range.start_character),

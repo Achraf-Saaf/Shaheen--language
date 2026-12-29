@@ -8,13 +8,14 @@
 //!   (`1,7,2` vs `42,7,2`) is not reproducible; both routes print `42/7/2`
 //!   and Accept. The nested path `m[0].location.city` stays fail-closed on
 //!   Arena (`AO-ARENA-ELEMENT-FIELD-PATH-UNSUPPORTED`).
-//! * **#30** (consumption diagnostic surface): the two routes reject the same
-//!   use-after-move with the *same verdict* and *same absence of an artifact*
-//!   but different identities — Legacy `OGA-UAM-USE` (gate diagnostic) and
-//!   Arena `E-USE-AFTER-MOVE` (shared ownership model). B26 does not unify
-//!   them (that rewrites every pinned Legacy diagnostic and the Phase-4
-//!   model); it declares the divergence and pins it so a change cannot be
-//!   silent.
+//! * **#30** (consumption diagnostic surface): B26 pinned the historical
+//!   divergence — Legacy `OGA-UAM-USE` (gate diagnostic) and Arena
+//!   `E-USE-AFTER-MOVE` (shared ownership model). Slice #30 unified the
+//!   shared consumption code to `E30003` while the gate-layer `OGA-UAM-USE`
+//!   stays a separate fixed namespace (see
+//!   AO-B30-CONSUMPTION-DIAG-UNIFICATION-PREREG-01.md). C03 now pins the
+//!   post-#30 surface: the Legacy gate-only route keeps `[OGA-UAM-USE]` and
+//!   never prints `[E30003]`, while Arena prints `[E30003]`.
 //! * **#53-T7** (independent `llc` witness): the mixed-width `or` defect lost
 //!   its live witness when it was fixed. This target adds a static IR type
 //!   checker over the *produced* `.ll` plus an independent `llc` run on the
@@ -753,15 +754,16 @@ fn c03_consumption_diagnostic_surface_divergence_is_pinned() {
         legacy.text
     );
     assert!(
-        !legacy.text.contains("[E-USE-AFTER-MOVE]"),
-        "c03 legacy: the shared-model code must not appear on the Legacy surface"
+        !legacy.text.contains("[E30003]"),
+        "c03 legacy: the shared consumption code must not appear on the gate-only Legacy surface:\n{}",
+        legacy.text
     );
 
     let arena = compile(CONDITIONAL_MOVE, "c03_move_arena.sha", true);
     assert_eq!(arena.code, 1, "c03 arena: {}", arena.text);
     assert!(
-        arena.text.contains("[E-USE-AFTER-MOVE]"),
-        "c03 arena: the shared ownership model identity is E-USE-AFTER-MOVE:\n{}",
+        arena.text.contains("[E30003]"),
+        "c03 arena: the unified consumption identity is E30003:\n{}",
         arena.text
     );
     assert!(

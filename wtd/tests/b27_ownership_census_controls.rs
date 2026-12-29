@@ -103,7 +103,7 @@ const ROWS: &[Row] = &[
 }
 "#,
         legacy: Expect { class: Class::Refused, codes: &["errorE30003"], stdout: &[], defect: "" },
-        arena: Expect { class: Class::Refused, codes: &["E-USE-AFTER-MOVE"], stdout: &[], defect: "" },
+        arena: Expect { class: Class::Refused, codes: &["E30003"], stdout: &[], defect: "" },
     },
     Row {
         id: "M03",
@@ -118,7 +118,7 @@ const ROWS: &[Row] = &[
 }
 "#,
         legacy: Expect { class: Class::Refused, codes: &["errorE30001", "errorE30003"], stdout: &[], defect: "" },
-        arena: Expect { class: Class::Refused, codes: &["E-USE-AFTER-MOVE"], stdout: &[], defect: "" },
+        arena: Expect { class: Class::Refused, codes: &["E30003"], stdout: &[], defect: "" },
     },
     Row {
         id: "M04",
@@ -162,7 +162,7 @@ const ROWS: &[Row] = &[
 }
 "#,
         legacy: Expect { class: Class::Refused, codes: &["errorE30003"], stdout: &[], defect: "" },
-        arena: Expect { class: Class::Refused, codes: &["E-OWNERSHIP"], stdout: &[], defect: "" },
+        arena: Expect { class: Class::Refused, codes: &["E30003"], stdout: &[], defect: "" },
     },
     Row {
         id: "M07",
@@ -272,7 +272,7 @@ const ROWS: &[Row] = &[
 }
 "#,
         legacy: Expect { class: Class::Refused, codes: &["errorE30002", "errorE30003"], stdout: &[], defect: "" },
-        arena: Expect { class: Class::Refused, codes: &["E-DANGLING-REFERENCE", "E-USE-AFTER-MOVE"], stdout: &[], defect: "" },
+        arena: Expect { class: Class::Refused, codes: &["E-DANGLING-REFERENCE", "E30003"], stdout: &[], defect: "" },
     },
     Row {
         id: "B06",
@@ -446,7 +446,7 @@ const ROWS: &[Row] = &[
 }
 "#,
         legacy: Expect { class: Class::Refused, codes: &["errorE30003"], stdout: &[], defect: "" },
-        arena: Expect { class: Class::Refused, codes: &["E-USE-AFTER-MOVE"], stdout: &[], defect: "" },
+        arena: Expect { class: Class::Refused, codes: &["E30003"], stdout: &[], defect: "" },
     },
     Row {
         id: "A06",
@@ -718,6 +718,17 @@ fn collect_codes(line: &str, out: &mut Vec<String>) {
                 out.push(format!("errorE{digits}"));
                 i += 6 + digits.len();
                 continue;
+            }
+        }
+        if let Some(tail) = rest.strip_prefix('E') {
+            let digits: String = tail.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if digits.len() == 5 {
+                let after = tail.chars().nth(5);
+                if after.map_or(true, |c| !(c.is_ascii_alphanumeric() || c == '-' || c == '_')) {
+                    out.push(format!("E{digits}"));
+                    i += 1 + digits.len();
+                    continue;
+                }
             }
         }
         let mut matched = None;

@@ -61,7 +61,7 @@ fn arena_uam_diagnostics(source: &str) -> (bool, Vec<String>) {
     let uam = pass
         .diagnostics()
         .iter()
-        .filter(|d| d.code() == "E-USE-AFTER-MOVE")
+        .filter(|d| d.code() == "E30003")
         .map(|d| d.display_message(&sym_strs))
         .collect();
     (sema.valid && pass.valid(), uam)

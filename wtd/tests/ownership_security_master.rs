@@ -80,7 +80,8 @@ struct Case {
     source: &'static str,
     expect: Expect,
     /// For `Expect::Reject` cases: the specific ownership error code the pass
-    /// must surface (one of the `E-*` codes from `OwnershipDiagKind::code()`).
+    /// must surface (from `OwnershipDiagKind::code()`: canonical `E30003` for
+    /// use-after-move or a declared boundary `E-*` code).
     /// `None` for `Expect::Accept` cases, which must surface no diagnostics.
     expected_code: Option<&'static str>,
 }
@@ -114,7 +115,7 @@ const CASES: &[Case] = &[
         property: "using a value after it has been moved is rejected",
         source: "دالة foo() { متغير س = \"نص\"; متغير ص = س; متغير ض = س; }",
         expect: Expect::Reject,
-        expected_code: Some("E-USE-AFTER-MOVE"),
+        expected_code: Some("E30003"),
     },
     Case {
         name: "dangling_ref_scope_escape",
@@ -128,7 +129,7 @@ const CASES: &[Case] = &[
         property: "moving an outer value inside a loop body is rejected (AO-LOOP-MOVE-01)",
         source: "دالة foo() { متغير س = \"نص\"; طالما (صحيح) { متغير ض = س; } }",
         expect: Expect::Reject,
-        expected_code: Some("E-OWNERSHIP"),
+        expected_code: Some("E30003"),
     },
     Case {
         name: "borrow_conflict_mut_shared",
@@ -186,21 +187,21 @@ const CASES: &[Case] = &[
         property: "using a moved value is rejected",
         source: "دالة foo() { متغير س = \"نص\"; متغير ص = س; اطبع_نص(س); }",
         expect: Expect::Reject,
-        expected_code: Some("E-USE-AFTER-MOVE"),
+        expected_code: Some("E30003"),
     },
     Case {
         name: "move_use_after_move_in_call",
         property: "using a moved value through a field in a call is rejected",
         source: "هيكل بيانات { قيمة: نص } دالة يستهلك(ب: بيانات) { } دالة foo() { متغير ب = بيانات { قيمة: \"نص\" }; يستهلك(ب); اطبع_نص(ب.قيمة); }",
         expect: Expect::Reject,
-        expected_code: Some("E-USE-AFTER-MOVE"),
+        expected_code: Some("E30003"),
     },
     Case {
         name: "move_use_after_move_in_loop",
         property: "using a moved value inside a loop is rejected",
         source: "دالة foo() { متغير س = \"نص\"; متغير ص = س; طالما صحيح { اطبع_نص(س); } }",
         expect: Expect::Reject,
-        expected_code: Some("E-USE-AFTER-MOVE"),
+        expected_code: Some("E30003"),
     },
     Case {
         name: "move_copy_type_after_move_accepted",
@@ -243,7 +244,7 @@ const CASES: &[Case] = &[
         property: "using a moved field is rejected",
         source: "هيكل بيانات { حقل1: نص حقل2: نص } دالة foo() { متغير ب = بيانات { حقل1: \"1\" حقل2: \"2\" }; متغير م = ب.حقل1; اطبع_نص(ب.حقل1); }",
         expect: Expect::Reject,
-        expected_code: Some("E-OWNERSHIP"),
+        expected_code: Some("E30003"),
     },
     Case {
         name: "partial_move_whole_struct_after_partial_rejected",
@@ -346,14 +347,14 @@ const CASES: &[Case] = &[
         property: "using a moved value inside an if branch is rejected",
         source: "دالة foo() { متغير س = \"نص\"; متغير ص = س; إذا (صحيح) { اطبع_نص(س); } }",
         expect: Expect::Reject,
-        expected_code: Some("E-USE-AFTER-MOVE"),
+        expected_code: Some("E30003"),
     },
     Case {
         name: "move_nested_struct_field_move_rejected",
         property: "moving a nested struct field is rejected on reuse",
         source: "هيكل بيانات { حقل: نص } دالة foo() { متغير ب = بيانات { حقل: \"نص\" }; متغير م = ب.حقل; اطبع_نص(ب.حقل); }",
         expect: Expect::Reject,
-        expected_code: Some("E-OWNERSHIP"),
+        expected_code: Some("E30003"),
     },
     // ── Additional curated borrow cases ──
     Case {

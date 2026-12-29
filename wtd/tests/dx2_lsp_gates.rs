@@ -152,7 +152,7 @@ fn use_after_move_positioned() {
         codes(&diags)
     );
     let d = &diags[0];
-    assert_eq!(d.code.as_deref(), Some("E-USE-AFTER-MOVE"));
+    assert_eq!(d.code.as_deref(), Some("E30003"));
     assert_eq!(
         d.range.start_line, 4,
         "error must point at the `طابق س` line (0-based)"

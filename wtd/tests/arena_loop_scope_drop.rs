@@ -167,7 +167,7 @@ fn body_local_use_after_move_remains_rejected() {
         "Arena must reject a read after the body-local owner was moved: {diagnostics}"
     );
     assert!(
-        diagnostics.contains("[E-USE-AFTER-MOVE]") && diagnostics.contains("بعد نقله"),
+        diagnostics.contains("[E30003]") && diagnostics.contains("بعد نقله"),
         "the rejection must be attributable to use-after-move through the shared \
          diagnostic model (stable code + user text, no engine Debug repr): {diagnostics}"
     );

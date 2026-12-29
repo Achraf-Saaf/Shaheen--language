@@ -155,6 +155,17 @@ fn collect_codes(line: &str, out: &mut Vec<String>) {
                 continue;
             }
         }
+        if let Some(tail) = rest.strip_prefix('E') {
+            let digits: String = tail.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if digits.len() == 5 {
+                let after = tail.chars().nth(5);
+                if after.map_or(true, |c| !(c.is_ascii_alphanumeric() || c == '-' || c == '_')) {
+                    out.push(format!("E{digits}"));
+                    i += 1 + digits.len();
+                    continue;
+                }
+            }
+        }
         let mut matched = None;
         for prefix in ["OGA-", "AO-ARENA-", "E-"] {
             if rest.starts_with(prefix) {
@@ -332,7 +343,7 @@ fn b28_f3_arena_use_after_move_is_named() {
         &outcome,
         "arena",
         "F3 use after move",
-        &["E-USE-AFTER-MOVE"],
+        &["E30003"],
     );
     let legacy = run_case("f3_legacy", F3_USE_AFTER_MOVE, false);
     assert_refused(&legacy, "legacy", "F3 use after move", &["errorE30003"]);
@@ -348,7 +359,7 @@ fn b28_f3_every_arena_nll_refusal_line_is_named() {
         }
         refusal_lines += 1;
         assert!(
-            line.contains("E-USE-AFTER-MOVE"),
+            line.contains("E30003"),
             "arena refusal line has no code: {line}"
         );
     }

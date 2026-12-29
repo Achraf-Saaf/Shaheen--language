@@ -115,7 +115,7 @@ fn conditional_move_repair_preserves_named_uam_and_partial_refusals() {
             (
                 illegal.as_str(),
                 if arena {
-                    "E-USE-AFTER-MOVE"
+                    "E30003"
                 } else {
                     "OGA-UAM-USE"
                 },

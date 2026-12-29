@@ -183,11 +183,30 @@ A refusal is only a security signal if the code that carries it identifies one c
 | `E30013` (`OWN_DANGLING_REFERENCE`) | a reference outliving its referent (dangling reference) | alias or borrow-conflict |
 | `E40012` (`MIR_ARRAY_PUSH_ALIAS`) | `push` on an array whose storage is aliased | any other ownership failure |
 | `E40001` | structural MIR / borrow-conflict on the MIR-NLL channel only | type mismatch, dangling reference, or alias push |
-| `E-USE-AFTER-MOVE` (arena) | use after move on the arena route | legacy `E-USE-AFTER-MOVE`/`OGA-UAM-USE` unification (#30, deferred) |
+| `E30003` (`OWN_USE_AFTER_MOVE`) | use after move on both routes (legacy `[errorE30003]`, arena `[E30003]`); field use after partial move and loop-body move use classify as `UseAfterMove` on both routes (since #30) | `UseAfterPartialMove` (`E-USE-AFTER-PARTIAL-MOVE`), borrow-conflict, dangling reference, alias push, or unknown engine messages (`E-OWNERSHIP`) |
+| `E-USE-AFTER-PARTIAL-MOVE` | partial-move diagnostic kind `UseAfterPartialMove` (declared open item D-8) | use-after-move or whole-struct use after a field move (`E-OWNERSHIP`) |
+| `E-OWNERSHIP` | declared boundary: unrecognised engine messages, including whole-struct use after a field move and the arena dangling-return refusal | unified use-after-move (now `E30003`) |
+| `OGA-UAM-USE` / `OGA-UAM` | the legacy ownership-gate layer (separate fixed namespace, not a diagnostic code) | an `E30003` diagnostic on the semantic/NLL surface |
 
-Every `nll::validate_moves` refusal now carries the code of its `OwnershipDiagKind`; no ownership refusal is emitted without a code. Measured on the frozen B28 pair: 66/66 census cells classified, 0 silent; gates `tests/b27_ownership_census_controls.rs`, `tests/b28_ownership_defects_controls.rs`.
+Since #30 (closed by measurement 2026-12-29, independent slice with frozen
+preregistration `docs/compiler/AO-B30-CONSUMPTION-DIAG-UNIFICATION-PREREG-01.md`),
+use-after-move is one code, `E30003`, on Legacy CLI, Arena CLI, `--check --json`,
+and LSP. `E30003` is reused from `OWN_USE_AFTER_MOVE`; no new `ErrorCode` was
+added and wire schema v1 is unchanged (`OwnershipDiagKind::message_key()` is
+internal only). The gate layer `OGA-*` remains visible on Legacy gate-only
+refusals (for example `p1_condmove`, `p3_double_rel`) by design: it names the
+gate condition, not the semantic diagnostic. The renderer difference
+(`[errorE30003]` vs `[E30003]`) is preserved. Details:
+`docs/compiler/RESULTS_B30_CONSUMPTION_DIAG_UNIFICATION.md`.
 
-**Boundary:** this is diagnostic *ownership*, not diagnostic *unification*. Consolidating arena and legacy spellings (#30) remains open and is listed in `BOUNDARIES_E1_E2_B29.md` E2.5.
+Every `nll::validate_moves` refusal now carries the code of its `OwnershipDiagKind`; no ownership refusal is emitted without a code. Measured on the frozen B28 pair: 66/66 census cells classified, 0 silent; gates `tests/b27_ownership_census_controls.rs`, `tests/b28_ownership_defects_controls.rs`; #30 controls `tests/b30_consumption_diag_unification_controls.rs` 13/13 in debug and release.
+
+**Boundary:** diagnostic *ownership* is now unified for use-after-move (#30);
+remaining declared boundaries (`E-USE-AFTER-PARTIAL-MOVE`; `E-OWNERSHIP` for
+unknown messages, whole-struct use after field move, and arena dangling return)
+are recorded in `BOUNDARIES_E1_E2_B29.md` E2.5. Closing #30 satisfies condition 3
+of `P0_GATE_DECISION_B28.md` §5; `CAUTION — OWNERSHIP/SECURITY NOT
+PRODUCTION-READY` is not lifted (conditions 1, 2 and 4 remain open).
 
 ## Threat Model
 

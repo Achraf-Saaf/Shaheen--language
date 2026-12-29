@@ -41,14 +41,31 @@ pub enum OwnershipDiagKind {
 
 impl OwnershipDiagKind {
     /// Surface-independent code: CLI, LSP and the library all print this.
+    ///
+    /// #30: use-after-move carries the canonical `E30003`
+    /// (`error_codes::OWN_USE_AFTER_MOVE`) on every surface. The remaining
+    /// kinds keep their declared boundary codes unchanged.
     pub fn code(self) -> &'static str {
         match self {
-            Self::UseAfterMove => "E-USE-AFTER-MOVE",
+            Self::UseAfterMove => "E30003",
             Self::UseAfterPartialMove => "E-USE-AFTER-PARTIAL-MOVE",
             Self::BorrowConflict => "E-BORROW-CONFLICT",
             Self::DanglingReference => "E-DANGLING-REFERENCE",
             Self::UnknownName => "E-UNKNOWN-NAME",
             Self::Other => "E-OWNERSHIP",
+        }
+    }
+
+    /// Stable, surface-independent diagnostic key (D-2 identity = `code` +
+    /// `message_key`). ASCII kebab-case; frozen once landed.
+    pub fn message_key(self) -> &'static str {
+        match self {
+            Self::UseAfterMove => "use-after-move",
+            Self::UseAfterPartialMove => "use-after-partial-move",
+            Self::BorrowConflict => "borrow-conflict",
+            Self::DanglingReference => "dangling-reference",
+            Self::UnknownName => "unknown-name",
+            Self::Other => "ownership-other",
         }
     }
 
@@ -72,6 +89,8 @@ impl OwnershipDiagKind {
         } else if message.contains("UseAfterMove")
             || message.contains("استخدام متغير منقول")
             || message.contains("بعد نقله")
+            || message.contains("نقل داخل جسم حلقة")
+            || message.contains("منقول ولا يمكن استخدامه")
         {
             Self::UseAfterMove
         } else if BORROW_CONFLICTS.iter().any(|v| message.contains(v)) || message.contains("اقتراض")

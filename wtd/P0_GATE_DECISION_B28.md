@@ -81,3 +81,24 @@
 - **السلطة:** `spec/04_ownership.md` + `docs/MASTER_EXECUTION_PLAN.md` (بوابة P0).
 - **قابلية التحقق:** `freeze/b28/verification.json` (`VERIFY_OK` وقت التجميد) و
   `chain_b28/stage_status.txt` (`CHAIN_ALL_DONE`).
+
+## 7. ملحق 2026-12-29 — الشرط 3 (#30)
+
+**الشرط 3** من §5 («توحيد رمز الاستخدام بعد النقل بين Arena وLegacy (#30) أو قرار
+مكتوب بأن الاختلاف مقصود وموثّق في `SECURITY_MODEL`») **مُعالج** بشريحة #30
+المستقلة المغلقة قياسًا: توحيد `E30003` (`OWN_USE_AFTER_MOVE`) على Legacy CLI
+(`[errorE30003]`) وArena CLI (`[E30003]`) و`--check --json` وLSP؛
+`OGA-UAM-USE`/`OGA-UAM` مساحة بوابة ثابتة منفصلة موثّقة في `SECURITY_MODEL.md`
+(قسم «Diagnostic Code Ownership»)؛ الحدود المعلنة `E-USE-AFTER-PARTIAL-MOVE`
+و`E-OWNERSHIP` (رسائل غير معروفة/whole-struct بعد نقل حقل/dangling على Arena)
+تبقى بنصّها.
+
+الدليل: `docs/compiler/RESULTS_B30_CONSUMPTION_DIAG_UNIFICATION.md` +
+`MILESTONE_B30.md` + `tests/b30_consumption_diag_unification_controls.rs` (13/13
+في debug وrelease) + بوابة الطفرات (6/6 كاسرة مع استعادة بايت-مطابقة) +
+سلسلتا debug/release الكاملتان + تجميد محلي `VERIFY_OK`.
+
+**`CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` لا تُرفع:** الشروط 1
+(مراجعة أمنية مستقلة)، 2 (اختبار خصومي + fuzzing أمني) و4 (بناء موقّع/مُتحقق +
+تكرار مستقل لسلسلة B28) ما زالت غير محققة. P4 غير مغلقة (S5 مغلقة؛ المتبقي:
+E2E يدوي داخل Tauri وتوسيع سطح LSP) وP5 لم تبدأ.

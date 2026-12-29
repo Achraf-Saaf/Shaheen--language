@@ -196,7 +196,7 @@
 ### B26 (العوائق المتبقية #22 / #30 / #53-T7) — مغلق 2026-11-28، CHAIN_OK + VERIFY_OK
 - [x] `PREREGISTRATION_B26.md` مجمّد (`f19239c3…`) + `PREREGISTRATION_B26_IMPLEMENTATION_ADDENDUM_01.md` (`55049775…`)، قبل أي كود
 - [x] **#22 مغلق بدليل مقاس** على الزوج المجمّد: `حسابات[0].رصيد = 42` ⇒ `42/7/2` و`Accept` على Legacy وArena؛ الانحراف التاريخي `1,7,2` غير قابل لإعادة الإنتاج؛ الحدّ `م[0].موقع.مدينة` يبقى fail-closed على Arena (`AO-ARENA-ELEMENT-FIELD-PATH-UNSUPPORTED`)
-- [x] **#30 مُعلن بحدّه** (لا توحيد): Legacy `OGA-UAM-USE` vs Arena `E-USE-AFTER-MOVE`، نفس verdict/rc/لا أثر، مثبَّت بـC03/C04؛ التوحيد deferred كعقد مستقل
+- [x] **#30 مُعلن بحدّه** (لا توحيد): Legacy `OGA-UAM-USE` vs Arena `E-USE-AFTER-MOVE`، نفس verdict/rc/لا أثر، مثبَّت بـC03/C04؛ التوحيد deferred كعقد مستقل — وأُغلق لاحقًا بشريحة #30 المستقلة (2026-12-29): `E30003` موحّد؛ انظر `docs/compiler/RESULTS_B30_CONSUMPTION_DIAG_UNIFICATION.md`
 - [x] **#53-T7 مغلق بشاهد مناعة**: فاحص أنواع IR ثابت (`ir_type_findings`، جزئي بتصريح: عددي/مؤشرات قياسية فقط) + شاهد `llc` مستقل (`or i64 %h, %c` مع `%c: i1` ⇒ `CODEGEN-LLC`)
 - [x] ملف واحد جديد فقط `tests/b26_remaining_obstacles_controls.rs` (SHA `9a3f5566…`)؛ لا `src/` ولا runtime C ولا عتبة ولا كوربوس؛ `Number` يبقى Copy
 - [x] الضوابط **14/14** (C01–C14) + تحقق مستقل؛ الطفرات **M1–M7 كلها كاسرة** (`MUTATIONS_ALL_BROKEN`) والمصدر يُستعاد بايت-مطابق
@@ -369,7 +369,7 @@
 ### مستقل (لا يُدمج في Option B)
 - [ ] شكل 1 المتداخل بالعمق 3+ · بقايا شكل 3 (الطفرات المُزاحة، `element_handle`، `free_with_drop`، `drop_elements`)
 - [ ] خطة التنفيذ المرتَّبة إلى لغة مكتملة: [`docs/MASTER_EXECUTION_PLAN.md`](docs/MASTER_EXECUTION_PLAN.md) (P0 ملكية → P1 أنواع/تعميم → P2 نواة قياسية → P3 FFI/تزامن → P4 أدوات → P5 تصديق قبل رفع CAUTION)
-- [ ] #30 توحيد تشخيص سطح الاستهلاك (Legacy `OGA-UAM-USE` vs Arena `E-USE-AFTER-MOVE`) — عقد مستقل بتسجيل مسبق مستقل؛ الانحراف مثبَّت في B26 ولا يجوز دفعه داخل شريحة عوائق أخرى
+- [x] #30 توحيد تشخيص سطح الاستهلاك — مغلق قياسًا 2026-12-29 بشريحة مستقلة بتسجيل مسبق مجمّد (`AO-B30-CONSUMPTION-DIAG-UNIFICATION-PREREG-01.md`): `E30003` موحّد على Legacy/Arena/JSON/LSP، و`OGA-UAM-USE`/`OGA-UAM` مساحة بوابة ثابتة منفصلة؛ 13/13 ضابطًا debug+release، 6/6 طفرات، سلسلتان كاملتان، تجميد `VERIFY_OK`؛ `CAUTION` مستمر، P4 غير مغلقة (S5 مغلقة؛ المتبقي E2E يدوي وتوسيع LSP)، P5 لم تبدأ
 - [ ] الإحصاء الشامل Honest لتغطية الملكية (لا يكتمل إلا بـ B1 + B2 + B3 + B1b + B3F + B17 + B18 + B19 + B20 + B21) — وCAUTION قائمة (B17–B21 مكتملة الآن)
 
 ---

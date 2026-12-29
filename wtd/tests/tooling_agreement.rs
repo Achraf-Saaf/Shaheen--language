@@ -52,7 +52,7 @@ const CORPUS: &[Case] = &[
         name: "ownership_use_after_move",
         file: "ownership_use_after_move.sha",
         source: "دالة foo() { متغير س = \"نص\"; متغير ص = س; متغير ض = س; }\n",
-        codes: &["E-USE-AFTER-MOVE"],
+        codes: &["E30003"],
     },
     Case {
  name: "syntax_error",
