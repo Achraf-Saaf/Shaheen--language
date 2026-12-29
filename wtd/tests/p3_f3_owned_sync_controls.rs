@@ -14,6 +14,7 @@
 
 mod common;
 
+use common::timeouts;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -217,7 +218,7 @@ fn assert_compile_and_run_ok(label: &str, arena: bool, case: &CaseResult) {
 
 fn assert_rejected(label: &str, arena: bool, source: &str) {
     let dir = tempfile::tempdir().expect("workspace");
-    let case = compile_in(dir.path(), arena, source, &[], Duration::from_secs(60));
+    let case = compile_in(dir.path(), arena, source, &[], timeouts::compile_timeout());
     assert!(
         !case.compile.timed_out,
         "{label} (arena={arena}): negative compile timed out"
@@ -334,7 +335,7 @@ fn p3_f3_owned_cell_lifecycle_both_routes() {
         "0",
     ]);
     for arena in [false, true] {
-        let case = compile_and_run(arena, src, Duration::from_secs(60));
+        let case = compile_and_run(arena, src, timeouts::compile_timeout());
         assert_compile_and_run_ok("control 1", arena, &case);
         let run = case.run.as_ref().unwrap();
         let lines = clean_lines(&run.stdout);
@@ -425,7 +426,7 @@ fn p3_f3_owned_cell_invalid_tokens_both_routes() {
 }
 "#;
     for arena in [false, true] {
-        let case = compile_and_run(arena, src, Duration::from_secs(60));
+        let case = compile_and_run(arena, src, timeouts::compile_timeout());
         assert_compile_and_run_ok("control 2", arena, &case);
         let run = case.run.as_ref().unwrap();
         let lines = clean_lines(&run.stdout);
@@ -511,7 +512,7 @@ fn p3_f3_owned_cell_stale_guard_race_both_routes() {
 }
 "#;
     for arena in [false, true] {
-        let case = compile_and_run(arena, src, Duration::from_secs(90));
+        let case = compile_and_run(arena, src, timeouts::compile_timeout());
         assert_compile_and_run_ok("control 3", arena, &case);
         let run = case.run.as_ref().unwrap();
         let lines = clean_lines(&run.stdout);
@@ -662,7 +663,7 @@ fn p3_f3_owned_cell_guard_exclusivity_both_routes() {
 }
 "#;
     for arena in [false, true] {
-        let case = compile_and_run(arena, src, Duration::from_secs(120));
+        let case = compile_and_run(arena, src, timeouts::compile_timeout());
         assert_compile_and_run_ok("control 4", arena, &case);
         let run = case.run.as_ref().unwrap();
         let lines = clean_lines(&run.stdout);
@@ -849,7 +850,7 @@ fn p3_f3_owned_cell_positive_guarded_add_both_routes() {
 }
 "#;
     for arena in [false, true] {
-        let case = compile_and_run(arena, src, Duration::from_secs(120));
+        let case = compile_and_run(arena, src, timeouts::compile_timeout());
         assert_compile_and_run_ok("control 5", arena, &case);
         let run = case.run.as_ref().unwrap();
         let lines = clean_lines(&run.stdout);
@@ -1019,7 +1020,7 @@ fn p3_f3_owned_cell_positive_guarded_read_write_both_routes() {
 }
 "#;
     for arena in [false, true] {
-        let case = compile_and_run(arena, src, Duration::from_secs(120));
+        let case = compile_and_run(arena, src, timeouts::compile_timeout());
         assert_compile_and_run_ok("control 6", arena, &case);
         let run = case.run.as_ref().unwrap();
         let lines = clean_lines(&run.stdout);
@@ -1155,7 +1156,7 @@ fn p3_f3_owned_cell_release_race_both_routes() {
 }
 "#;
     for arena in [false, true] {
-        let case = compile_and_run(arena, src, Duration::from_secs(90));
+        let case = compile_and_run(arena, src, timeouts::compile_timeout());
         assert_compile_and_run_ok("control 7", arena, &case);
         let run = case.run.as_ref().unwrap();
         let lines = clean_lines(&run.stdout);
@@ -1299,7 +1300,7 @@ fn p3_f3_owned_cell_generation_reuse_both_routes() {
         "1",
     ]);
     for arena in [false, true] {
-        let case = compile_and_run(arena, src, Duration::from_secs(90));
+        let case = compile_and_run(arena, src, timeouts::compile_timeout());
         assert_compile_and_run_ok("control 8", arena, &case);
         let run = case.run.as_ref().unwrap();
         let lines = clean_lines(&run.stdout);
@@ -1373,7 +1374,7 @@ fn p3_f3_owned_cell_table_exhaustion_bounded_both_routes() {
         "0",
     ]);
     for arena in [false, true] {
-        let case = compile_and_run(arena, src, Duration::from_secs(90));
+        let case = compile_and_run(arena, src, timeouts::compile_timeout());
         assert_compile_and_run_ok("control 9", arena, &case);
         let run = case.run.as_ref().unwrap();
         let lines = clean_lines(&run.stdout);
@@ -1426,7 +1427,7 @@ fn p3_f3_owned_cell_ir_and_runtime_contract_both_routes() {
     ];
     for arena in [false, true] {
         let dir = tempfile::tempdir().expect("workspace");
-        let case = compile_in(dir.path(), arena, src, &[], Duration::from_secs(60));
+        let case = compile_in(dir.path(), arena, src, &[], timeouts::compile_timeout());
         assert!(
             !case.compile.timed_out,
             "control 10 (arena={arena}): compiler timed out\n{}",
@@ -1642,7 +1643,7 @@ fn p3_f3_existing_sync_net_thread_surface_unaffected_both_routes() {
         "1",
     ]);
     for arena in [false, true] {
-        let case = compile_and_run(arena, src, Duration::from_secs(120));
+        let case = compile_and_run(arena, src, timeouts::compile_timeout());
         assert_compile_and_run_ok("control 12", arena, &case);
         let run = case.run.as_ref().unwrap();
         let lines = clean_lines(&run.stdout);

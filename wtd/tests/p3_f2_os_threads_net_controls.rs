@@ -14,6 +14,7 @@
 
 mod common;
 
+use common::timeouts;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -220,7 +221,7 @@ fn assert_compile_and_run_ok(label: &str, arena: bool, case: &CaseResult) {
 
 fn assert_rejected(label: &str, arena: bool, source: &str) {
     let dir = tempfile::tempdir().expect("workspace");
-    let case = compile_in(dir.path(), arena, source, &[], Duration::from_secs(60));
+    let case = compile_in(dir.path(), arena, source, &[], timeouts::compile_timeout());
     assert!(
         !case.compile.timed_out,
         "{label} (arena={arena}): negative compile timed out"
@@ -263,7 +264,7 @@ fn p3_f2_thread_spawn_join_executes_worker_both_routes() {
 }
 "#;
     for arena in [false, true] {
-        let case = compile_and_run(arena, src, Duration::from_secs(60));
+        let case = compile_and_run(arena, src, timeouts::compile_timeout());
         assert_compile_and_run_ok("control 1", arena, &case);
         let run = case.run.as_ref().unwrap();
         let lines = clean_lines(&run.stdout);
@@ -353,7 +354,7 @@ fn p3_f2_thread_spawn_join_handle_validation_both_routes() {
         "-1",
     ];
     for arena in [false, true] {
-        let case = compile_and_run(arena, src, Duration::from_secs(60));
+        let case = compile_and_run(arena, src, timeouts::compile_timeout());
         assert_compile_and_run_ok("control 2", arena, &case);
         let run = case.run.as_ref().unwrap();
         let lines = clean_lines(&run.stdout);
@@ -392,7 +393,7 @@ fn p3_f2_thread_spawn_rejects_capturing_closure_both_routes() {
     for (label, src) in [("capture-borrow", borrow_src), ("capture-move", move_src)] {
         for arena in [false, true] {
             let dir = tempfile::tempdir().expect("workspace");
-            let case = compile_in(dir.path(), arena, src, &[], Duration::from_secs(60));
+            let case = compile_in(dir.path(), arena, src, &[], timeouts::compile_timeout());
             assert!(
                 !case.compile.timed_out,
                 "{label} (arena={arena}): compile timed out"
@@ -562,7 +563,7 @@ fn p3_f2_thread_spawn_accepts_omitted_numeric_param_both_routes() {
 }
 "#;
     for arena in [false, true] {
-        let case = compile_and_run(arena, src, Duration::from_secs(60));
+        let case = compile_and_run(arena, src, timeouts::compile_timeout());
         assert_compile_and_run_ok("control 5", arena, &case);
         let run = case.run.as_ref().unwrap();
         let lines = clean_lines(&run.stdout);
@@ -624,7 +625,7 @@ fn p3_f2_thread_spawn_real_multithread_mutex_counter_both_routes() {
 }
 "#;
     for arena in [false, true] {
-        let case = compile_and_run(arena, src, Duration::from_secs(90));
+        let case = compile_and_run(arena, src, timeouts::compile_timeout());
         assert_compile_and_run_ok("control 6", arena, &case);
         let run = case.run.as_ref().unwrap();
         let lines = clean_lines(&run.stdout);
@@ -669,7 +670,7 @@ fn p3_f2_thread_spawn_sequential_slot_reuse_both_routes() {
 }
 "#;
     for arena in [false, true] {
-        let case = compile_and_run(arena, src, Duration::from_secs(90));
+        let case = compile_and_run(arena, src, timeouts::compile_timeout());
         assert_compile_and_run_ok("control 7", arena, &case);
         let run = case.run.as_ref().unwrap();
         let lines = clean_lines(&run.stdout);
@@ -738,7 +739,7 @@ fn http_server_under_load_source() -> String {
 fn p3_f2_http_server_under_load_32_clients_both_routes() {
     let src = http_server_under_load_source();
     for arena in [false, true] {
-        let case = compile_and_run(arena, &src, Duration::from_secs(90));
+        let case = compile_and_run(arena, &src, timeouts::compile_timeout());
         assert_compile_and_run_ok("control 8", arena, &case);
         let run = case.run.as_ref().unwrap();
         assert!(
@@ -816,7 +817,7 @@ fn backlog_headroom_source() -> String {
 fn p3_f2_tcp_backlog_headroom_32_pending_both_routes() {
     let src = backlog_headroom_source();
     for arena in [false, true] {
-        let case = compile_and_run(arena, &src, Duration::from_secs(90));
+        let case = compile_and_run(arena, &src, timeouts::compile_timeout());
         assert_compile_and_run_ok("control 9", arena, &case);
         let run = case.run.as_ref().unwrap();
         let lines = clean_lines(&run.stdout);
@@ -886,7 +887,7 @@ fn p3_f2_thread_spawn_ir_contract_both_routes() {
             arena,
             src,
             &["--stop-after", "ir"],
-            Duration::from_secs(60),
+            timeouts::compile_timeout(),
         );
         assert!(
             !case.compile.timed_out,
@@ -968,7 +969,7 @@ fn p3_f2_thread_spawn_argument_isolation_both_routes() {
 }
 "#;
     for arena in [false, true] {
-        let case = compile_and_run(arena, src, Duration::from_secs(60));
+        let case = compile_and_run(arena, src, timeouts::compile_timeout());
         assert_compile_and_run_ok("control 11", arena, &case);
         let run = case.run.as_ref().unwrap();
         let lines = clean_lines(&run.stdout);
@@ -1099,7 +1100,7 @@ fn p3_f2_existing_net_sync_surface_unaffected_both_routes() {
         "200000",
     ];
     for arena in [false, true] {
-        let case = compile_and_run(arena, src, Duration::from_secs(90));
+        let case = compile_and_run(arena, src, timeouts::compile_timeout());
         assert_compile_and_run_ok("control 12", arena, &case);
         let run = case.run.as_ref().unwrap();
         let lines = clean_lines(&run.stdout);
