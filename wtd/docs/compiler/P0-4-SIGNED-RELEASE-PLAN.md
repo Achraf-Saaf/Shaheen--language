@@ -95,6 +95,27 @@ independent repeat of the B28 chain on the same sources).
   Fix: invoke the built `target/debug/xtask.exe certify --release` directly
   instead of going through the `cargo run` alias.
 
+### 5.3 Rerun result (2026-12-30, post gate-level fix) — PASS
+
+- Command: `SHAHIN_CERT_KEY=<local key> ./target/debug/xtask.exe certify --release`
+  (run directly, not through the `cargo run` alias; no other cargo running;
+  environment prepared via `setup_env.sh`).
+- Exit code: **0**. `Overall: PASS`, `Level 6 — Production Grade`.
+- All 19 checks PASS: build; unit_tests (2082); ownership_security_master
+  (7); golden; invariant_audit; pipeline_validator; runtime_abi;
+  determinism; security; memory; full_test_suite (5193); stress_tests (13);
+  utf8; llvm; runtime; self_host; bootstrap; reproducible; spec.
+- Signature: `certs/CERTIFICATE.sig` =
+  `hmac_sha256:114bb8b1280c02093b2f1c2ee0772d6841c569d5d9a5c3b954546d74b31694dc mode=release`.
+- Key fingerprint (SHA-256 of the local key, never committed):
+  `e96c02afbf0520255c068123208bc1580c597941841adc76514ce205870254b0`.
+- Git commit in certificate: `ad30b8b0cb56d8ddae0338054092937f78c49bcd`;
+  `git_dirty=True` because of two untracked items from another agent
+  (`wtd/docs/compiler/RWQ-PREREG-01.md`, `wtd/realworld/`). No tracked file
+  was modified during the run.
+- `CAUTION` remains in force. No approval sentence is written in
+  `CAUTION-LIFT-RECORD.md`.
+
 ### 5.2 Rerun result (2026-12-30) — PASS
 
 - Command: `SHAHIN_CERT_KEY=<local key> ./target/debug/xtask.exe certify --release`
