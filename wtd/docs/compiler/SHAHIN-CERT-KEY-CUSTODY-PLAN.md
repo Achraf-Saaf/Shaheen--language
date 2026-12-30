@@ -18,29 +18,50 @@ No key material is committed to the repository.
 - The `certs/` directory is gitignored (`.gitignore` line 69). The signature
   file is a build artifact, not a committed source file.
 
-## 2. Current state (as of 2026-12-30)
+## 2. Current state and custody decision (as of 2026-12-30)
 
 - All signed Level 6 certifications to date used a **locally generated key**
-  stored in `.temp/` (gitignored). The key bytes were never committed.
-- Recorded key fingerprints (SHA-256 of key bytes):
+  stored in `.temp/` (gitignored). The key bytes were never committed. Those
+  signatures prove the mechanism, not production trust.
+- Recorded key fingerprints (SHA-256 of key bytes) from development runs:
   - `44e7ea1ff498bb94ee80f1b8a7a51feec7ef4101ce59e965aaeec1a2338c4538`
   - `e96c02afbf0520255c068123208bc1580c597941841adc76514ce205870254b0`
   - `cbf5edb861d379f7a488f81b73bd884cec5671ac75167f993884b06e055fd249`
-- **Production key custody is not defined.** This is a concrete blocker for
-  P0 condition 4. The local key proves the mechanism works; it does not
-  prove production key custody.
+- **Production key custody is now defined by this document.** The concrete
+  assignments are in sections 3 and 4. The production key itself is generated
+  by the custodian (section 3) and stored in the secret manager (section 4);
+  it is not created by this document. The first production-signed release
+  must be produced by the custodian and its fingerprint recorded in
+  `P0-4-SIGNED-RELEASE-PLAN.md` §5. Until that happens, the certify
+  signature still reflects a development key and does not prove production
+  trust.
 
-## 3. Owner
+## 3. Owner (defined)
 
-- **Primary owner (key custodian):** to be assigned. Recommended: the release
-  engineering lead (a role, not a personal account). Until assigned, the
-  project owner (GitHub account `Achraf-Saaf`) holds custody of the
-  development key only.
-- **Backup custodian:** to be assigned. Must be a different person from the
-  primary owner.
-- **Independence:** the key custodian must be independent of the author of the
-  threat model and of the gate code (same independence rule as P0 condition 1
-  item 12).
+- **Production custodian (role):** Release Engineering Lead. This role owns
+  the production signing key and is responsible for every production
+  certification. The role is named, not a personal account, so custody
+  survives a person leaving.
+- **Interim custodian (current):** Project owner (GitHub account
+  `Achraf-Saaf`) holds custody until a separate Release Engineering Lead is
+  appointed. While the interim custodian is in place, the custody is single
+  person and does not yet prove full production independence; the appointment
+  of a separate custodian is a tracked follow-up.
+- **Backup custodian:** a second person, different from the primary owner,
+  appointed by the project owner. The backup must be able to execute rotation
+  and revocation (sections 5 and 6) without the primary.
+- **Independence:** the custodian must be independent of the author of the
+  threat model and of the gate code (same rule as P0 condition 1 item 12).
+  The interim custodian does not satisfy this; a separate custodian is
+  required for production trust.
+- **Responsibilities of the custodian:**
+  - Generate and store the production key in the secret manager (section 4).
+  - Inject the key into the release build environment as `SHAHIN_CERT_KEY`.
+  - Record only the key fingerprint in evidence documents, never the key.
+  - Run or witness every production certification that uses the key.
+  - Execute rotation and revocation per sections 5 and 6.
+  - Keep the production-key fingerprint mapping current in
+    `P0-4-SIGNED-RELEASE-PLAN.md` §5.
 - **Responsibilities of the custodian:**
   - Generate and store the production key.
   - Inject the key into the release build environment as `SHAHIN_CERT_KEY`.
@@ -48,14 +69,35 @@ No key material is committed to the repository.
   - Run or witness every production certification that uses the key.
   - Execute rotation and revocation per sections 5 and 6.
 
-## 4. Storage
+## 4. Storage (defined)
 
-- **Production key storage:** a secret manager, not a file on a developer
-  machine. Recommended options: a cloud key management service (KMS) or a
-  hardware security module (HSM) that exposes the secret to the CI release
-  job as an environment variable. The exact provider is to be chosen; the
-  requirement is that the key is never written to disk in plaintext outside
-  the secret manager.
+- **Production key storage (interim, defined):** GitHub Actions encrypted
+  repository secret named `SHAHIN_CERT_KEY`, scoped to the release job. This
+  is the minimum acceptable store for the current repository: the value is
+  encrypted at rest, masked in logs, and injected as an environment variable
+  only into the release job. It is not a KMS/HSM and does not provide
+  hardware-backed key protection.
+- **Production key storage (target):** a cloud key management service (KMS)
+  or hardware security module (HSM) that exposes the secret to the CI release
+  job as `SHAHIN_CERT_KEY`. Upgrade from the interim store to the target
+  store is a tracked follow-up; the interim store is acceptable only while
+  the project has no KMS available. The upgrade must not change the
+  signature format or the verification procedure (section 7).
+- **CI injection:** the release job reads `SHAHIN_CERT_KEY` from the store
+  at runtime (see `.github/workflows/shahin-ci.yml`, release job). The value
+  must not appear in logs, in commit messages, or in issue comments. The
+  release job must fail if the secret is empty, so an unsigned build can
+  never be published as a production release.
+- **Development keys:** may be stored in `.temp/` (gitignored) for local
+  certification runs. Development keys must never be used to sign a release
+  that ships to users. A development key fingerprint must never equal a
+  production key fingerprint.
+- **Prohibited locations:** source tree, git history, issue trackers, chat
+  logs, and any file tracked by git. `.temp/` is acceptable for development
+  keys only because it is gitignored.
+- **Fingerprint record:** the SHA-256 fingerprint of the production key bytes
+  is recorded in `P0-4-SIGNED-RELEASE-PLAN.md` §5. This is the only
+  key-derived value that may be stored in the repository.
 - **Development keys:** may be stored in `.temp/` (gitignored) for local
   certification runs. Development keys must never be used to sign a release
   that ships to users.
@@ -123,11 +165,30 @@ No key material is committed to the repository.
 - The verifier records the key fingerprint used and confirms it is not on
   the revoked list.
 
-## 8. What this plan does not do
+## 8. How the certify signature proves production trust (definition of done)
 
-- It does not generate or store a production key. Key generation and storage
-  require a decision on the secret manager provider and an assigned custodian.
+The certify signature proves production trust only when all of these are
+true. A signature from a development key proves only that the mechanism
+works.
+
+1. A named custodian (section 3) generated the key and holds custody.
+2. The key lives in the production store (section 4), not in `.temp/`.
+3. The release job injects `SHAHIN_CERT_KEY` from the store and fails if it is
+   empty.
+4. `cargo xtask certify --release` exits 0 with `Level 6 — Production Grade`
+   and the signature is `hmac_sha256:<hex> mode=release`.
+5. The production key fingerprint (not a development fingerprint) is recorded
+   in `P0-4-SIGNED-RELEASE-PLAN.md` §5 together with the certified commit.
+6. The fingerprint is not on the revoked list (section 6).
+
+Until items 1–6 are met, the signature is evidence of the mechanism only.
+
+## 9. What this plan does not do
+
+- It does not generate or store the production key. The custodian generates
+  the key and stores it in the store defined in section 4.
 - It does not lift CAUTION. CAUTION stays in force until the user writes the
   exact approval sentence in `CAUTION-LIFT-RECORD.md`.
-- It does not close P0 condition 4. The B28 chain harness remains absent and
-  the production key remains undefined.
+- It does not close P0 condition 4. The B28 chain harness remains absent.
+  Condition 4 stays Open until the production-signed release exists and its
+  fingerprint is recorded (section 8).

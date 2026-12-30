@@ -254,6 +254,59 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  release-certify:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Require production signing key
+        env:
+          SHAHIN_CERT_KEY: ${{ secrets.SHAHIN_CERT_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SHAHIN_CERT_KEY}" ]; then
+            echo 'SHAHIN_CERT_KEY secret is empty; cannot produce a production-signed release.' >&2
+            exit 1
+          fi
+          echo 'Production signing key present (value not printed).'
+
+      - name: Setup Shahin toolchain
+        uses: ./.github/actions/setup-shahin
+        with:
+          working-directory: wtd
+
+      - name: Run production certification
+        env:
+          SHAHIN_CERT_KEY: ${{ secrets.SHAHIN_CERT_KEY }}
+        run: |
+          set -o pipefail
+          test -f ./setup_env.sh
+          source ./setup_env.sh
+          set -euo pipefail
+          SHAHIN_CERT_KEY="${SHAHIN_CERT_KEY}" cargo xtask certify --release 2>&1 | tee certify-release.log
+
+      - name: Verify signature is not unsigned
+        run: |
+          set -euo pipefail
+          sig=$(cat wtd/certs/CERTIFICATE.sig)
+          echo "Signature: ${sig}"
+          case "${sig}" in
+            hmac_sha256:unsigned*) echo 'ERROR: release is unsigned.' >&2; exit 1 ;;
+          esac
+
+      - name: Upload certificate artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: shahin-release-certificate
+          path: |
+            wtd/certs/CERTIFICATE.json
+            wtd/certs/CERTIFICATE.toml
+            wtd/certs/CERTIFICATE.md
+            wtd/certs/CERTIFICATE.sig
+          retention-days: 30
+
   actionlint:
     runs-on: ubuntu-latest
     steps:
