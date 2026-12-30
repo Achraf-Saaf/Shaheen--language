@@ -47,4 +47,32 @@ independent repeat of the B28 chain on the same sources).
 
 ## 5. Results
 
-_(to be filled after the certification run finishes)_
+### 5.1 Failure investigation (2026-12-30)
+
+- **Run A, `cargo xtask certify --release` (log `/tmp/cert_p0_4b.log`): exit 1.**
+  The release build failed to replace `target\release\shahin.exe`:
+  `failed to remove file ... Access is denied. (os error 5)`. A second
+  `cargo xtask certify --release` was running at the same time (started
+  03:59:55). Two release builds wrote the same binary at once. Fix: run only
+  one certification at a time and wait for other cargo/rustc processes to end.
+- **Run B, other agent's `cargo xtask certify --release` (commit `24cc4c81`):
+  exit 1, recorded in `certs/CERTIFICATE.json`.** Level 0, overall `FAIL`. One
+  check failed: `full_test_suite` (`4080 tests passed`), because
+  `ownership_fail_closed_small` failed. Its broadened AcceptedWrong oracle
+  counted 12 programs that also had `errorE20001` (undefined variable), where
+  the legacy front end emits a companion `errorE30001`. That was an oracle
+  false positive, fixed in commit `79bc5504` (oracle excludes `errorE20001`,
+  counted as `undefined_companion`). Rerun after the fix:
+  `ownership_fail_closed_small: iters=5000 ice=0 accepted_wrong=0
+  e30003_seen=1677 undefined_companion=17`, 13/13 tests pass.
+- **Run C, my `cargo xtask certify --release` (log `/tmp/cert_p0_4c.log`).**
+  Release build succeeded, then the inner `cargo test --quiet` stayed idle
+  with no child test process for about 40 minutes. The `xtask` alias is
+  `cargo run --locked -p xtask --`, so the outer cargo wraps the inner
+  `cargo build`/`cargo test`. I stopped this run; it gave no exit code.
+  Fix: invoke the built `target/debug/xtask.exe certify --release` directly
+  instead of going through the `cargo run` alias.
+
+### 5.2 Rerun result
+
+Pending.
