@@ -75,6 +75,93 @@ fn crafted_move_reinit_then_read_accepted() {
     assert!(!out.contains("ICE/CRASH"), "legal program must not ICE:\n{out}");
 }
 
+/// Borrow: a write through a shared reference must be refused (OGA-DEREF-STORE).
+#[test]
+fn crafted_deref_store_shared_ref_not_accepted() {
+    let src = concat!(
+        "دالة عدّل(س: &عدد) {\n",
+        "    *س = 9\n",
+        "}\n",
+        "دالة رئيسية() -> عدد {\n",
+        "    متغير ج = 5\n",
+        "    عدّل(&ج)\n",
+        "    أرجع ج\n",
+        "}\n",
+    );
+    let out = run_gate(src, true);
+    assert!(
+        !out.contains(ACCEPT),
+        "shared-ref store must not be Accepted:\n{out}"
+    );
+    assert!(
+        out.contains("OGA-DEREF-STORE-SHARED-REF"),
+        "gate must name OGA-DEREF-STORE-SHARED-REF:\n{out}"
+    );
+}
+
+/// Borrow: a field store through a shared reference must be refused.
+#[test]
+fn crafted_field_store_through_shared_ref_not_accepted() {
+    let src = concat!(
+        "هيكل نقطة {\n",
+        "    س: عدد,\n",
+        "}\n",
+        "دالة اضبط(ن: &نقطة) {\n",
+        "    ن.س = 9\n",
+        "}\n",
+        "دالة رئيسية() -> عدد {\n",
+        "    متغير ج = نقطة { س: 1 }\n",
+        "    اضبط(&ج)\n",
+        "    أرجع ج.س\n",
+        "}\n",
+    );
+    let out = run_gate(src, true);
+    assert!(
+        !out.contains(ACCEPT),
+        "shared-ref field store must not be Accepted:\n{out}"
+    );
+    assert!(
+        out.contains("OGA-DEREF-STORE-SHARED-REF"),
+        "gate must name OGA-DEREF-STORE-SHARED-REF:\n{out}"
+    );
+}
+
+/// Move: a loop-carried move must not be Accepted.
+#[test]
+fn crafted_loop_carried_move_not_accepted() {
+    let src = concat!(
+        "دالة foo(ش: منطقي) {\n",
+        "    متغير س = \"أ\"\n",
+        "    طالما (ش) {\n",
+        "        متغير ص = س\n",
+        "        اطبع(\"x\")\n",
+        "    }\n",
+        "}\n",
+    );
+    let out = run_gate(src, true);
+    assert!(
+        !out.contains(ACCEPT),
+        "loop-carried move must not be Accepted:\n{out}"
+    );
+}
+
+/// Move: a folded-spelling (taa marbuta vs haa) move must not dodge detection.
+#[test]
+fn crafted_folded_spelling_move_not_accepted() {
+    let src = concat!(
+        "دالة foo() {\n",
+        "    متغير مكتبه = \"أ\"\n",
+        "    متغير ص = مكتبه\n",
+        "    اطبع(مكتبة)\n",
+        "}\n",
+    );
+    let out = run_gate(src, true);
+    assert!(
+        !out.contains(ACCEPT),
+        "folded-spelling move must not be Accepted:\n{out}"
+    );
+}
+
 // ── Small fuzz: no ICE, no AcceptedWrong ────────────────────────────────────
 
 struct SimpleRng {
