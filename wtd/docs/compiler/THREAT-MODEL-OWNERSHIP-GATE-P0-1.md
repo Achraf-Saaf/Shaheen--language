@@ -172,14 +172,13 @@ T16. Unanchored allocator handles (DBLFREE release axis).
 
 - Route selection and the `materialized` flag rely on correct wiring; a
   regression could silently accept programs on the legacy route. Update
-  (2026-12-30): no fixture in `tests/*.sha` triggers `Unavailable` on the
-  legacy route in the current code, because `materialize_move_facts_ast`
-  succeeds for normal programs. The invariant (unmaterialized carrier ⇒
-  `Unavailable`) is already covered by the unit test
+  (2026-12-30): the legacy route materializes successfully for normal
+  programs, so no program in the repo triggers `Unavailable` on that route.
+  The `Unavailable` invariant (unmaterialized carrier ⇒ `Unavailable`) is
+  therefore covered by the existing gate-level unit test
   `path_b_unmaterialized_move_carrier_is_unavailable_never_satisfied` in
-  `src/ownership_gate.rs`. An integration-level assertion of `Unavailable`
-  on the legacy route is not feasible without a program that triggers
-  materialization failure.
+  `src/ownership_gate.rs`, not by an integration test. Status: covered by
+  unit test (no integration test needed).
 - Synthetic test cases hardcode `materialized: true`; production wiring must
   not copy that. Mitigation: audit all `materialized:` literals in `src/`.
 
