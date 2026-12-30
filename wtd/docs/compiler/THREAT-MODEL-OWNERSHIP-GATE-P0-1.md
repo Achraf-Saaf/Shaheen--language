@@ -156,7 +156,7 @@ T16. Unanchored allocator handles (DBLFREE release axis).
 | # | Item | Status | Evidence |
 |---|------|--------|----------|
 | 1 | Route A and Route B gate call sites identified and documented | Done | this doc §2 |
-| 2 | `materialized` flag never hardcoded `true` on legacy path | Open | audit `src/main.rs` legacy block |
+| 2 | `materialized` flag never hardcoded `true` on legacy path | Done | `src/main.rs:3411` uses `sema_arena.move_facts_materialized` (dynamic); only two `materialized:` sites in `main.rs` (lines 2672, 3411), neither is a literal `true` |
 | 3 | Missing canonical table ⇒ `Unavailable` on both routes | Open | code review + test |
 | 4 | Supplementary inputs never vet verdict | Open | code review |
 | 5 | `oracle_consulted` always `false` | Open | code review |
