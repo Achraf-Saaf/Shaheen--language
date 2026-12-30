@@ -55,7 +55,7 @@ From the repository root, prepare the toolchain and run the checks:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass
-.\\setup_env.ps1
+.\setup_env.ps1
 cargo check --locked --all-targets
 cargo test --locked --all --no-fail-fast
 ```
@@ -91,7 +91,7 @@ See `docs/`, `spec/`, `COMPILER_THREAT_MODEL.md`, `SECURITY_MODEL.md`, and `FORM
 The repository workflow documents development work on the `development` branch. Before publishing, inspect the branch against `main` and confirm it contains the intended base commit.
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\\tools\\Publish-Shahin.ps1 -Message "Describe the change"
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Publish-Shahin.ps1 -Message "Describe the change"
 ```
 
 The publishing script refuses to publish from `main`, checks toolchain configuration, scans staged changes for common credential patterns and oversized files, runs `cargo check --locked` and the ownership/security master gate, then pushes only to `origin/development`. It never force-pushes. Full all-target checks and the complete test suite are expected in CI for pull requests targeting `main`.
