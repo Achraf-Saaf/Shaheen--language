@@ -135,3 +135,21 @@ independent repeat of the B28 chain on the same sources).
   see 5.1 Run A.
 - The B28 chain harness remains absent (`.temp/regress/w21_option_b/`); this
   run's full suite is the closest available independent repeat.
+
+### 5.4 Rerun after E30003 oracle hardening (2026-12-30) — PASS
+
+- Command: `SHAHIN_CERT_KEY=<local key> ./target/debug/xtask.exe certify --release`
+  (no `--locked` flag; run directly, not through the `cargo run` alias; no other
+  cargo running).
+- Exit code: **0**. `Overall: PASS`, `Level 6 — Production Grade`.
+- Certified release commit: `f48d70fc` (embedded in `certs/CERTIFICATE.json`).
+- Signed signature line (`certs/CERTIFICATE.sig`):
+  `hmac_sha256:3d8a009d5b6eec6339239489951a7a2cfb02046e7f421b65cb108ca8ebd75880 mode=release`.
+- Key fingerprint (SHA-256 of the local key, never committed):
+  `cbf5edb861d379f7a488f81b73bd884cec5671ac75167f993884b06e055fd249`.
+- `git_dirty=True` (untracked items from another agent plus local test changes).
+- No failure was captured in this run. The earlier `CERT_EXIT=1` was caused by
+  a concurrent cargo process holding the release binary lock (os error 5);
+  see 5.1 Run A.
+- The B28 chain harness remains absent (`.temp/regress/w21_option_b/`); this
+  run's full suite is the closest available independent repeat.
