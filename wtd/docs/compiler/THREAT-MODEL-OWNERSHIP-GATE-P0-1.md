@@ -171,7 +171,7 @@ T16. Unanchored allocator handles (DBLFREE release axis).
 | 9 | Route selection not user-controllable | Done | `use_arena = raw_args.contains("--arena")` (main.rs:1247); default is legacy; only explicit flag selects arena |
 | 10 | Unregistered types ⇒ `Unavailable` | Done | `OGA-DROP-UNRESOLVED` / `OGA-DBLFREE-CLASS-UNRESOLVED` ⇒ `Unavailable`, never fabricated |
 | 11 | Unanchored handles ⇒ coverage only | Done | `dblfree_unanchored_*` counted as coverage; never changes verdict |
-| 12 | Threat catalog reviewed by a second reviewer | Open (blocked) | Self re-verification done (see §7.5), but the reviewer must be independent of the author. No independent reviewer is available in this session. Findings doc `SECURITY-REVIEW-FINDINGS-P0-1.md` is ready for review. |
+| 12 | Threat catalog reviewed by a second reviewer | Open (blocked) | Self re-verification done (§7.5); verification suite passed (§7.7). Remaining blocker: the reviewer must be independent of the author; no independent reviewer/agent is available in this session. Findings doc `SECURITY-REVIEW-FINDINGS-P0-1.md` is ready for review. |
 
 ## 7. Residual risks
 
@@ -221,6 +221,27 @@ block is intentionally blank and item 12 remains Open.
 
 Required evidence to close item 12: a completed block above from a reviewer who
 did not author this document or the gate code.
+
+## 7.7 Verification suite run (2026-12-30)
+
+Command:
+`cargo test --test ownership_adversarial --test ownership_gate_e2e_halt --test ownership_field_store --test ownership_borrow --test ownership_receiver_borrow_provenance --test contract_133_deref_store --test phase4_gate_corpus_coverage --test ownership_adversarial_fuzz_p0_2`
+
+Actual results (`SUITE_EXIT=0`, 62 passed, 0 failed):
+
+| Test target | Passed | Failed | Time |
+|---|---|---|---|
+| contract_133_deref_store | 11 | 0 | 15.81 s |
+| ownership_adversarial | 8 | 0 | 8.28 s |
+| ownership_adversarial_fuzz_p0_2 | 13 | 0 | 437.73 s |
+| ownership_borrow | 5 | 0 | 0.01 s |
+| ownership_field_store | 11 | 0 | 0.09 s |
+| ownership_gate_e2e_halt | 6 | 0 | 0.65 s |
+| ownership_receiver_borrow_provenance | 4 | 0 | 0.03 s |
+| phase4_gate_corpus_coverage | 4 | 0 | 7.62 s |
+
+All targets passed with no failures. This suite does not close item 12:
+an independent reviewer is still required.
 
 ## 8. Conclusion
 
