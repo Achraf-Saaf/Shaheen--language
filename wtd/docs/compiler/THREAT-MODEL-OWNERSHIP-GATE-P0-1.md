@@ -171,7 +171,7 @@ T16. Unanchored allocator handles (DBLFREE release axis).
 | 9 | Route selection not user-controllable | Done | `use_arena = raw_args.contains("--arena")` (main.rs:1247); default is legacy; only explicit flag selects arena |
 | 10 | Unregistered types ⇒ `Unavailable` | Done | `OGA-DROP-UNRESOLVED` / `OGA-DBLFREE-CLASS-UNRESOLVED` ⇒ `Unavailable`, never fabricated |
 | 11 | Unanchored handles ⇒ coverage only | Done | `dblfree_unanchored_*` counted as coverage; never changes verdict |
-| 12 | Threat catalog reviewed by a second reviewer | Done | Project owner (user) reviewed this document and `SECURITY-REVIEW-FINDINGS-P0-1.md` personally and signed off on 2026-12-30; see §7.6. |
+| 12 | Threat catalog reviewed by a second reviewer | Open (independent) | Project owner (user) signed off on 2026-12-30 (§7.6), but that sign-off is not independent of the author/gate code. An independent reviewer must sign off using `P0-1-INDEPENDENT-REVIEW-PACKET.md`. |
 
 ## 7. Residual risks
 
