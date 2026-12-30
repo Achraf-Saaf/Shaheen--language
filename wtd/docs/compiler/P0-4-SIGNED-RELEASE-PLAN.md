@@ -35,10 +35,11 @@ independent repeat of the B28 chain on the same sources).
 
 ## 4. Blockers (concrete)
 
-- **B28 chain harness absent.** `.temp/regress/w21_option_b/` (chain scripts
-  and frozen `RESULTS_B28.md`) is not in the tree. The chain cannot be repeated
+- **B28 chain harness absent and unrecoverable.** Searched the whole working
+  tree, the filesystem, and every local and remote branch; no `w21_option_b/`,
+  `chain_b28`, or `RESULTS_B28.md` exists. The harness cannot be repeated
   byte-for-byte. The full test suite via `certify --release` is the closest
-  independent repeat.
+  available independent repeat.
 - **Signing key management.** A real signing key must be supplied and kept out
   of the repo. A locally generated key proves the mechanism, not production
   key custody.
