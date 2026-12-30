@@ -303,6 +303,7 @@ fn gate_input() -> OwnershipInput {
         }),
         front_end_ownership_error: false,
     }
+}
 
 fn evaluate(mir: &MirFunction) -> GateReport {
     OwnershipForward::new(gate_input()).evaluate(std::slice::from_ref(mir))

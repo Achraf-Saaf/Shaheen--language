@@ -285,6 +285,7 @@ fn gate_input() -> OwnershipInput {
         }),
         front_end_ownership_error: false,
     }
+}
 
 fn element_obligation(report: &GateReport) -> &shahin::ownership_gate::ObligationVerdict {
     report
