@@ -2,7 +2,7 @@
 
 Status: `CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force.
 P0 condition 2 stays `Open` until the harness below runs with zero ICE and
-zero new `AcceptedWrong`.
+zero new `AcceptedWrong`. This document is a plan only; no code is implemented yet.
 
 ## 1. Objective
 
@@ -21,28 +21,114 @@ Prove the ownership gate is fail-closed under adversarial and random input:
   ICEs (no ownership-gate verdict assertion).
 - `src/fuzzer.rs`: internal fuzzer module.
 
-## 3. Harness design (to be implemented)
+## 3. Test harness
 
-1. Adversarial corpus: crafted programs targeting each OGA obligation:
-   - OGA-UAM: use-after-move variants (straight-line, conditional, loop,
-     folded spelling, re-init, branch-exclusive).
-   - OGA-MOVE: false move / false copy / unresolved.
-   - OGA-BORROW: false record / false promise / identity break.
-   - OGA-NLL: storage-dead crossing.
-   - OGA-DROP / OGA-DBLFREE: double drop, missing drop, double free,
-     use-after-free, re-destroy.
-2. Fuzz generator: extend `quality_million_fuzz` generation with ownership
-   constructs (moves, borrows, drops, re-inits, branches, loops) and run the
-   gate on each generated program.
-3. Oracle: a program is `AcceptedWrong` if the gate reports `Accept` while
-   the program contains a known-defect pattern (use-after-move, double-free,
-   etc.). The adversarial corpus provides labeled expectations; the fuzzer
-   reports any `Accept` on programs that also trigger a front-end/move-checker
-   diagnostic.
-4. Reporting: count ICEs, AcceptedWrong, and Rejected/Unavailable outcomes;
-   fail the test on any ICE or AcceptedWrong.
+### 3.1 Layers
 
-## 4. Checklist (P0 condition 2)
+Layer A — Adversarial corpus (deterministic, committed):
+- Small `.sha` programs (or inline strings) with known expected verdicts.
+- Each case asserts: not Accepted when illegal; Accepted when legal;
+  non-vacuity (`uam_checked`/`borrows_checked`/etc. > 0 where applicable).
+
+Layer B — Ownership fuzz (random programs, graded by ICE + AcceptedWrong):
+- Reuse `quality_million_fuzz` generation, extended with ownership constructs.
+- For each generated program, run the full pipeline through the gate and
+  record: ICE/panic count, verdict, and whether a front-end diagnostic fired.
+
+Layer C — Targeted fuzz (grammar-based, ownership-focused):
+- Generate programs that always contain a move/borrow/drop, then mutate
+  (delete re-init, swap branch arms, fold spelling variants).
+
+### 3.2 Harness skeleton (not yet implemented)
+
+```
+tests/ownership_adversarial_fuzz_p0_2.rs
+  - run_cell(src) -> (verdict, ice, diagnostics)
+  - adversarial_corpus_cases() -> Vec<(src, expected)>
+  - fuzz_ownership(iterations, seed) -> FuzzReport
+  - assert: ice == 0
+  - assert: accepted_wrong == 0
+```
+
+The harness calls the real binary (`CARGO_BIN_EXE_shahin`) with
+`--dump-gate-report` (and `--force` where needed) and parses stdout/stderr,
+mirroring `tests/ownership_adversarial.rs`.
+
+## 4. Input corpus
+
+### 4.1 Adversarial cases (from ownership_adversarial.rs, to be expanded)
+
+Move (OGA-UAM / OGA-MOVE):
+- straight-line use-after-move;
+- conditional move then read;
+- both arms move then read;
+- folded spelling (taa-marbuta vs haa) must not dodge detection;
+- double move;
+- loop-carried move;
+- move then re-init then read (legal, must Accept);
+- branch-exclusive move or read (legal, must Accept).
+
+Borrow (OGA-BORROW / OGA-PROV):
+- borrow then mutate source;
+- borrow outliving storage (NLL);
+- unanchored/provenance-stripped borrow.
+
+Drop / double-free (OGA-DROP / OGA-DBLFREE):
+- double drop of same place;
+- missing drop of a drop-class local;
+- use-after-free via projected field store;
+- double free of an owned handle.
+
+### 4.2 Fuzz grammar additions
+
+Extend `gen_stmt`/`gen_expr` in `quality_million_fuzz.rs` with:
+- `متغير ب = أ;` (move) and `متغير ب = أ.حقل;` (field move);
+- `&أ` borrow expressions;
+- re-init assignments `أ = ...;`;
+- if/else branches where one arm moves;
+- while loops carrying a move;
+- struct construction consuming a moved field.
+
+## 5. Failure oracles
+
+### 5.1 ICE oracle
+- Any panic / crash / `ICE/CRASH` in `safe_run` ⇒ failure.
+- Count: `total_crashes`; assert 0.
+
+### 5.2 AcceptedWrong oracle
+- A program is `AcceptedWrong` if:
+  (a) the gate reports `verdict=Accept`, AND
+  (b) the program contains a known-defect pattern OR a front-end diagnostic
+      fired (e.g. `errorE30003`, use-after-move checker).
+- For the adversarial corpus, expected verdicts are labeled; any mismatch
+  (especially Accept on an illegal case) is AcceptedWrong.
+- For the fuzzer, AcceptedWrong = Accept AND (front-end diagnostic fired OR
+  a move/borrow/drop construct was generated and the move checker flagged it).
+- Count: `accepted_wrong`; assert 0.
+
+### 5.3 No-fabricated-Satisfied oracle
+- On any path where `canonical`/`canonical_move` is missing or unmaterialized,
+  `OGA-UAM`/`OGA-MOVE`/`OGA-BORROW` must be `Unavailable`, never `Satisfied`.
+- Assert no `OGA-*-Satisfied` appears alongside an unmaterialized carrier.
+
+### 5.4 Non-vacuity
+- Every reject cell asserts the relevant counter was graded
+  (`uam_checked > 0`, `borrows_checked > 0`, etc.) so an empty fixture
+  cannot pass.
+
+## 6. First small fuzz target (to be implemented later, not now)
+
+- Name: `ownership_fail_closed_small` (integration test).
+- Iterations: 1,000 (small, fast, runs in CI).
+- Seed: fixed (e.g. 0xC0FFEE) for reproducibility.
+- Stage: full pipeline through gate (`--dump-gate-report`).
+- Assertions:
+  - `ice == 0`
+  - `accepted_wrong == 0`
+  - every illegal adversarial corpus case still rejects (regression).
+- Runtime budget: < 60 s on the CI runner.
+
+## 7. Checklist (P0 condition 2)
 
 | # | Item | Status |
 |---|------|--------|
@@ -53,7 +139,7 @@ Prove the ownership gate is fail-closed under adversarial and random input:
 | 5 | Harness runs with zero AcceptedWrong | Open |
 | 6 | Results recorded in docs | Open |
 
-## 5. Note
+## 8. Note
 
-CAUTION remains in force. This document begins the work; the harness is not
-yet implemented. Conditions 1, 3, and 4 are tracked separately.
+CAUTION remains in force. This document is a plan only; no harness code is
+implemented yet. Conditions 1, 3, and 4 are tracked separately.
