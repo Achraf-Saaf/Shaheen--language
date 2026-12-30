@@ -73,6 +73,26 @@ independent repeat of the B28 chain on the same sources).
   Fix: invoke the built `target/debug/xtask.exe certify --release` directly
   instead of going through the `cargo run` alias.
 
-### 5.2 Rerun result
+### 5.2 Rerun result (2026-12-30) — PASS
 
-Pending.
+- Command: `SHAHIN_CERT_KEY=<local key> ./target/debug/xtask.exe certify --release`
+  (run directly, not through the `cargo run` alias; no other cargo running).
+- Exit code: **0**. `Overall: PASS`, `Level 6 — Production Grade`.
+- All 19 checks PASS: build; unit_tests (2082); ownership_security_master
+  (7); golden; invariant_audit; pipeline_validator; runtime_abi;
+  determinism; security; memory; full_test_suite (5193); stress_tests (13);
+  utf8; llvm; runtime; self_host; bootstrap; reproducible; spec.
+- Signature: `certs/CERTIFICATE.sig` =
+  `hmac_sha256:2c356d7540a404820a334a27b1e6d57be531f9e48d246865844ec90dfacd8c96 mode=release`.
+  Key fingerprint (SHA-256 of the local key, never committed):
+  `44e7ea1ff498bb94ee80f1b8a7a51feec7ef4101ce59e965aaeec1a2338c4538`.
+- Git commit in certificate: `bdef971d`; `git_dirty=True` because of two
+  untracked items from another agent (`wtd/docs/compiler/RWQ-PREREG-01.md`,
+  `wtd/realworld/`). No tracked file was modified during the run.
+- Remaining gaps for P0 condition 4 (not closed by this run):
+  1. The independent repeat of the B28 chain on the same sources: the original
+     `.temp/regress/w21_option_b/` harness is absent. This certify run's full
+     suite (5193 tests) is the closest available repeat.
+  2. The signing key is a local key; production key custody is not defined.
+- `CAUTION` remains in force. No approval sentence is written in
+  `CAUTION-LIFT-RECORD.md`.
