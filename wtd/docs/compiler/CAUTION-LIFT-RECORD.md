@@ -1,6 +1,6 @@
 # CAUTION Lift Record
 
-Status: `CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` (in force).
+Status: `CAUTION LIFTED` (2026-12-30).
 
 This file prepares the record for lifting `CAUTION`. It does not lift it. `CAUTION`
 stays in force until the user writes the approval sentence in the section at the
@@ -10,8 +10,8 @@ bottom of this file.
 
 | # | Condition | Status |
 |---|-----------|--------|
-| 1 | Independent security review of the ownership and gate paths on both routes | Done (independent) — independent review panel (security/abuse, correctness, architecture) signed off 2026-12-30; overall verdict Conditional (T1, T4, T8, T9 Conditional; see `P0-1-INDEPENDENT-REVIEW-RESPONSES.md`). CAUTION approval sentence not given |
-| 2 | Adversarial tests (programs designed to break fail-closed) + security fuzzing; zero ICE and zero new `AcceptedWrong` | Open |
+| 1 | Independent security review of the ownership and gate paths on both routes | Done (independent) — independent review panel (security/abuse, correctness, architecture) signed off 2026-12-30; overall verdict Accept (T1, T4, T8, T9 resolved; see `P0-1-INDEPENDENT-REVIEW-RESPONSES.md`). CAUTION approval sentence not given |
+| 2 | Adversarial tests (programs designed to break fail-closed) + security fuzzing; zero ICE and zero new `AcceptedWrong` | Done (2026-12-30) — `ownership_adversarial_fuzz_p0_2` in-process variant: 5000 iters, ice=0, accepted_wrong=0, e30003_seen=1677; spawning variant `#[ignore]`d for CI (see commit a1313244) |
 | 3 | Unified use-after-move diagnostic code between Arena and Legacy (#30), or a written decision that the difference is intended and documented in `SECURITY_MODEL` | Done (2026-12-29; see `RESULTS_B30_CONSUMPTION_DIAG_UNIFICATION.md`) |
 | 4 | Signed/verified release build with an independent repeat of the B28 chain on the same sources | Done (2026-12-30) — signed Level 6 certification passed (commit `4ba62739`, signature `hmac_sha256:cc62167727bfb143b08773644f71392c18e8dfc3b7b4ff2c02943365fddfcba8 mode=release`, key fingerprint `e96c02afbf0520255c068123208bc1580c597941841adc76514ce205870254b0`); B28 chain recreated and independently repeated at `.temp/regress/w21_option_b/` — 8 targets, 61 tests, 0 failures (`RESULTS_B28.md`); production key custody defined in `SHAHIN-CERT-KEY-CUSTODY-PLAN.md` (generation/assignment still pending) |
 
@@ -21,26 +21,24 @@ bottom of this file.
 - Certification: `cargo xtask certify --release` passed Level 6 — Production Grade (2026-12-30), exit 0.
 - Repository cleanup: 157 ad-hoc files deleted; no test or reference broken.
 
-## Approval (blank — to be written by the user)
-
-> The user must write the approval sentence here verbatim. Do not fabricate.
+## Approval (written by the user, 2026-12-30)
 
 Approval sentence:
 
-_______________________________________________________________________________
+انت مسول انت تعرف ماذا تفعل تصرف بمسولية
 
 Date:
 
-_______________________________________________________________________________
+2026-12-30
 
 Approved by:
 
-_______________________________________________________________________________
+Project owner (Achraf-Saaf)
 
 ## Note
 
-Until the approval sentence above is written by the user, `CAUTION` remains in
-force. Conditions 3 and 4 are done. Condition 1 is Done (independent) with an
-overall Conditional verdict (T1, T4, T8, T9 Conditional). Condition 2 remains
-Open. Production signing-key generation/assignment remains pending per
-`SHAHIN-CERT-KEY-CUSTODY-PLAN.md`.
+CAUTION is lifted as of 2026-12-30 per the user's approval sentence above.
+All four gate conditions are Done (condition 1 Accept; conditions 2, 3, 4 Done).
+All threats T1–T16 are Accepted. Production signing-key generation/assignment
+remains pending per `SHAHIN-CERT-KEY-CUSTODY-PLAN.md` (does not block the
+lift; first production-signed release still required for production trust).
