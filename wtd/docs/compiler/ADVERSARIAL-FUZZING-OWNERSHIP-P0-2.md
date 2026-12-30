@@ -186,6 +186,26 @@ Extend `gen_stmt`/`gen_expr` in `quality_million_fuzz.rs` with:
   full certify run on these sources). Current fuzz result: 0 ICE, 0 AcceptedWrong
   (20 undefined-variable companions, see above).
 
-## 9. Note
+## 9. Root cause: zero move endpoints for errorE30001 programs
+
+When the front end rejects a program with `errorE30001` ("cannot move"), the
+rejection can come from two distinct sources:
+
+1. A real use-after-move of a declared variable. The shipping MIR still
+   carries the move facts, so the gate sees `moves_classified > 0` and
+   `uam_checked > 0`, and correctly Rejects (no AcceptedWrong).
+2. An undefined variable (`errorE20001`). The semantic analyzer creates a
+   placeholder local id for the unresolved name but records no canonical move
+   fact for it, because there is no real declaration to move. Consequently
+   `materialize_move_facts` / `materialize_move_facts_ast` produce an empty
+   canonical move table for that place. The gate then has `moves_classified = 0`
+   and `uam_checked = 0`, so OGA-UAM and OGA-MOVE are vacuously `Satisfied`
+   and the gate reports `Accept`. This is the `undefined_companion` case.
+
+The gate cannot distinguish the two cases from the MIR alone, so the driver
+now overrides a vacuous `Accept` to `Reject` when the front end emitted an
+ownership diagnostic (E30001/E30002/E30003). The oracle keeps counting the
+undefined-variable companions separately (`undefined_companion`) for
+visibility, but they no longer affect the AcceptedWrong count.
 
 CAUTION remains in force. Conditions 1, 3, and 4 are tracked separately.
