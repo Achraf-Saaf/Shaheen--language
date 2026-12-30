@@ -380,6 +380,14 @@
 - [x] حادثة موثّقة: `git stash` لوكيل موازٍ ابتلع الشغل غير الملتزم — استُعيد انتقائيًا من `stash@{0}`/`^3` (B30 مُلتزم في `4590e11f` فلم يُستعد)؛ `RESULTS §4`
 - [ ] متبقٍ في P4: E2E يدوي داخل Tauri (معيار خروج M3)، توسيع سطح LSP حسب حاجة حقيقية + M6 bundling، then P5 إعادة تصديق للـHEAD؛ **CAUTION مستمر**
 
+### P4 — S6B (إصلاحان مكتشفان بالـE2E الحي: ترتيب فتح المستند + مرجع outline القديم) — مغلقة قياسًا 2026-12-30؛ P4 غير مغلقة
+- [x] `docs/compiler/AO-P4-S6B-LSP-OPEN-ORDER-PREREG-01.md` مجمّد قبل الإنتاج (§1b أُلحقت قبل الالتزام للخلل الثاني)
+- [x] D1: سلسلة `docOps` لكل URI في `lspSession.ts` — `request()` ينتظر didOpen/didChange/didClose المعلّقة لنفس URI قبل الإرسال
+- [x] D2: `refreshSymbols(pathOverride)` في `App.tsx` — مسار فتح الملف يمرّر `fileName` صراحة (fileRef يتحدث بعد render فقط)
+- [x] ضابط `session_doc_ops_serialize_before_requests` — جلسة 9/9، `npm test` أخضر كامل، `tsc && vite build` أخضر؛ طفرات 2/2 killed/restored بايت-مطابق؛ إصلاح عرضي `vite.config.ts` يتجاهل `.build-temp`
+- [x] E2E حي داخل Tauri: outline يظهر عند الفتح، خطأ نوع ← `E20003`، خطأ ملكية ← `E30003`، برنامج سليم ← exit 0 بلا مشكلات، F2 ← prepareRename ← WorkspaceEdit ذري (`main`→`main_e2e`، القرص لم يتغير)؛ الدليل `RESULTS_P4_S6B_LSP_OPEN_ORDER.md` §4
+- [ ] متبقٍ في P4: معايير خروج M3 تحققت حيًا؛ المتبقي M5 (جودات/أداء/تعافٍ) وM6 (تغليف) ثم P5 إعادة تصديق للـHEAD؛ **CAUTION مستمر**
+
 ### مستقل (لا يُدمج في Option B)
 - [ ] شكل 1 المتداخل بالعمق 3+ · بقايا شكل 3 (الطفرات المُزاحة، `element_handle`، `free_with_drop`، `drop_elements`)
 - [ ] خطة التنفيذ المرتَّبة إلى لغة مكتملة: [`docs/MASTER_EXECUTION_PLAN.md`](docs/MASTER_EXECUTION_PLAN.md) (P0 ملكية → P1 أنواع/تعميم → P2 نواة قياسية → P3 FFI/تزامن → P4 أدوات → P5 تصديق قبل رفع CAUTION)

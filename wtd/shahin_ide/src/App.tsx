@@ -515,9 +515,13 @@ function App() {
     setOutput(`طُبّقت إعادة التسمية على ${rel}.`);
   };
 
-  const refreshSymbols = async () => {
+  const refreshSymbols = async (pathOverride?: string) => {
     const session = lspSessionRef.current;
-    const uri = workspaceFileUri(workspaceRef.current, fileRef.current);
+    // fileRef only updates on re-render; callers that just selected a
+    // file must pass it explicitly or the outline queries the previous
+    // document (P4/S6B — measured live: outline stayed empty on open).
+    const target = pathOverride ?? fileRef.current;
+    const uri = workspaceFileUri(workspaceRef.current, target);
     if (!session || session.status !== "ready" || !uri) {
       setSymbols({ uri: "", rows: [] });
       return;
@@ -824,7 +828,7 @@ function App() {
         }
         if (nextUri) void lsp.openDocument(nextUri, content).catch(() => {});
       }
-      void refreshSymbols();
+      void refreshSymbols(fileName);
     } catch (error) {
       if (requestId !== fileReadSequence.current || selectedWorkspace !== workspaceRef.current) return;
       setOutput(`فشل فتح الملف:\n${String(error)}`);

@@ -77,6 +77,12 @@ export function createLspSession(options: LspSessionOptions): LspSession {
   const diagnostics = new Map<string, readonly LspDiagnostic[]>();
   const logLines: string[] = [];
   const pendingChanges = new Map<string, { text: string; timer: ReturnType<typeof setTimeout> }>();
+  /** Per-URI chain of document notifications (didOpen/didChange/didClose).
+   *  `request` awaits the chain for its `args.uri` so a doc-scoped
+   *  request can never reach the sidecar ahead of the document ops
+   *  already enqueued for that URI (P4/S6B — the in-memory server
+   *  rejects documentSymbol on a not-yet-opened document). */
+  const docOps = new Map<string, Promise<void>>();
   const diagnosticsListeners = new Set<(uri: string) => void>();
   const statusListeners = new Set<(ev: StatusEvent) => void>();
   let readyWaiters: Array<() => void> = [];
@@ -165,6 +171,19 @@ export function createLspSession(options: LspSessionOptions): LspSession {
     }
   }
 
+  /** Serialize document notifications per URI; a failed op must not
+   *  block the ops queued behind it. */
+  function enqueueDocOp(uri: string, op: () => Promise<unknown>): Promise<void> {
+    const prev = docOps.get(uri) ?? Promise.resolve();
+    const next = prev.catch(() => {}).then(op).then(() => undefined);
+    const tracked = next.catch(() => {});
+    docOps.set(uri, tracked);
+    void tracked.finally(() => {
+      if (docOps.get(uri) === tracked) docOps.delete(uri);
+    });
+    return next;
+  }
+
   return {
     get status() {
       return status;
@@ -207,10 +226,12 @@ export function createLspSession(options: LspSessionOptions): LspSession {
       return status;
     },
 
-    async openDocument(path: string, text: string) {
-      await bound;
-      await awaitReady();
-      await invoke("lsp_did_open", { uri: path, text });
+    openDocument(path: string, text: string) {
+      return enqueueDocOp(path, async () => {
+        await bound;
+        await awaitReady();
+        await invoke("lsp_did_open", { uri: path, text });
+      });
     },
 
     changeDocument(path: string, text: string) {
@@ -219,11 +240,12 @@ export function createLspSession(options: LspSessionOptions): LspSession {
       const timer = setTimeout(() => {
         pendingChanges.delete(path);
         if (disposed) return;
-        void awaitReady()
-          .then(() => invoke("lsp_did_change", { uri: path, text }))
-          .catch((e) => {
-            pushLog(`lsp_did_change failed: ${String(e)}`);
-          });
+        void enqueueDocOp(path, async () => {
+          await awaitReady();
+          await invoke("lsp_did_change", { uri: path, text });
+        }).catch((e) => {
+          pushLog(`lsp_did_change failed: ${String(e)}`);
+        });
       }, debounceMs);
       pendingChanges.set(path, { text, timer });
     },
@@ -233,23 +255,26 @@ export function createLspSession(options: LspSessionOptions): LspSession {
         clearTimeout(pending.timer);
         pendingChanges.delete(path);
         if (disposed) return;
-        void awaitReady()
-          .then(() => invoke("lsp_did_change", { uri: path, text: pending.text }))
-          .catch((e) => {
-            pushLog(`lsp_did_change failed: ${String(e)}`);
-          });
+        void enqueueDocOp(path, async () => {
+          await awaitReady();
+          await invoke("lsp_did_change", { uri: path, text: pending.text });
+        }).catch((e) => {
+          pushLog(`lsp_did_change failed: ${String(e)}`);
+        });
       }
     },
 
-    async closeDocument(path: string) {
+    closeDocument(path: string) {
       const pending = pendingChanges.get(path);
       if (pending) {
         clearTimeout(pending.timer);
         pendingChanges.delete(path);
       }
-      await bound;
-      await awaitReady();
-      await invoke("lsp_did_close", { uri: path });
+      return enqueueDocOp(path, async () => {
+        await bound;
+        await awaitReady();
+        await invoke("lsp_did_close", { uri: path });
+      });
     },
 
     diagnosticsFor(uri: string): readonly LspDiagnostic[] {
@@ -277,6 +302,9 @@ export function createLspSession(options: LspSessionOptions): LspSession {
     async request<T = unknown>(command: string, args?: Record<string, unknown>): Promise<T> {
       await bound;
       requireReady();
+      const uri = args && typeof args.uri === "string" ? args.uri : undefined;
+      const pending = uri ? docOps.get(uri) : undefined;
+      if (pending) await pending;
       return (await invoke(command, args)) as T;
     },
 

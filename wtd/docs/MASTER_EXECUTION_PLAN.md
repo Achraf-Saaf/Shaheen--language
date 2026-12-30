@@ -114,6 +114,8 @@ LSP (إكمال/تعريف/تشخيص حي)، منسّق، مصحّح، ثم م�
 
 **تقدّم 2026-12-29 — الشريحتان S5 (M3.4–M3.7) وS6 (prepareRename end-to-end) مغلقتان قياسًا:** S5 أضاف تنقّل F12/Shift+F12/F2 مع WorkspaceEdit معاملة واحدة، outline، وشريط حالة (ضوابط 11/11، `npm test` 71/71، طفرات 3/3، تجميد `live23`)؛ S6 أغلق فجوة prepareRename — `renameProvider.prepareProvider:true`، أمر `lsp_prepare_rename` جديد، وفحص prepare قبل الطلب في `lspRenameSymbol` (ضوابط 4/4+15/15+14/14، `npm test` 74/74، طفرات 3/3، سلسلة debug 5135/0/51، تجميد `live25`). **P4 غير مغلقة** — المتبقي: E2E يدوي داخل Tauri (معيار خروج M3)، توسيع سطح LSP حسب حاجة، M6 bundling، ثم P5 إعادة تصديق للـHEAD. `CAUTION` مستمر. التفاصيل: `docs/compiler/RESULTS_P4_S5_IDE_FRONTEND_2.md`، `MILESTONE_P4_S5.md`، `docs/compiler/RESULTS_P4_S6_LSP_SURFACE_1.md`، `MILESTONE_P4_S6.md`.
 
+**تقدّم 2026-12-30 — الشريحة S6B (إصلاحا E2E) وE2E اليدوي لـM3:** الـE2E داخل `tauri dev` كشف خللين في الواجهة (طلب documentSymbol يسبق didOpen + `refreshSymbols` يقرأ `fileRef` قبل render) وأُصلحا بقياس: ضابط ترتيب جديد (جلسة 9/9)، طفرات 2/2، و`vite.config.ts` يتجاهل `.build-temp`. معايير خروج M3 تحققت حيًا: ملف بخطأ نوع (`E20003` في لوحة المشكلات)، ملف بخطأ ملكية (`E30003`)، برنامج سليم (exit 0 بلا مشكلات)، بلا تنسيق هدّام، وF2/prepareRename/WorkspaceEdit يعمل end-to-end. **P4 غير مغلقة** — المتبقي M5 (جودات/أداء/تعافٍ) وM6 (تغليف) ثم P5 إعادة تصديق. `CAUTION` مستمر. التفاصيل: `docs/compiler/RESULTS_P4_S6B_LSP_OPEN_ORDER.md`.
+
 ## 6. المرحلة P5 — التصديق
 
 `xtask certify` يغطي: ملكية، أنواع، FFI، حتمية البناء، مع شهادة موقّعة وحدود معلنة. **هذه بوابة رفع `CAUTION`، لا قبلها.**

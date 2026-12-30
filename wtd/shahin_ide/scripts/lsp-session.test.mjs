@@ -158,3 +158,35 @@ test("session_onDiagnostics_fires_per_publish", async () => {
   assert.deepEqual(seen, ["file:///ws/a.sha", "file:///ws/b.sha"]);
   session.dispose();
 });
+
+// P4/S6B control — a doc-scoped request must never reach the sidecar
+// ahead of the document ops already enqueued for that URI. Before the
+// fix, `void openDocument(...)` + immediate `request(...)` invoked
+// `lsp_symbols` while `lsp_did_open` was still in-flight; the
+// in-memory server then failed documentSymbol and the outline stayed
+// empty (measured live in the Tauri shell).
+test("session_doc_ops_serialize_before_requests", async () => {
+  const h = makeHarness();
+  const session = makeSession(h);
+  await session.start();
+  const uri = "file:///ws/ord.sha";
+  void session.openDocument(uri, "text");
+  await session.request("lsp_symbols", { uri });
+  const names = h.calls.map((c) => c.command);
+  const openIdx = names.indexOf("lsp_did_open");
+  const reqIdx = names.indexOf("lsp_symbols");
+  assert.ok(openIdx >= 0, "did_open must be sent");
+  assert.ok(reqIdx >= 0, "lsp_symbols must be sent");
+  assert.ok(
+    openIdx < reqIdx,
+    `lsp_did_open must precede lsp_symbols, got order: ${names.join(",")}`,
+  );
+  // A second doc's ops must not be blocked by the first doc's queue.
+  const other = "file:///ws/other.sha";
+  void session.openDocument(other, "t2");
+  await session.request("lsp_hover", { uri: other, position: { line: 0, character: 0 } });
+  const otherIdx = h.calls.findIndex((c) => c.command === "lsp_did_open" && c.args.uri === other);
+  const hoverIdx = h.calls.findIndex((c) => c.command === "lsp_hover");
+  assert.ok(otherIdx >= 0 && otherIdx < hoverIdx, "per-URI ordering holds independently");
+  session.dispose();
+});
