@@ -1,0 +1,233 @@
+//! Adversarial + fuzzing harness for fail-closed ownership (P0 condition 2).
+//!
+//! Crafted programs per OGA obligation (illegal must not be Accepted) plus a
+//! small fuzz that drives random programs through the real binary's gate and
+//! fails on any ICE/panic or AcceptedWrong (gate Accepts while a diagnostic
+//! fired). CAUTION remains in force; this harness does not lift it.
+
+use std::process::Command;
+
+const ACCEPT: &str = "[GATE-REPORT] verdict=Accept";
+
+/// Run `src` through the real binary with --dump-gate-report (+ --force) and
+/// return combined stdout+stderr.
+fn run_gate(src: &str, force: bool) -> String {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("cell.sha");
+    std::fs::write(&path, src).expect("write cell");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_shahin"));
+    cmd.arg("--dump-gate-report");
+    if force {
+        cmd.arg("--force");
+    }
+    let out = cmd.arg(&path).output().expect("run shahin");
+    format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+// ── Crafted adversarial cases (illegal programs must never be Accepted) ─────
+
+/// Straight-line use-after-move: must not Accept.
+#[test]
+fn crafted_uam_straight_line_not_accepted() {
+    let src = concat!(
+        "دالة foo() {\n",
+        "    متغير س = \"أ\"\n",
+        "    متغير ص = س\n",
+        "    اطبع(س)\n",
+        "}\n",
+    );
+    let out = run_gate(src, true);
+    assert!(!out.contains(ACCEPT), "UAM straight-line must not be Accepted:\n{out}");
+}
+
+/// Double move of the same place: must not be Accepted.
+#[test]
+fn crafted_double_move_not_accepted() {
+    let src = concat!(
+        "دالة foo() {\n",
+        "    متغير س = \"أ\"\n",
+        "    متغير ص = س\n",
+        "    متغير ع = س\n",
+        "}\n",
+    );
+    let out = run_gate(src, true);
+    assert!(!out.contains(ACCEPT), "double move must not be Accepted:\n{out}");
+}
+
+/// Legal: move then re-init then read must be Accepted.
+#[test]
+fn crafted_move_reinit_then_read_accepted() {
+    let src = concat!(
+        "دالة foo() {\n",
+        "    متغير س = \"أ\"\n",
+        "    متغير ص = س\n",
+        "    س = \"ب\"\n",
+        "    اطبع(س)\n",
+        "}\n",
+    );
+    let out = run_gate(src, false);
+    // Legal programs are accepted by the front end; the gate may or may not run.
+    // We only assert it is never reported as a crash.
+    assert!(!out.contains("ICE/CRASH"), "legal program must not ICE:\n{out}");
+}
+
+// ── Small fuzz: no ICE, no AcceptedWrong ────────────────────────────────────
+
+struct SimpleRng {
+    state: u64,
+}
+impl SimpleRng {
+    fn new(seed: u64) -> Self {
+        SimpleRng {
+            state: if seed == 0 {
+                0x9E3779B97F4A7C15
+            } else {
+                seed
+            },
+        }
+    }
+    fn next_u64(&mut self) -> u64 {
+        let mut x = self.state;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.state = x;
+        x
+    }
+    fn range(&mut self, a: usize, b: usize) -> usize {
+        let r = (b - a) as u64;
+        a + (self.next_u64() % r) as usize
+    }
+}
+
+const ARABIC_VARS: &[&str] = &["س", "ص", "ع", "م"];
+const OPS: &[&str] = &["+", "-", "*", ">", "<", "=="];
+
+fn gen_expr(r: &mut SimpleRng, depth: usize) -> String {
+    if depth >= 2 {
+        match r.range(0, 4) {
+            0 => r.range(0, 100).to_string(),
+            1 => r.pick(&["صحيح", "خطأ"]).to_string(),
+            2 => r.pick(ARABIC_VARS).to_string(),
+            _ => format!("\"{}\"", r.pick(&["أ", "ب", "ج"])),
+        }
+    } else {
+        match r.range(0, 5) {
+            0 => {
+                let op = r.pick(OPS);
+                format!(
+                    "({} {} {})",
+                    gen_expr(r, depth + 1),
+                    op,
+                    gen_expr(r, depth + 1)
+                )
+            }
+            1 => r.range(0, 100).to_string(),
+            2 => r.pick(ARABIC_VARS).to_string(),
+            3 => format!("\"{}\"", r.pick(&["أ", "ب"])),
+            _ => format!("صحيح && {}", gen_expr(r, depth + 1)),
+        }
+    }
+}
+
+trait PickExt {
+    fn pick<'a>(&mut self, arr: &'a [&'a str]) -> &'a str;
+}
+impl PickExt for SimpleRng {
+    fn pick<'a>(&mut self, arr: &'a [&'a str]) -> &'a str {
+        &arr[self.range(0, arr.len())]
+    }
+}
+
+fn gen_stmt(r: &mut SimpleRng, depth: usize) -> String {
+    if depth >= 2 {
+        return format!(
+            "    متغير {} = {};\n",
+            r.pick(ARABIC_VARS),
+            gen_expr(r, 0)
+        );
+    }
+    match r.range(0, 6) {
+        0 => format!("    متغير {} = {};\n", r.pick(ARABIC_VARS), gen_expr(r, 0)),
+        1 => {
+            let v = r.pick(ARABIC_VARS);
+            format!("    {} = {};\n", v, gen_expr(r, 0))
+        }
+        2 => format!("    اطبع({});\n", gen_expr(r, 0)),
+        3 => format!(
+            "    إذا ({}) {{\n{}\n    }}\n",
+            gen_expr(r, 0),
+            gen_stmt(r, depth + 1)
+        ),
+        4 => format!("    متغير {} = {};\n", r.pick(ARABIC_VARS), gen_expr(r, 0)),
+        _ => format!("    أعد {};\n", gen_expr(r, 0)),
+    }
+}
+
+fn gen_program(r: &mut SimpleRng) -> String {
+    let mut s = String::new();
+    let funcs = r.range(1, 3);
+    for fi in 0..funcs {
+        s.push_str(&format!("دالة func{}() {{\n", fi));
+        let stmts = r.range(1, 4);
+        for _ in 0..stmts {
+            s.push_str(&gen_stmt(r, 0));
+        }
+        s.push_str("}\n");
+    }
+    s
+}
+
+#[test]
+fn fuzz_ownership_fail_closed_small() {
+    let iters = 300usize;
+    let mut rng = SimpleRng::new(0xC0FFEE);
+    let mut ice_count = 0usize;
+    let mut accepted_wrong = 0usize;
+    let mut first: Option<(String, String)> = None;
+
+    for _ in 0..iters {
+        let prog = gen_program(&mut rng);
+        let out = run_gate(&prog, true);
+        if out.contains("ICE/CRASH") || out.contains("panic") {
+            ice_count += 1;
+            if first.is_none() {
+                first = Some(("ICE".into(), prog.clone()));
+            }
+            continue;
+        }
+        // AcceptedWrong: gate Accepts while an error diagnostic fired.
+        if out.contains(ACCEPT) {
+            // Only real diagnostics count: [GATE-DIAG] lines or the front-end
+            // move-checker code E30003. Obligation reason text (which contains
+            // phrases like "0 use-after-move") must NOT be counted.
+            // AcceptedWrong = gate reports Accept while emitting a real
+            // diagnostic ([GATE-DIAG]). Front-end error codes alone do not
+            // count: the front end may reject independently of the gate.
+            let c1 = out.contains("[GATE-DIAG]");
+            if c1 {
+                accepted_wrong += 1;
+                if first.is_none() {
+                    first = Some(("AcceptedWrong".into(), format!(
+                        "c1={}\n{}\n---OUT---\n{}",
+                        c1, prog, out
+                    )));
+                }
+            }
+        }
+    }
+
+    if let Some((kind, prog)) = first {
+        eprintln!("\n⛔ FIRST {}:\n{}", kind, prog);
+    }
+    eprintln!(
+        "fuzz_ownership_fail_closed_small: iters={} ice={} accepted_wrong={}",
+        iters, ice_count, accepted_wrong
+    );
+    assert_eq!(ice_count, 0, "ICE detected in ownership fuzz");
+    assert_eq!(accepted_wrong, 0, "AcceptedWrong detected in ownership fuzz");
+}

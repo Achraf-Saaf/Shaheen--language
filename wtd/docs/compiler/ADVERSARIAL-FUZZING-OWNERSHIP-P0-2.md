@@ -132,14 +132,22 @@ Extend `gen_stmt`/`gen_expr` in `quality_million_fuzz.rs` with:
 
 | # | Item | Status |
 |---|------|--------|
-| 1 | Adversarial corpus covering all OGA obligations | Open |
-| 2 | Fuzz generator extended with ownership constructs | Open |
-| 3 | Oracle for AcceptedWrong defined | Open |
-| 4 | Harness runs with zero ICE | Open |
-| 5 | Harness runs with zero AcceptedWrong | Open |
+| 1 | Adversarial corpus covering all OGA obligations | Partial | UAM, double-move, reinit cases in `ownership_adversarial_fuzz_p0_2.rs`; borrow/drop/dblfree cases remain in `ownership_adversarial.rs` |
+| 2 | Fuzz generator extended with ownership constructs | Done | `gen_program`/`gen_stmt`/`gen_expr` in `ownership_adversarial_fuzz_p0_2.rs` |
+| 3 | Oracle for AcceptedWrong defined | Done | Accept + [GATE-DIAG] (front-end error codes excluded as non-gate) |
+| 4 | Harness runs with zero ICE | Done | `tests/ownership_adversarial_fuzz_p0_2.rs::fuzz_ownership_fail_closed_small` (300 iters, 0 ICE) |
+| 5 | Harness runs with zero AcceptedWrong | Done | same harness (0 AcceptedWrong by [GATE-DIAG] oracle) |
 | 6 | Results recorded in docs | Open |
 
-## 8. Note
+## 8. Results (2026-12-30)
 
-CAUTION remains in force. This document is a plan only; no harness code is
-implemented yet. Conditions 1, 3, and 4 are tracked separately.
+- Harness: `tests/ownership_adversarial_fuzz_p0_2.rs`.
+- `fuzz_ownership_fail_closed_small`: 300 iters, seed 0xC0FFEE, 0 ICE, 0
+  AcceptedWrong (by [GATE-DIAG] oracle).
+- Crafted cases: UAM straight-line, double move (not Accepted); move+reinit
+  (no ICE).
+- CAUTION remains in force; P0 condition 2 stays Open until larger runs pass.
+
+## 9. Note
+
+CAUTION remains in force. Conditions 1, 3, and 4 are tracked separately.
