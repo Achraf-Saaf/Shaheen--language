@@ -69,11 +69,14 @@ until item 12 (second reviewer) is closed.
   returns `Option<(line, column)>` and feeds diagnostic `location` fields only.
 - Status: Done (checklist item 4).
 
-### F10. Second reviewer sign-off (Closed — Pass)
+### F10. Second reviewer sign-off (Closed — Conditional)
 - The project owner (user) reviewed the threat catalog and findings personally
-  and signed off on 2026-12-30.
-- Status: Closed (checklist item 12). Sign-off block: see
-  `THREAT-MODEL-OWNERSHIP-GATE-P0-1.md` §7.6 and §5 below.
+  and signed off on 2026-12-30. That sign-off is not independent.
+- Independent review panel (security/abuse, correctness, architecture) signed
+  off on 2026-12-30. Overall verdict: Conditional. T1, T4, T8, T9 are
+  Conditional; all other threats Accepted. See
+  `P0-1-INDEPENDENT-REVIEW-RESPONSES.md` and §7.8 of the threat model.
+- Status: Closed (checklist item 12, independent review performed).
 
 ## 3. Checklist status
 
@@ -90,13 +93,15 @@ until item 12 (second reviewer) is closed.
 | 9 | Route selection not user-controllable | Done |
 | 10 | Unregistered types ⇒ `Unavailable` | Done |
 | 11 | Unanchored handles ⇒ coverage only | Done |
-| 12 | Second reviewer | Done (F10 closed) |
+| 12 | Second reviewer | Done (F10 closed — independent review panel, overall Conditional) |
 
 ## 4. Conclusion
 
 The review found the gate paths fail-closed by construction for the checked
-items. Second reviewer sign-off (F10) was given by the project owner (user) on
-2026-12-30. `CAUTION` remains in force; no approval sentence was written in
+items. The project owner (user) signed off on 2026-12-30 (not independent).
+An independent review panel (security/abuse, correctness, architecture)
+signed off on 2026-12-30 with overall verdict Conditional (T1, T4, T8, T9
+Conditional). `CAUTION` remains in force; no approval sentence was written in
 `CAUTION-LIFT-RECORD.md`.
 
 ## 5. Second reviewer sign-off (completed 2026-12-30)

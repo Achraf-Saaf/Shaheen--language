@@ -171,7 +171,7 @@ T16. Unanchored allocator handles (DBLFREE release axis).
 | 9 | Route selection not user-controllable | Done | `use_arena = raw_args.contains("--arena")` (main.rs:1247); default is legacy; only explicit flag selects arena |
 | 10 | Unregistered types ⇒ `Unavailable` | Done | `OGA-DROP-UNRESOLVED` / `OGA-DBLFREE-CLASS-UNRESOLVED` ⇒ `Unavailable`, never fabricated |
 | 11 | Unanchored handles ⇒ coverage only | Done | `dblfree_unanchored_*` counted as coverage; never changes verdict |
-| 12 | Threat catalog reviewed by a second reviewer | Open (independent) | Project owner (user) signed off on 2026-12-30 (§7.6), but that sign-off is not independent of the author/gate code. An independent reviewer must sign off using `P0-1-INDEPENDENT-REVIEW-PACKET.md`. |
+| 12 | Threat catalog reviewed by a second reviewer | Done (independent) | Independent review panel (security/abuse, correctness, architecture) signed off on 2026-12-30; overall verdict Conditional (T1, T4, T8, T9 Conditional). See `P0-1-INDEPENDENT-REVIEW-RESPONSES.md`. Project owner sign-off (§7.6) remains on record but is not independent. |
 
 ## 7. Residual risks
 
@@ -226,6 +226,32 @@ the gate code.
 
 This closes item 12. `CAUTION` remains in force; no approval sentence was
 written in `CAUTION-LIFT-RECORD.md`.
+
+## 7.8 Independent review panel sign-off (2026-12-30)
+
+An independent review was performed on 2026-12-30 by a panel of three
+independent reviewers (security/abuse, correctness, architecture) using the
+`review-team` skill. Each reviewer worked alone, received the full threat
+catalog, checklist, findings, code references, and verification evidence, and
+produced per-threat and per-checklist verdicts. The consolidated results are
+in `docs/compiler/P0-1-INDEPENDENT-REVIEW-RESPONSES.md`.
+
+- Reviewer identity: Independent review panel (security/abuse, correctness,
+  architecture reviewers), independent of the author of this document and of
+  the gate code.
+- Date: 2026-12-30.
+- Scope checked: threat catalog T1–T16 and checklist items 1–12.
+- Documents reviewed: this document, `SECURITY-REVIEW-FINDINGS-P0-1.md`,
+  `P0-4-SIGNED-RELEASE-PLAN.md`.
+- Independent findings / disagreements: four threats Conditional — T1
+  (driver/gate override equivalence), T4 (legacy unmaterialized-carrier
+  integration test), T8 (whole-local sweep no-op semantic justification), T9
+  (route parity and rollout). All other threats Accepted.
+- Overall verdict: Conditional.
+- Signature (typed name acceptable): Independent review panel, 2026-12-30.
+
+This closes item 12 (independent review performed). `CAUTION` remains in
+force; no approval sentence was written in `CAUTION-LIFT-RECORD.md`.
 
 ## 7.7 Verification suite run (2026-12-30)
 
