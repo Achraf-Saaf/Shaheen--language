@@ -25,18 +25,23 @@ Out of scope:
 ## 2. Routes and entry points
 
 Route A — Arena (production):
-- Entry: `src/main.rs` around the `sema_arena` gate block.
+- Entry: `src/main.rs` inside `if use_arena`, local `sema` (an arena `SemanticArena`).
 - Produces `mir_functions` via the arena MIR route.
 - Builds `OwnershipInput` with `canonical` and `canonical_move`
-  (`materialized = sema_arena.move_facts_materialized`, expected `true`).
+  (`materialized = sema.move_facts_materialized`, set by `materialize_move_facts`;
+  `true` on success).
 - Re-anchors source spans through `gate_span_table` (positions are diagnostic only).
 
 Route B — Legacy:
-- Entry: `src/main.rs` around the `sema` gate block (commented "Path B").
+- Entry: `src/main.rs` at the common tail gate block (commented "Path B"),
+  local `sema_arena`.
 - Produces `mir_functions` via `ast_to_mir`.
-- Builds `OwnershipInput` with `canonical` and `canonical_move`
-  (`materialized = sema.move_facts_materialized`, expected `false` on legacy).
-- The legacy route never walks an `Arena<Node>`, so move facts are not materialized.
+- Calls `materialize_move_facts_ast`, which sets
+  `move_facts_materialized = ok` (`true` on success; `false` only if
+  materialization fails, which yields `Unavailable`).
+- Correction (second pass): this route does materialize move facts from the
+  AST, so `materialized` is `true` for normal programs. The earlier note that it
+  is "expected false" was stale.
 
 Both routes call the same `OwnershipForward::evaluate(&mir_functions)` on the
 shipping MIR buffer. The gate is read-only analysis; it does not mutate MIR.
@@ -83,8 +88,10 @@ T3. Supplementary input vetting the verdict.
 T4. `materialized` flag spoofing (legacy path claiming `true`).
     Risk: if legacy route sets `materialized: true`, UAM/MOVE obligations could
     become `Satisfied` on a program whose genuine moves are not represented.
-    Mitigation: legacy `sema.move_facts_materialized` is `false` by default and
-    set `true` only in `analyze()` (arena). Legacy path uses `analyze_with_arena`.
+    Mitigation: the flag is dynamic on both routes. Arena sets it via
+    `materialize_move_facts`; legacy sets it via `materialize_move_facts_ast`
+    (`move_facts_materialized = ok`). It is `false` only if materialization
+    fails, which makes UAM/MOVE `Unavailable`. Corrected in second pass.
     Status: Verified (2026-12-30) — only two `materialized:` sites in `main.rs` (2672, 3411), both dynamic (`sema*.move_facts_materialized`), neither literal `true`.
 
 T5. Missing canonical table → Accept.
@@ -164,7 +171,7 @@ T16. Unanchored allocator handles (DBLFREE release axis).
 | 9 | Route selection not user-controllable | Done | `use_arena = raw_args.contains("--arena")` (main.rs:1247); default is legacy; only explicit flag selects arena |
 | 10 | Unregistered types ⇒ `Unavailable` | Done | `OGA-DROP-UNRESOLVED` / `OGA-DBLFREE-CLASS-UNRESOLVED` ⇒ `Unavailable`, never fabricated |
 | 11 | Unanchored handles ⇒ coverage only | Done | `dblfree_unanchored_*` counted as coverage; never changes verdict |
-| 12 | Threat catalog reviewed by a second reviewer | Open (blocked) | Requires an independent second reviewer; not available in this session. Findings doc `SECURITY-REVIEW-FINDINGS-P0-1.md` is ready for review. |
+| 12 | Threat catalog reviewed by a second reviewer | Open (blocked) | Self re-verification done (see §7.5), but the reviewer must be independent of the author. No independent reviewer is available in this session. Findings doc `SECURITY-REVIEW-FINDINGS-P0-1.md` is ready for review. |
 
 ## 7. Residual risks
 
@@ -179,6 +186,26 @@ T16. Unanchored allocator handles (DBLFREE release axis).
   unit test (no integration test needed).
 - Synthetic test cases hardcode `materialized: true`; production wiring must
   not copy that. Mitigation: audit all `materialized:` literals in `src/`.
+
+## 7.5 Second-pass review (self re-verification, NOT independent)
+
+This pass re-checked the threat catalog against the current code. It is NOT an
+independent second review: the same author ran it. It does not close item 12.
+
+Findings:
+- **F-1 (stale doc text, corrected).** §2 Route B and T4 said legacy
+  `materialized` was "expected false". In code, the legacy route calls
+  `materialize_move_facts_ast`, which sets `move_facts_materialized = ok`
+  (`true` on success; `false` only if materialization fails ⇒ `Unavailable`).
+  Both routes are dynamic. §2 and T4 were corrected.
+- **F-2 (stale variable names, corrected).** §2 named the arena route's local
+  `sema_arena` and the legacy route's local `sema`. In code the arena route
+  (inside `if use_arena`) uses local `sema` (arena `SemanticArena`), and the
+  legacy Path B block uses local `sema_arena`. §2 was corrected.
+- **F-3 (still open).** T8's whole-local sweep no-op exemption has no dedicated
+  test yet. Evidence is still missing for that sub-case.
+- **F-4 (still missing).** An independent human/agent reviewer must re-check
+  the catalog and sign off. The findings doc is ready for that review.
 
 ## 8. Conclusion
 
