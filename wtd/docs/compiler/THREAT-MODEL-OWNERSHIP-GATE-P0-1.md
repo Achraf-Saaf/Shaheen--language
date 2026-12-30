@@ -171,9 +171,15 @@ T16. Unanchored allocator handles (DBLFREE release axis).
 ## 7. Residual risks
 
 - Route selection and the `materialized` flag rely on correct wiring; a
-  regression could silently accept programs on the legacy route. Mitigation:
-  add a CI check that asserts the legacy route reports UAM/MOVE `Unavailable`
-  for a known move program.
+  regression could silently accept programs on the legacy route. Update
+  (2026-12-30): no fixture in `tests/*.sha` triggers `Unavailable` on the
+  legacy route in the current code, because `materialize_move_facts_ast`
+  succeeds for normal programs. The invariant (unmaterialized carrier ⇒
+  `Unavailable`) is already covered by the unit test
+  `path_b_unmaterialized_move_carrier_is_unavailable_never_satisfied` in
+  `src/ownership_gate.rs`. An integration-level assertion of `Unavailable`
+  on the legacy route is not feasible without a program that triggers
+  materialization failure.
 - Synthetic test cases hardcode `materialized: true`; production wiring must
   not copy that. Mitigation: audit all `materialized:` literals in `src/`.
 
