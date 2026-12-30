@@ -170,8 +170,9 @@ Extend `gen_stmt`/`gen_expr` in `quality_million_fuzz.rs` with:
 - Crafted cases (illegal must not be Accepted): UAM straight-line, folded
   spelling, loop-carried; double move; shared-ref store; field store through
   shared-ref. Legal: move+reinit (no ICE).
-- CAUTION remains in force; P0 condition 2 stays Open until NLL/DROP/DBLFREE
-  crafted cases are added and larger runs pass.
+- NLL/DROP/DBLFREE crafted cases are present (commit `f1b3774d`). CAUTION
+  remains in force; P0 condition 2 stays Open because the broadened
+  AcceptedWrong oracle found 12/5000 gate-accepted illegal programs (see above).
 
 ## 9. Note
 
