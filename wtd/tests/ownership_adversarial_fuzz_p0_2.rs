@@ -53,6 +53,10 @@ fn crafted_uam_straight_line_not_accepted() {
         "}\n",
     );
     let out = run_gate(src, true);
+    assert!(
+        out.contains("[GATE-REPORT] verdict="),
+        "UAM straight-line must reach the gate:\n{out}"
+    );
     assert!(!out.contains(ACCEPT), "UAM straight-line must not be Accepted:\n{out}");
 }
 
@@ -67,6 +71,10 @@ fn crafted_double_move_not_accepted() {
         "}\n",
     );
     let out = run_gate(src, true);
+    assert!(
+        out.contains("[GATE-REPORT] verdict="),
+        "double move must reach the gate:\n{out}"
+    );
     assert!(!out.contains(ACCEPT), "double move must not be Accepted:\n{out}");
 }
 
@@ -168,6 +176,10 @@ fn crafted_loop_carried_move_not_accepted() {
     );
     let out = run_gate(src, true);
     assert!(
+        out.contains("[GATE-REPORT] verdict="),
+        "loop-carried move must reach the gate:\n{out}"
+    );
+    assert!(
         !out.contains(ACCEPT),
         "loop-carried move must not be Accepted:\n{out}"
     );
@@ -184,6 +196,10 @@ fn crafted_folded_spelling_move_not_accepted() {
         "}\n",
     );
     let out = run_gate(src, true);
+    assert!(
+        out.contains("[GATE-REPORT] verdict="),
+        "folded-spelling move must reach the gate:\n{out}"
+    );
     assert!(
         !out.contains(ACCEPT),
         "folded-spelling move must not be Accepted:\n{out}"
