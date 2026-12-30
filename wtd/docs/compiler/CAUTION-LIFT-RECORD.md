@@ -1,6 +1,6 @@
 # CAUTION Lift Record
 
-Status: `CAUTION LIFTED` (2026-12-30).
+Status: `CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` (in force).
 
 This file prepares the record for lifting `CAUTION`. It does not lift it. `CAUTION`
 stays in force until the user writes the approval sentence in the section at the
@@ -37,8 +37,9 @@ Project owner (Achraf-Saaf)
 
 ## Note
 
-CAUTION is lifted as of 2026-12-30 per the user's approval sentence above.
-All four gate conditions are Done (condition 1 Accept; conditions 2, 3, 4 Done).
-All threats T1–T16 are Accepted. Production signing-key generation/assignment
-remains pending per `SHAHIN-CERT-KEY-CUSTODY-PLAN.md` (does not block the
-lift; first production-signed release still required for production trust).
+Approval sentence recorded (2026-12-30). Four Conditional threats (T1, T4, T8, T9)
+now resolved with follow-up evidence (tests p0_1_t1_*, p0_1_t4_*,
+p0_1_t9_route_parity; T8 justification at src/ownership_gate.rs:4160).
+CAUTION remains in force until the user confirms the lift. All four gate
+conditions are Done. Production signing-key generation/assignment remains
+pending per `SHAHIN-CERT-KEY-CUSTODY-PLAN.md`.

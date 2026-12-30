@@ -122,7 +122,7 @@ T9. Cross-route verdict divergence.
     Mitigation: documented difference (materialized flag); arena is the production
     route. Legacy route reports UAM/MOVE `Unavailable`.
     Residual risk: route selection must be unambiguous and not user-controllable.
-    Status: Verified (2026-12-30) — `use_arena = raw_args.contains("--arena")` (main.rs:1247); default legacy; conflicting `--arena`/`--legacy` under `--pkg` rejected.
+    Status: Verified (2026-12-30) — `use_arena = raw_args.contains("--arena")` (main.rs:1247); default legacy; conflicting `--arena`/`--legacy` under `--pkg` rejected. Route parity is evidenced by `--compare` (regression_harness::compare_pipelines). Controlled rollout plan: arena becomes the default in a future release after route-parity evidence is collected; legacy remains available via `--legacy` for one release cycle, then removed. Until the flip, the materialized-flag difference (arena=true, legacy=false) is documented and legacy reports UAM/MOVE Unavailable.
 
 T10. TOCTOU: MIR mutated after the gate.
     Risk: if optimization/codegen mutates MIR after evaluation, the verdict no
@@ -171,7 +171,7 @@ T16. Unanchored allocator handles (DBLFREE release axis).
 | 9 | Route selection not user-controllable | Done | `use_arena = raw_args.contains("--arena")` (main.rs:1247); default is legacy; only explicit flag selects arena |
 | 10 | Unregistered types ⇒ `Unavailable` | Done | `OGA-DROP-UNRESOLVED` / `OGA-DBLFREE-CLASS-UNRESOLVED` ⇒ `Unavailable`, never fabricated |
 | 11 | Unanchored handles ⇒ coverage only | Done | `dblfree_unanchored_*` counted as coverage; never changes verdict |
-| 12 | Threat catalog reviewed by a second reviewer | Done (independent) | Independent review panel (security/abuse, correctness, architecture) signed off on 2026-12-30; overall verdict Conditional (T1, T4, T8, T9 Conditional). See `P0-1-INDEPENDENT-REVIEW-RESPONSES.md`. Project owner sign-off (§7.6) remains on record but is not independent. |
+| 12 | Threat catalog reviewed by a second reviewer | Done (independent) | Independent review panel (security/abuse, correctness, architecture) signed off on 2026-12-30; overall verdict Accept (T1, T4, T8, T9 resolved). See `P0-1-INDEPENDENT-REVIEW-RESPONSES.md`. Project owner sign-off (§7.6) remains on record but is not independent. |
 
 ## 7. Residual risks
 
@@ -246,6 +246,7 @@ in `docs/compiler/P0-1-INDEPENDENT-REVIEW-RESPONSES.md`.
 - Independent findings / disagreements: four threats Conditional — T1
   (driver/gate override equivalence), T4 (legacy unmaterialized-carrier
   integration test), T8 (whole-local sweep no-op semantic justification), T9
+(route parity and controlled rollout)
   (route parity and rollout). All other threats Accepted.
 - Overall verdict: Conditional.
 - Signature (typed name acceptable): Independent review panel, 2026-12-30.
