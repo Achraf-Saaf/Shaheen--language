@@ -55,6 +55,17 @@ independent repeat of the B28 chain on the same sources).
   `cargo xtask certify --release` was running at the same time (started
   03:59:55). Two release builds wrote the same binary at once. Fix: run only
   one certification at a time and wait for other cargo/rustc processes to end.
+  Evidence (tail of `/tmp/cert_p0_4b.log`):
+  ```
+  ❌ Release build failed: ... error: failed to remove file `D:\wtd\wtd\target\release\shahin.exe`
+  Caused by:
+    Access is denied. (os error 5)
+  error: process didn't exit successfully: `target\debug\xtask.exe certify --release` (exit code: 1)
+  CERT_EXIT=1
+  ```
+  The concurrent run is recorded in `/tmp/cert_p0_4.log` (started 03:59:55,
+  `CERT_EXIT=2` due to the unknown `--locked` flag, but it held the release
+  binary lock during Run A).
 - **Run B, other agent's `cargo xtask certify --release` (commit `24cc4c81`):
   exit 1, recorded in `certs/CERTIFICATE.json`.** Level 0, overall `FAIL`. One
   check failed: `full_test_suite` (`4080 tests passed`), because
