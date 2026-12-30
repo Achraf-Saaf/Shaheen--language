@@ -47,6 +47,17 @@ independent repeat of the B28 chain on the same sources).
 
 ## 5. Results
 
+### 5.0 Certified release (record)
+
+- Certified release commit: `bdef971d` (git commit embedded in `certs/CERTIFICATE.json`).
+- Signed signature line (`certs/CERTIFICATE.sig`):
+  `hmac_sha256:2c356d7540a404820a334a27b1e6d57be531f9e48d246865844ec90dfacd8c96 mode=release`.
+- Concrete blocker for the missing B28 chain harness: `.temp/regress/w21_option_b/`
+  (chain_b28, G2/G3, observable/gate/lib, `RESULTS_B28.md`) is not present in
+  this tree, so the chain cannot be repeated byte-for-byte. The certify
+  `--release` full suite (5193 tests) is the closest available independent
+  repeat.
+
 ### 5.1 Failure investigation (2026-12-30)
 
 - **Run A, `cargo xtask certify --release` (log `/tmp/cert_p0_4b.log`): exit 1.**
