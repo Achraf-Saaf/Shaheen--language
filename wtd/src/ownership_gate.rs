@@ -4154,6 +4154,14 @@ impl DblfreeState {
         // The ONLY exemption: a whole-local whose representation was consumed
         // by a whole-local move is destroyed again by its scheduled sweep clean
         // up — the canonical vacated-cell no-op.
+        // Semantic justification (T8): after a whole-local move, ownership of
+        // the value transfers out of this local; the compiler's drop
+        // elaboration still emits a scope-exit sweep drop on the moved-from
+        // local, but that drop is a no-op because the storage is vacated (no
+        // double-free: the value is no longer owned here). The exemption is
+        // whole-local ONLY because a projection move leaves the root owning
+        // the remaining fields, so a root sweep drop would double-free; only a
+        // whole-local move vacates the entire storage.
         if p.is_simple() && own.contains(DBL_ST_CONSUMED_WHOLE) {
             return Ok(());
         }

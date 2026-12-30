@@ -563,6 +563,12 @@ fn real_main() {
         print_cli_help();
         return;
     }
+    // P4/S8 (M6): `--version` is the IDE sidecar-pair handshake probe —
+    // print the crate version and exit before any compile path.
+    if raw_args.iter().any(|arg| arg == "--version") {
+        println!("shahin {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     if let Err(error) = validate_cli_args(&raw_args) {
         eprintln!("error: {error}");
         eprintln!("Try 'shahin --help' for usage.");
@@ -2682,20 +2688,11 @@ fn real_main() {
             };
             let gate = OwnershipForward::new(input);
             let mut report = gate.evaluate(&mir_functions);
-            // Fail-closed: if the front-end already rejected the program with an
-            // ownership diagnostic (E30001/E30002/E30003), the gate must not
-            // Accept it, even under --force. Override a vacuous Accept.
-            let fe_ownership_error = sema.diagnostics.iter().any(|d| {
-                matches!(
-                    d.code,
-                    Some(crate::diagnostic::error_codes::OWN_CANNOT_MOVE)
-                        | Some(crate::diagnostic::error_codes::OWN_CANNOT_BORROW)
-                        | Some(crate::diagnostic::error_codes::OWN_USE_AFTER_MOVE)
-                )
-            });
-            if fe_ownership_error && report.verdict == GateVerdict::Accept {
-                report.verdict = GateVerdict::Reject;
-            }
+            // Fail-closed is enforced inside the gate via
+            // `OwnershipInput.front_end_ownership_error` (single source of
+            // truth). The driver does not re-derive or override the verdict;
+            // equivalence is by construction: the same predicate populates the
+            // input field above.
             if dump_array_evidence_census {
                 eprint!("{}", ownership_gate::array_evidence_census(&mir_functions));
             }
@@ -3440,17 +3437,9 @@ fn real_main() {
         };
         let gate = OwnershipForward::new(input);
         let mut report = gate.evaluate(&mir_functions);
-        // Fail-closed: if the front-end already rejected the program with an
-        // ownership diagnostic (E30001/E30002/E30003), the gate must not
-        // Accept it, even under --force. Override a vacuous Accept.
-        let fe_ownership_error = session.diagnostics.diagnostics().iter().any(|d| {
-            d.code == crate::diagnostic::error_codes::OWN_CANNOT_MOVE
-                || d.code == crate::diagnostic::error_codes::OWN_CANNOT_BORROW
-                || d.code == crate::diagnostic::error_codes::OWN_USE_AFTER_MOVE
-        });
-        if fe_ownership_error && report.verdict == GateVerdict::Accept {
-            report.verdict = GateVerdict::Reject;
-        }
+        // Fail-closed is enforced inside the gate via
+        // `OwnershipInput.front_end_ownership_error` (single source of truth).
+        // The driver does not re-derive or override the verdict.
 
         if dump_array_evidence_census {
             eprint!("{}", ownership_gate::array_evidence_census(&mir_functions));

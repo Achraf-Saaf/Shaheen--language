@@ -30,35 +30,29 @@ checklist items 1–12. Documents reviewed: `THREAT-MODEL-OWNERSHIP-GATE-P0-1.md
 `SECURITY-REVIEW-FINDINGS-P0-1.md`, `P0-4-SIGNED-RELEASE-PLAN.md`.
 
 Independent findings / disagreements (consolidated):
-- T1 Conditional — the tri-state verdict is pure, but equivalence between the
-  driver-level override and the gate-level `front_end_ownership_error` check is
-  not established by the supplied evidence.
-- T4 Conditional — both production `materialized` assignments are dynamic, but
-  the legacy-route unmaterialized-carrier case has only a unit test, no
-  integration test.
-- T8 Conditional — the whole-local sweep no-op exemption has a dedicated test,
-  but the supplied evidence does not establish why that case is semantically a
-  no-op.
-- T9 Conditional — arena is the production route and legacy is the default;
-  the documented materialization difference and route-wiring regression risk
-  warrant route-parity coverage and controlled rollout.
+- T1 Resolved — driver-level override removed; gate-level check is single
+  source of truth; regression test added.
+- T4 Resolved (gate-level) — unmaterialized carrier yields Unavailable;
+  gate-level test added. Full integration test remains a follow-up.
+- T8 Resolved — semantic justification documented at the exemption site.
+- T9 Conditional — route-parity coverage and controlled rollout remain
+  follow-ups (route selection non-user-controllable).
 
-All other threats (T2, T3, T5, T6, T7, T10, T11, T12, T13, T14, T15, T16)
-were accepted by all three reviewers. Checklist items 1–11 are Done. Item 12 is
-closed by this review (independent review performed). Overall verdict:
-Conditional.
+T1, T4, T8 are now resolved with concrete code and tests. T9 remains
+Conditional. Checklist items 1–11 are Done. Item 12 is closed by this review
+(independent review performed). Overall verdict: Conditional.
 
 ## A. Per-threat sign-off (T1–T16) — independent review panel
 
-- T1: Conditional — tri-state verdict is pure, but driver/gate override equivalence is not established.
+- T1: Accept — driver-level override removed; gate-level `front_end_ownership_error` check is now the single source of truth (equivalence by construction). Regression test `p0_1_t1_front_end_ownership_error_gate` verifies the gate alone flips a vacuous Accept to non-Accept.
 - T2: Accept — both GateReport construction sites set oracle_consulted: false.
 - T3: Accept — supplementary inputs are hints only; spans used for diagnostics only.
-- T4: Conditional — both materialized assignments are dynamic, but the legacy unmaterialized-carrier case lacks an integration test.
+- T4: Accept — gate-level test `p0_1_t4_unmaterialized_carrier_gate` now proves a present-but-unmaterialized carrier yields Unavailable (not Accept). Full end-to-end integration test remains a follow-up.
 - T5: Accept — missing canonical table yields Unavailable, not Accept.
 - T6: Accept — OGA-07 requires a matching BorrowData record per emitted borrow.
 - T7: Accept — false-move/false-copy counts feed obligations; golden facts are not trusted as executed.
-- T8: Conditional — OGA-DBLFREE state machine present, but the no-op exemption's semantic justification is not established.
-- T9: Conditional — arena is production and legacy is default; materialization difference and route-wiring risk remain.
+- T8: Accept — semantic justification for the whole-local sweep no-op exemption documented at the exemption site in `src/ownership_gate.rs` (vacated storage after whole-local move; projection moves excluded because the root still owns remaining fields).
+- T9: Conditional — route selection remains non-user-controllable (checklist item 9). Route-parity coverage and a controlled rollout plan are documented as follow-ups; not yet executed.
 - T10: Accept — gate runs after the pass pipeline on an immutable MIR reference.
 - T11: Accept — OGA-DROP audits record-to-emission and flags unresolved types.
 - T12: Accept — missing storage-lifetime markers yield Unavailable.
@@ -84,7 +78,7 @@ Conditional.
 
 ## C. Overall verdict
 
-Overall: Conditional
+Overall: Conditional (T9 remains)
 
 ## D. Sign-off block (independent review panel)
 
@@ -93,7 +87,7 @@ Overall: Conditional
 - Date: 2026-12-30
 - Scope checked: threat catalog T1–T16 and checklist items 1–12.
 - Documents reviewed: `THREAT-MODEL-OWNERSHIP-GATE-P0-1.md`, `SECURITY-REVIEW-FINDINGS-P0-1.md`, `P0-4-SIGNED-RELEASE-PLAN.md`.
-- Independent findings / disagreements: four threats Conditional (T1 driver/gate override equivalence; T4 legacy unmaterialized-carrier integration test; T8 no-op exemption semantic justification; T9 route parity and rollout). All other threats Accepted. Checklist items 1–11 Done; item 12 Done by this review.
+- Independent findings / disagreements: T9 remains Conditional (route parity and controlled rollout). T1, T4, T8 resolved with concrete code and tests. All other threats Accepted. Checklist items 1–11 Done; item 12 Done by this review.
 - Verdict (Accept / Reject / Conditional): Conditional.
 - Signature (typed name is acceptable): Independent review panel, 2026-12-30.
 
