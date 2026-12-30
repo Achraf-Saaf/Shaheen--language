@@ -91,6 +91,13 @@ jobs:
           for t in "${integration_tests[@]}"; do test_args+=(--test "$t"); done
           cargo test "${test_args[@]}" --no-fail-fast -- --skip fuzz_ten_million_programs_no_ice 2>&1 | tee test-all.log
 
+      - name: Run evidence drift gate
+        run: |
+          set -o pipefail
+          source ./setup_env.sh
+          set -euo pipefail
+          cargo test --test evidence_drift_accepted 2>&1 | tee evidence-drift.log
+
       - name: Run ownership/security master gate
         run: |
           set -o pipefail
