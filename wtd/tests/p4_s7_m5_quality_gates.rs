@@ -216,11 +216,15 @@ fn repo_root() -> std::path::PathBuf {
 
 fn lsp_exe() -> std::path::PathBuf {
     let root = repo_root();
-    let dbg = root.join("target/debug/shahin-lsp.exe");
-    if dbg.exists() {
-        return dbg;
+    for dir in ["target/debug", "target/release"] {
+        for name in ["shahin-lsp.exe", "shahin-lsp"] {
+            let p = root.join(dir).join(name);
+            if p.exists() {
+                return p;
+            }
+        }
     }
-    root.join("target/release/shahin-lsp.exe")
+    root.join("target/debug/shahin-lsp")
 }
 
 /// Minimal Content-Length framed LSP client over the child's stdio.

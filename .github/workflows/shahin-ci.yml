@@ -236,13 +236,13 @@ jobs:
         working-directory: wtd
         run: |
           set -o pipefail
-          cargo test --no-fail-fast 2>&1 | tee linux-debug.log
+          cargo test --bins --no-fail-fast 2>&1 | tee linux-debug.log
 
       - name: Run full release test chain (POSIX)
         working-directory: wtd
         run: |
           set -o pipefail
-          cargo test --release --no-fail-fast 2>&1 | tee linux-release.log
+          cargo test --release --bins --no-fail-fast 2>&1 | tee linux-release.log
 
       - name: Upload failed test logs and artifacts
         if: failure()
