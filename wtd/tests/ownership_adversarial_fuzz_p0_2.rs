@@ -2,8 +2,10 @@
 //!
 //! Crafted programs per OGA obligation (illegal must not be Accepted) plus a
 //! small fuzz that drives random programs through the real binary's gate and
-//! fails on any ICE/panic or AcceptedWrong (gate Accepts while a diagnostic
-//! fired). CAUTION remains in force; this harness does not lift it.
+//! fails on any ICE/panic or AcceptedWrong. AcceptedWrong is a program the
+//! front-end move checker already rejected with `errorE30003` for which the
+//! gate (run with --force) still reports `Accept`. CAUTION remains in force;
+//! this harness does not lift it.
 
 use std::process::Command;
 
@@ -269,6 +271,61 @@ fn gen_program(r: &mut SimpleRng) -> String {
     s
 }
 
+/// Non-vacuous AcceptedWrong check: programs the front-end move checker
+/// rejects with `errorE30003` must never be `Accept`ed by the gate (with
+/// --force). Asserts the rejection actually happened (E30003 present).
+#[test]
+fn e30003_rejected_programs_never_gate_accept() {
+    let cases: &[(&str, &str)] = &[
+        (
+            "use_after_move",
+            concat!(
+                "دالة foo() {\n",
+                "    متغير س = \"أ\"\n",
+                "    متغير ص = س\n",
+                "    اطبع(س)\n",
+                "}\n",
+            ),
+        ),
+        (
+            "double_move",
+            concat!(
+                "دالة foo() {\n",
+                "    متغير س = \"أ\"\n",
+                "    متغير ص = س\n",
+                "    متغير ع = س\n",
+                "}\n",
+            ),
+        ),
+        (
+            "loop_carried_move",
+            concat!(
+                "دالة foo(ش: منطقي) {\n",
+                "    متغير س = \"أ\"\n",
+                "    طالما (ش) {\n",
+                "        متغير ص = س\n",
+                "        اطبع(\"x\")\n",
+                "    }\n",
+                "}\n",
+            ),
+        ),
+    ];
+    let mut checked = 0usize;
+    for (label, src) in cases {
+        let out = run_gate(src, true);
+        assert!(
+            out.contains("errorE30003"),
+            "{label}: the front-end move checker must reject with errorE30003:\n{out}"
+        );
+        assert!(
+            !out.contains(ACCEPT),
+            "{label}: gate must not Accept a program the move checker rejected with E30003 (AcceptedWrong):\n{out}"
+        );
+        checked += 1;
+    }
+    assert_eq!(checked, cases.len(), "all E30003 cases must be graded");
+}
+
 #[test]
 fn ownership_fail_closed_small() {
     let iters = 1000usize;
@@ -287,23 +344,14 @@ fn ownership_fail_closed_small() {
             }
             continue;
         }
-        // AcceptedWrong: gate Accepts while an error diagnostic fired.
-        if out.contains(ACCEPT) {
-            // Only real diagnostics count: [GATE-DIAG] lines or the front-end
-            // move-checker code E30003. Obligation reason text (which contains
-            // phrases like "0 use-after-move") must NOT be counted.
-            // AcceptedWrong = gate reports Accept while emitting a real
-            // diagnostic ([GATE-DIAG]). Front-end error codes alone do not
-            // count: the front end may reject independently of the gate.
-            let c1 = out.contains("[GATE-DIAG]");
-            if c1 {
-                accepted_wrong += 1;
-                if first.is_none() {
-                    first = Some(("AcceptedWrong".into(), format!(
-                        "c1={}\n{}\n---OUT---\n{}",
-                        c1, prog, out
-                    )));
-                }
+        // AcceptedWrong: the front-end move checker rejected the program with
+        // errorE30003, yet the gate (run with --force) reports Accept.
+        if out.contains("errorE30003") && out.contains(ACCEPT) {
+            accepted_wrong += 1;
+            if first.is_none() {
+                first = Some(("AcceptedWrong".into(), format!(
+                    "{}\n---OUT---\n{}", prog, out
+                )));
             }
         }
     }

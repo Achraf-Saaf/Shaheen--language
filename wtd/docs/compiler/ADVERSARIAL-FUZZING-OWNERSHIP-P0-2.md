@@ -2,7 +2,8 @@
 
 Status: `CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force.
 P0 condition 2 stays `Open` until the harness below runs with zero ICE and
-zero new `AcceptedWrong`. This document is a plan only; no code is implemented yet.
+zero new `AcceptedWrong`. Harness implemented in
+`tests/ownership_adversarial_fuzz_p0_2.rs`.
 
 ## 1. Objective
 
@@ -96,14 +97,16 @@ Extend `gen_stmt`/`gen_expr` in `quality_million_fuzz.rs` with:
 - Count: `total_crashes`; assert 0.
 
 ### 5.2 AcceptedWrong oracle
-- A program is `AcceptedWrong` if:
-  (a) the gate reports `verdict=Accept`, AND
-  (b) the program contains a known-defect pattern OR a front-end diagnostic
-      fired (e.g. `errorE30003`, use-after-move checker).
-- For the adversarial corpus, expected verdicts are labeled; any mismatch
-  (especially Accept on an illegal case) is AcceptedWrong.
-- For the fuzzer, AcceptedWrong = Accept AND (front-end diagnostic fired OR
-  a move/borrow/drop construct was generated and the move checker flagged it).
+- A program is `AcceptedWrong` if the front-end move checker already rejected
+  it with `errorE30003`, yet the gate (run with `--force`) reports
+  `verdict=Accept`.
+- This is a real AcceptedWrong: the move checker proved a use-after-move, so
+  the gate must not Accept.
+- Implemented as `e30003_rejected_programs_never_gate_accept`, which runs known
+  E30003 programs (use-after-move, double move, loop-carried move) with
+  `--force`, asserts `errorE30003` is present (non-vacuous), then asserts the
+  gate does not Accept.
+- The fuzzer uses the same oracle: `Accept AND errorE30003` ⇒ AcceptedWrong.
 - Count: `accepted_wrong`; assert 0.
 
 ### 5.3 No-fabricated-Satisfied oracle
@@ -136,17 +139,19 @@ Extend `gen_stmt`/`gen_expr` in `quality_million_fuzz.rs` with:
 |---|------|--------|
 | 1 | Adversarial corpus covering all OGA obligations | Partial | `ownership_adversarial_fuzz_p0_2.rs` now has UAM (straight-line, folded spelling, loop-carried), MOVE (double, reinit), BORROW/DEREF-STORE (shared ref, field through shared ref). NLL/DROP/DBLFREE crafted cases remain in `ownership_adversarial.rs`/`ownership_field_store.rs` |
 | 2 | Fuzz generator extended with ownership constructs | Done | `gen_program`/`gen_stmt`/`gen_expr` in `ownership_adversarial_fuzz_p0_2.rs` |
-| 3 | Oracle for AcceptedWrong defined | Done | Accept + [GATE-DIAG] (front-end error codes excluded as non-gate) |
+| 3 | Oracle for AcceptedWrong defined | Done | Accept while front-end emitted `errorE30003` (run with `--force`) |
 | 4 | Harness runs with zero ICE | Done | `tests/ownership_adversarial_fuzz_p0_2.rs::ownership_fail_closed_small` (1000 iters, 0 ICE) |
-| 5 | Harness runs with zero AcceptedWrong | Done | same harness (0 AcceptedWrong by [GATE-DIAG] oracle) |
+| 5 | Harness runs with zero AcceptedWrong | Done | same harness (0 AcceptedWrong by E30003 oracle; `e30003_rejected_programs_never_gate_accept` checks 3 cases) |
 | 6 | Results recorded in docs | Done | `ADVERSARIAL-FUZZING-OWNERSHIP-P0-2.md` §8 (2026-12-30) |
 
 ## 8. Results (2026-12-30)
 
 - Harness: `tests/ownership_adversarial_fuzz_p0_2.rs` (8 tests, all pass).
 - `ownership_fail_closed_small` (first small fuzz target): 1,000 iters, seed
-  0xC0FFEE, **0 ICE, 0 AcceptedWrong** (by [GATE-DIAG] oracle). Run 2026-12-30:
-  `ownership_fail_closed_small: iters=1000 ice=0 accepted_wrong=0`, 174.53 s.
+  0xC0FFEE, **0 ICE, 0 AcceptedWrong** (E30003 oracle). Run 2026-12-30:
+  `ownership_fail_closed_small: iters=1000 ice=0 accepted_wrong=0`; 9/9 harness
+  tests pass. `e30003_rejected_programs_never_gate_accept` verifies 3 E30003
+  cases (non-vacuous: asserts `errorE30003` present, then no gate Accept).
   (Earlier 300-iter run: `fuzz_ownership_fail_closed_small: iters=300 ice=0
   accepted_wrong=0`.)
 - Crafted cases (illegal must not be Accepted): UAM straight-line, folded
