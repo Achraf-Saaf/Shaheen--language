@@ -98,6 +98,13 @@ jobs:
           set -euo pipefail
           cargo test --test evidence_drift_accepted 2>&1 | tee evidence-drift.log
 
+      - name: Run ownership adversarial fuzz harness
+        run: |
+          set -o pipefail
+          source ./setup_env.sh
+          set -euo pipefail
+          cargo test --test ownership_adversarial_fuzz_p0_2 2>&1 | tee ownership-adversarial-fuzz.log
+
       - name: Run ownership/security master gate
         run: |
           set -o pipefail
