@@ -1,0 +1,86 @@
+{
+ "schema": 1,
+ "slice": "p4-s7-m5-quality-2026-12-30",
+ "comment": "P4/S7: M5 quality/performance/robustness gates. Four planned mutations from docs/compiler/AO-P4-S7-M5-QUALITY-PREREG-01.md section 3; each is killed by its named control. node-runner entries execute node --experimental-strip-types --test scripts/<file> with cwd=shahin_ide; cargo entries run the named root test target, except the src-tauri transport mutant which uses --manifest-path shahin_ide/src-tauri/Cargo.toml.",
+ "mutations": [
+  {
+   "name": "p4s7-no-auto-restart-on-degraded",
+   "file": "shahin_ide/src/lspSession.ts",
+   "find": "      if (status === \"degraded\") scheduleAutoRecovery();",
+   "replace": "      if (false && status === \"degraded\") scheduleAutoRecovery(); // mutation: no auto-restart",
+   "occurrences": 1,
+   "runner": "node",
+   "cwd": "shahin_ide",
+   "node": [
+    "--experimental-strip-types",
+    "--test",
+    "scripts/lsp-session.test.mjs"
+   ],
+   "killer_tests": [
+    "session_auto_restarts_on_degraded_and_replays_docs",
+    "session_recovery_bounded_two_attempts_then_stays_degraded"
+   ],
+   "note": "Degraded no longer schedules lsp_start -> the auto-restart control sees only the manual start and fails."
+  },
+  {
+   "name": "p4s7-recovery-replays-stale-text",
+   "file": "shahin_ide/src/lspSession.ts",
+   "find": "      if (openDocs.has(path)) openDocs.set(path, text);",
+   "replace": "      // mutation: openDocs keeps the open-time text — changes are not tracked for replay",
+   "occurrences": 1,
+   "runner": "node",
+   "cwd": "shahin_ide",
+   "node": [
+    "--experimental-strip-types",
+    "--test",
+    "scripts/lsp-session.test.mjs"
+   ],
+   "killer_tests": [
+    "session_recovery_uses_latest_text_and_converges"
+   ],
+   "note": "changeDocument stops updating openDocs -> replayed didOpen carries the open-time text -> latest-text control fails."
+  },
+  {
+   "name": "p4s7-document-opened-skips-analyze",
+   "file": "src/lsp/workspace.rs",
+   "find": "        doc.analyze();\n        self.documents.insert(uri, doc);",
+   "replace": "        // mutation: document_opened skips analysis — no diagnostics ever published\n        self.documents.insert(uri, doc);",
+   "occurrences": 1,
+   "runner": "cargo",
+   "cwd": ".",
+   "cargo": [
+    "test",
+    "--offline",
+    "-j",
+    "2",
+    "--lib",
+    "did_open_change_and_close"
+   ],
+   "killer_tests": [
+    "did_open_change_and_close_publish_diagnostics_without_notification_responses"
+   ],
+   "note": "didOpen no longer analyzes -> publishDiagnostics carries zero diagnostics -> the server unit control fails. (First two attempts targeted runners that never rebuild the lib crate — the src-tauri transport test and the empty --bin filter — both SURVIVED honestly; retargeted to the lib unit test that exercises document_opened directly.)"
+  },
+  {
+   "name": "p4s7-kill-sidecar-noop",
+   "file": "shahin_ide/src-tauri/src/lsp_client.rs",
+   "find": "    pub fn kill_sidecar(&self) {\n        let inner = self.inner.lock().unwrap();\n        if let Some(client) = &inner.client {\n            client.kill_tree();\n        }\n    }",
+   "replace": "    pub fn kill_sidecar(&self) {\n        // mutation: kill_sidecar is a no-op — sidecar survives\n    }",
+   "occurrences": 1,
+   "runner": "cargo",
+   "cwd": ".",
+   "cargo": [
+    "test",
+    "--manifest-path",
+    "shahin_ide/src-tauri/Cargo.toml",
+    "--test",
+    "lsp_transport",
+    "p4s7_kill_sidecar"
+   ],
+   "killer_tests": [
+    "p4s7_kill_sidecar_degraded_restart_resumes_diagnostics"
+   ],
+   "note": "kill_sidecar does nothing -> no degraded event -> recovery control fails at the degraded wait."
+  }
+ ]
+}

@@ -1416,6 +1416,19 @@ async fn lsp_stop(state: tauri::State<'_, Arc<LspManager>>) -> Result<(), String
     lsp_blocking(manager, |m| m.stop()).await
 }
 
+/// P4/S7 (M5): kill the sidecar mid-session to exercise degraded →
+/// auto-restart → diagnostics-resume recovery. The exit sink reports
+/// `degraded`; the frontend session performs the bounded auto-restart.
+#[tauri::command]
+async fn lsp_kill(state: tauri::State<'_, Arc<LspManager>>) -> Result<(), String> {
+    let manager = state.inner().clone();
+    lsp_blocking(manager, |m| {
+        m.kill_sidecar();
+        Ok(())
+    })
+    .await
+}
+
 #[tauri::command]
 async fn lsp_status(state: tauri::State<'_, Arc<LspManager>>) -> Result<Value, String> {
     let manager = state.inner().clone();
@@ -1536,6 +1549,7 @@ pub fn run() {
             build_compiler,
             lsp_start,
             lsp_stop,
+            lsp_kill,
             lsp_status,
             lsp_did_open,
             lsp_did_change,

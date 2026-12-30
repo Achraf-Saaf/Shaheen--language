@@ -86,7 +86,17 @@ fn analyze_inner(source: &str, uri: &str) -> Vec<ToolingDiagnostic> {
                 .copied()
                 .unwrap_or((0, 1, 1));
             let (line0, col0) = converter.byte_offset_to_utf16_pos(loc.0);
-            let range = ToolingRange::new(line0, col0, line0, col0 + 1);
+            // P4/S7 (M5): the fabricated 1-unit underline must stay inside the
+            // line. An EOF error on a trailing-newline file lands on the
+            // phantom empty last line (length 0), where `col0 + 1` would be
+            // out of bounds — clamp to the line's UTF-16 length.
+            let line_len = converter
+                .line_index()
+                .line_bounds(line0, source)
+                .map(|(s, e)| source[s..e].encode_utf16().count() as u32)
+                .unwrap_or(0);
+            let col0 = col0.min(line_len);
+            let range = ToolingRange::new(line0, col0, line0, (col0 + 1).min(line_len).max(col0));
             // M1: the parser now carries a stable E1xxx code per syntax error
             // (E10002 illegal token, E10003 unclosed block). Fall back to the
             // historical label only if the parallel vectors ever desync.

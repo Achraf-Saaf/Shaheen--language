@@ -190,3 +190,114 @@ test("session_doc_ops_serialize_before_requests", async () => {
   assert.ok(otherIdx >= 0 && otherIdx < hoverIdx, "per-URI ordering holds independently");
   session.dispose();
 });
+
+// ── P4/S7 (M5/G7): bounded auto-recovery + document replay ──────────────
+// Prereg: docs/compiler/AO-P4-S7-M5-QUALITY-PREREG-01.md §2.
+
+const RESTART_DELAY = 600; // > RESTART_DELAY_MS (500) with margin
+
+test("session_auto_restarts_on_degraded_and_replays_docs", async () => {
+  const h = makeHarness();
+  const session = makeSession(h);
+  await session.start();
+  h.emit("lsp://status", { state: "ready" });
+  const a = "file:///ws/a.sha";
+  const b = "file:///ws/b.sha";
+  await session.openDocument(a, "src-a-v1");
+  await session.openDocument(b, "src-b-v1");
+
+  h.emit("lsp://status", { state: "degraded" });
+  assert.equal(session.status, "degraded");
+
+  // The bounded auto-restart fires after ~500ms and calls lsp_start.
+  await sleep(RESTART_DELAY);
+  const starts = h.calls.filter((c) => c.command === "lsp_start");
+  assert.equal(starts.length, 2, `expected manual + 1 auto lsp_start, got ${starts.length}`);
+
+  // Sidecar comes back → ready → didOpen replayed for BOTH tracked docs.
+  h.emit("lsp://status", { state: "ready" });
+  await sleep(20);
+  const opens = h.calls.filter((c) => c.command === "lsp_did_open");
+  const replayA = opens.filter((c) => c.args.uri === a);
+  const replayB = opens.filter((c) => c.args.uri === b);
+  assert.ok(replayA.length >= 2, `doc a must be re-opened after recovery, got ${replayA.length}`);
+  assert.ok(replayB.length >= 2, `doc b must be re-opened after recovery, got ${replayB.length}`);
+  assert.equal(replayA.at(-1).args.text, "src-a-v1");
+  assert.equal(replayB.at(-1).args.text, "src-b-v1");
+  session.dispose();
+});
+
+test("session_recovery_uses_latest_text_and_converges", async () => {
+  const h = makeHarness();
+  const session = makeSession(h);
+  await session.start();
+  h.emit("lsp://status", { state: "ready" });
+  const uri = "file:///ws/doc.sha";
+  await session.openDocument(uri, "v1");
+
+  // Edit during the outage window: openDocs tracks the newest text even
+  // though the debounced didChange has not fired yet.
+  session.changeDocument(uri, "v2-latest");
+  h.emit("lsp://status", { state: "degraded" });
+  await sleep(RESTART_DELAY);
+  h.emit("lsp://status", { state: "ready" });
+  session.flushChanges();
+  await sleep(30);
+
+  const opens = h.calls.filter((c) => c.command === "lsp_did_open" && c.args.uri === uri);
+  assert.ok(opens.length >= 2, "recovery must replay didOpen");
+  assert.equal(
+    opens.at(-1).args.text,
+    "v2-latest",
+    "replayed didOpen must carry the latest text, not the open-time text",
+  );
+  session.dispose();
+});
+
+test("session_no_auto_restart_when_stopped_cleanly", async () => {
+  const h = makeHarness();
+  const session = makeSession(h);
+  await session.start();
+  h.emit("lsp://status", { state: "ready" });
+  await session.openDocument("file:///ws/x.sha", "x");
+
+  h.emit("lsp://status", { state: "degraded" });
+  await session.stop(); // explicit stop must cancel the pending auto-restart
+  await sleep(RESTART_DELAY);
+
+  const starts = h.calls.filter((c) => c.command === "lsp_start");
+  assert.equal(starts.length, 1, `stop() must cancel auto-restart, got ${starts.length} lsp_start calls`);
+  session.dispose();
+});
+
+test("session_recovery_bounded_two_attempts_then_stays_degraded", async () => {
+  // Every lsp_start re-fails: the fake emits degraded again, like the real
+  // manager does when spawn/initialize fails.
+  const h = makeHarness();
+  const innerInvoke = h.invoke;
+  h.invoke = async (command, args) => {
+    if (command === "lsp_start" && h.calls.filter((c) => c.command === "lsp_start").length >= 1) {
+      // auto-restart attempt (the first lsp_start was the manual one)
+      const result = await innerInvoke(command, args);
+      h.emit("lsp://status", { state: "degraded" });
+      return result;
+    }
+    return innerInvoke(command, args);
+  };
+  const session = makeSession(h);
+  await session.start();
+  h.emit("lsp://status", { state: "ready" });
+  await session.openDocument("file:///ws/y.sha", "y");
+
+  h.emit("lsp://status", { state: "degraded" });
+  await sleep(RESTART_DELAY * 2 + 200); // two bounded attempts + margin
+
+  const starts = h.calls.filter((c) => c.command === "lsp_start");
+  assert.equal(
+    starts.length,
+    3,
+    `expected 1 manual + 2 auto attempts, got ${starts.length} — budget must be bounded`,
+  );
+  assert.equal(session.status, "degraded");
+  session.dispose();
+});

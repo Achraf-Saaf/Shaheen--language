@@ -388,6 +388,14 @@
 - [x] E2E حي داخل Tauri: outline يظهر عند الفتح، خطأ نوع ← `E20003`، خطأ ملكية ← `E30003`، برنامج سليم ← exit 0 بلا مشكلات، F2 ← prepareRename ← WorkspaceEdit ذري (`main`→`main_e2e`، القرص لم يتغير)؛ الدليل `RESULTS_P4_S6B_LSP_OPEN_ORDER.md` §4
 - [ ] متبقٍ في P4: معايير خروج M3 تحققت حيًا؛ المتبقي M5 (جودات/أداء/تعافٍ) وM6 (تغليف) ثم P5 إعادة تصديق للـHEAD؛ **CAUTION مستمر**
 
+### P4 — S7 (بوابات جودة/أداء/متانة M5 — الجزء 1) — مغلقة قياسًا 2026-12-30؛ P4 غير مغلقة
+- [x] `docs/compiler/AO-P4-S7-M5-QUALITY-PREREG-01.md` مجمّد قبل الإنتاج (SHA `088FC6BE…`)
+- [x] `tests/p4_s7_m5_quality_gates.rs` 6/6 debug+release: حتمية 100 تشغيلة، متانة corpus، p95 تحليل/إكمال/hover، RSS ≤200MB على 10k سطر بـsidecar حقيقي
+- [x] خلل حقيقي اصطادته البوابة وأُصلح: مدى UTF-16 خارج الحدود على السطر الفارغ الأخير بعد newline زائف (`src/lsp/lint.rs` clamp)
+- [x] تعافٍ G7: أمر `lsp_kill` + إعادة تشغيل تلقائية محدودة (≤2) في `lspSession.ts` + إعادة didOpen بآخر نص؛ ضابط transport جديد (16/16) + 4 ضوابط جلسة؛ طفرات 4/4 killed/restored بايت-مطابق
+- [x] E2E حي: قتلان متتاليان لـ`shahin-lsp.exe` داخل `tauri dev` → respawn تلقائي + `LSP: جاهز` في المرتين؛ `npm test` 79/79؛ `RESULTS_P4_S7_M5_QUALITY.md`
+- [ ] متبقٍ في P4: M6 تغليف (sidecar `externalBin` + مصافحة إصدار) ثم P5 إعادة تصديق للـHEAD؛ **CAUTION مستمر**
+
 ### مستقل (لا يُدمج في Option B)
 - [ ] شكل 1 المتداخل بالعمق 3+ · بقايا شكل 3 (الطفرات المُزاحة، `element_handle`، `free_with_drop`، `drop_elements`)
 - [ ] خطة التنفيذ المرتَّبة إلى لغة مكتملة: [`docs/MASTER_EXECUTION_PLAN.md`](docs/MASTER_EXECUTION_PLAN.md) (P0 ملكية → P1 أنواع/تعميم → P2 نواة قياسية → P3 FFI/تزامن → P4 أدوات → P5 تصديق قبل رفع CAUTION)

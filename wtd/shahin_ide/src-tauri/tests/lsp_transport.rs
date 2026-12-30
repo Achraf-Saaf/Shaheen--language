@@ -564,3 +564,69 @@ fn p4s6_prepare_rename_routes_and_returns_payload() {
     );
     manager.stop().unwrap();
 }
+
+// ── P4/S7 (M5/G7): kill → degraded → restart → diagnostics resume ────────
+
+#[test]
+fn p4s7_kill_sidecar_degraded_restart_resumes_diagnostics() {
+    let (manager, ws, rx) = started_manager("s7recovery");
+    let file = ws.join("doc.sha");
+    write_file(&file, BAD_SRC);
+    manager.did_open("doc.sha", BAD_SRC).unwrap();
+
+    // Baseline: the bad doc publishes E-UNKNOWN-NAME before the kill.
+    wait_event(
+        &rx,
+        |(e, p)| {
+            e == "lsp://diagnostics"
+                && p["uri"].as_str().is_some_and(|u| u.ends_with("doc.sha"))
+                && p["diagnostics"]
+                    .as_array()
+                    .is_some_and(|d| d.iter().any(|x| x["code"] == json!("E-UNKNOWN-NAME")))
+        },
+        "baseline publishDiagnostics",
+    );
+
+    // Kill the sidecar mid-session → degraded.
+    manager.kill_sidecar();
+    wait_event(
+        &rx,
+        |(e, p)| e == "lsp://status" && p["state"] == json!("degraded"),
+        "degraded status event after kill",
+    );
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        if manager.status()["state"] == json!("degraded") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "status never degraded");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    // Recovery: the frontend auto-restart calls lsp_start; here the manager
+    // path is exercised directly (the session-level auto-retry is covered by
+    // lsp-session.test.mjs controls).
+    let result = manager
+        .start(ws.to_str().unwrap(), None, &repo_root(), None)
+        .expect("restart after kill must succeed");
+    assert_eq!(result["state"], json!("ready"), "{result}");
+
+    // Re-open the same document → a FRESH publishDiagnostics must arrive
+    // (the restarted sidecar has no memory of the first session).
+    manager.did_open("doc.sha", BAD_SRC).unwrap();
+    let (event, params) = wait_event(
+        &rx,
+        |(e, p)| {
+            e == "lsp://diagnostics"
+                && p["uri"].as_str().is_some_and(|u| u.ends_with("doc.sha"))
+                && p["diagnostics"]
+                    .as_array()
+                    .is_some_and(|d| d.iter().any(|x| x["code"] == json!("E-UNKNOWN-NAME")))
+        },
+        "post-recovery publishDiagnostics",
+    );
+    assert_eq!(event, "lsp://diagnostics");
+    assert!(params["diagnostics"].as_array().unwrap().len() >= 1);
+
+    manager.stop().unwrap();
+}
