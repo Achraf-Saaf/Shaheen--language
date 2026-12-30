@@ -334,7 +334,7 @@ fn gen_program(r: &mut SimpleRng) -> String {
 /// gate-level verdict (no ICE), and it must not fabricate a violation it
 /// cannot evidence. Pin the observed gate verdict.
 #[test]
-fn crafted_borrow_conflict_gate_verdict() {
+fn crafted_borrow_conflict_gate_rejected() {
     let src = concat!(
         "دالة foo() {\n",
         "    متغير ن = 100\n",
@@ -344,8 +344,8 @@ fn crafted_borrow_conflict_gate_verdict() {
     );
     let out = run_gate(src, true);
     assert!(
-        out.contains("[GATE-REPORT] verdict="),
-        "borrow-conflict program must reach a gate-level verdict:\n{out}"
+        out.contains("[GATE-REPORT] verdict=Reject"),
+        "borrow-conflict program must be Rejected by the gate:\n{out}"
     );
     assert!(!out.contains("ICE/CRASH"), "borrow conflict must not ICE:\n{out}");
     assert!(
@@ -454,6 +454,49 @@ fn crafted_nll_shared_borrow_gate_verdict() {
     assert!(
         !out.contains("ICE/CRASH"),
         "NLL program must not ICE:\n{out}"
+    );
+}
+
+/// NLL: a reference that outlives its target's storage. The gate must Reject
+/// with OGA-NLL Failed.
+#[test]
+fn crafted_nll_storage_lifetime_rejected() {
+    let src = concat!(
+        "دالة foo() -> &عدد {\n",
+        "    متغير س = 5\n",
+        "    أرجع &س\n",
+        "}\n",
+    );
+    let out = run_gate(src, true);
+    assert!(
+        out.contains("[GATE-REPORT] verdict=Reject"),
+        "NLL storage-lifetime program must be Rejected:\n{out}"
+    );
+    assert!(
+        out.contains("code=OGA-NLL") && out.contains("status=Failed"),
+        "the NLL obligation must be Failed:\n{out}"
+    );
+}
+
+/// Drop: a read after release (use-after-free). The gate must Reject with
+/// OGA-DBLFREE Failed.
+#[test]
+fn crafted_use_after_free_rejected() {
+    let src = concat!(
+        "دالة foo() {\n",
+        "    متغير س = \"أ\"\n",
+        "    تحرير(س)\n",
+        "    اطبع(س)\n",
+        "}\n",
+    );
+    let out = run_gate(src, true);
+    assert!(
+        out.contains("[GATE-REPORT] verdict=Reject"),
+        "use-after-free program must be Rejected:\n{out}"
+    );
+    assert!(
+        out.contains("code=OGA-DBLFREE") && out.contains("status=Failed"),
+        "the double-free obligation must be Failed:\n{out}"
     );
 }
 
