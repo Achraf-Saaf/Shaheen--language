@@ -163,7 +163,7 @@ T16. Unanchored allocator handles (DBLFREE release axis).
 | 1 | Route A and Route B gate call sites identified and documented | Done | this doc §2 |
 | 2 | `materialized` flag never hardcoded `true` on legacy path | Done | `src/main.rs:3411` uses `sema_arena.move_facts_materialized` (dynamic); only two `materialized:` sites in `main.rs` (lines 2672, 3411), neither is a literal `true` |
 | 3 | Missing canonical table ⇒ `Unavailable` on both routes | Done | Gate handles `None` ⇒ `Unavailable` (lines 12240/12646 construct `oracle_consulted:false`); both routes pass `Some(...)` (main.rs:2663, 3404) |
-| 4 | Supplementary inputs never vet verdict | Done | Code review: `node_type_ids` and `symbol_strings` are never read in verdict logic (only nulled in a test at lines 13366/13368); `spans` read only at line 7581 for diagnostic positions; `arena`/`root` are `None` on both routes |
+| 4 | Supplementary inputs never vet verdict | Done | Re-verified: `self.input` reads are only `spans` in `span_location()` (line 7581), which returns `Option<(line,column)>` for diagnostic provenance only; `symbol_strings`, `node_type_ids`, `arena`, `root`, `receiver_kinds` are never read for verdict logic (only nulled in a test at lines 13365-13368) |
 | 5 | `oracle_consulted` always `false` | Done | Both GateReport construction sites (main.rs:12240, 12646) set `oracle_consulted: false` |
 | 6 | Gate runs after pass pipeline, before backend (ordering) | Done | Both gate blocks sit after MIR verification and before IR conversion (`4c`); arena route inside `if use_arena`, legacy route after `inject_drop_loss_for_test` |
 | 7 | Gate is read-only (no MIR mutation) | Done | `gate.evaluate(&mir_functions)` takes an immutable reference; no mutation observed |
