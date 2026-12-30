@@ -68,7 +68,31 @@ Run from the project root (`wtd/`), with the environment set up
 
 Expected: all pass, no ICE, no AcceptedWrong.
 
-## 7. Sign-off template (independent reviewer)
+## 7. Exact sign-off required (independent reviewer)
+
+The reviewer must sign off **per threat** (T1–T16) and **per checklist item**
+(1–12). A blanket "Accept" without per-item lines is not sufficient.
+
+### 7.1 Per-threat sign-off (T1–T16)
+
+For each threat, the reviewer writes one line:
+
+`T<n>: <Accept | Reject | Conditional> — <one-sentence reason>`
+
+Example:
+`T1: Accept — tri-state verdict and pure overall_verdict prevent fabrication.`
+
+### 7.2 Per-checklist-item sign-off (1–12)
+
+For each item, the reviewer writes:
+
+`Item <n>: <Done | Open | Disputed> — <evidence or reason>`
+
+### 7.3 Overall verdict
+
+`Overall: <Accept | Reject | Conditional>`
+
+### 7.4 Sign-off template (independent reviewer)
 
 Fill in and return. Do not leave any field blank.
 
