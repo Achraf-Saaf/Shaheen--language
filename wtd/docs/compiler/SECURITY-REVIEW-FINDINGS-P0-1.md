@@ -62,16 +62,17 @@ until item 12 (second reviewer) is closed.
 - Diagnostics are assembled after the verdict and never change it.
 - Evidence: module-level docs in `src/ownership_gate.rs`.
 
-### F9. Supplementary inputs are context hints (Open)
-- `arena` and `root` are `None` on both routes.
-- `symbol_strings`, `node_type_ids`, and `spans` are `Some` but documented as
-  hints. A full code review of `ownership_gate.rs` is still needed to confirm
-  no verdict path reads them.
-- Status: Open (checklist item 4).
+### F9. Supplementary inputs are context hints (Pass, closed 2026-12-30)
+- Audit of `src/ownership_gate.rs`: zero reads of `self.input.arena`, `root`,
+  `symbol_strings`, `node_type_ids`, `receiver_kinds`.
+- `self.input.spans` is read only in `span_location()` (line 7581), which
+  returns `Option<(line, column)>` and feeds diagnostic `location` fields only.
+- Status: Done (checklist item 4).
 
 ### F10. Second reviewer not yet engaged (Open)
 - The threat catalog and findings have not been reviewed by a second reviewer.
-- Status: Open (checklist item 12).
+- Status: Open (checklist item 12). Requires a reviewer independent of the author.
+- Sign-off block: see `THREAT-MODEL-OWNERSHIP-GATE-P0-1.md` §7.6 and §5 below.
 
 ## 3. Checklist status
 
@@ -80,7 +81,7 @@ until item 12 (second reviewer) is closed.
 | 1 | Routes identified and documented | Done |
 | 2 | `materialized` never hardcoded `true` on legacy path | Done |
 | 3 | Missing canonical table ⇒ `Unavailable` | Done |
-| 4 | Supplementary inputs never vet verdict | Open (F9) |
+| 4 | Supplementary inputs never vet verdict | Done (F9) |
 | 5 | `oracle_consulted` always `false` | Done |
 | 6 | Gate ordering | Done |
 | 7 | Gate read-only | Done |
@@ -93,5 +94,16 @@ until item 12 (second reviewer) is closed.
 ## 4. Conclusion
 
 The review found the gate paths fail-closed by construction for the checked
-items. Two items remain open: supplementary-input verification (F9) and second
-reviewer sign-off (F10). CAUTION remains in force. Condition 1 stays `Open`.
+items. One item remains open: second reviewer sign-off (F10). CAUTION remains
+in force. Condition 1 stays `Open`.
+
+## 5. Second reviewer sign-off (required, not yet completed)
+
+Reviewer must be independent of the author of these documents and the gate
+code. Intentionally blank; item 12 stays Open.
+
+- Reviewer name / identity: ______________________________
+- Date: ______________________________
+- Reviewed: `THREAT-MODEL-OWNERSHIP-GATE-P0-1.md` + this file
+- Findings / disagreements: ______________________________
+- Sign-off: ______________________________
