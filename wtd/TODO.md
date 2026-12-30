@@ -396,6 +396,15 @@
 - [x] E2E حي: قتلان متتاليان لـ`shahin-lsp.exe` داخل `tauri dev` → respawn تلقائي + `LSP: جاهز` في المرتين؛ `npm test` 79/79؛ `RESULTS_P4_S7_M5_QUALITY.md`
 - [ ] متبقٍ في P4: M6 تغليف (sidecar `externalBin` + مصافحة إصدار) ثم P5 إعادة تصديق للـHEAD؛ **CAUTION مستمر**
 
+### P4 — S8 (تغليف M6: sidecar كـexternalBin + مصافحة إصدار) — مغلقة قياسًا 2026-12-30؛ P4 غير مغلقة (M4 متبقٍّ)
+- [x] `docs/compiler/AO-P4-S8-M6-PACKAGING-PREREG-01.md` مجمّد قبل الإنتاج (SHA `7A2FF7ED…A565E`)
+- [x] `--version` في `shahin` و`shahin-lsp`؛ `server_info.version = CARGO_PKG_VERSION`؛ مصافحة `verify_version_pair` ترفض الزوج غير المتطابق fail-closed (جانب الـsidecar + `SHAHIN_LSP_BIN` الصريح أيضًا)
+- [x] `tauri.conf.json` `bundle.externalBin` + `bundle-sidecar.ps1`/`npm run bundle:sidecar` + تحديث `tauri.ps1` للتنصيب التلقائي (debug للـdev وrelease للـbuild) + gitignore لـ`src-tauri/binaries/`
+- [x] ضوابط: `lsp_transport` 22/22 (6 جديدة S8)، `tests/p4_s8_m6_packaging_controls.rs` 2/2 debug+release، `bundle-config.test.mjs` 5/5، جيران `p4_s1` 19/19 + `p4_s6` 4/4 + `p4_s7` 6/6، `npm test` 84/84، `tsc && vite build` أخضر
+- [x] طفرات `p4-s8-m6-packaging` **3/3 killed/restored بايت-مطابق** من أول تشغيلة؛ إصلاحات harness موثّقة (mutex لـrustc، mock serverInfo + shahin.exe مزيّف)
+- [x] README قسم LSP/تغليف + إزالة ادعاء «not wired» القديم؛ `AO-E2E-SWEEP-01.md` §8 يوثّق بقاء DEBT-E2E-05/06 مفتوحين على مسار التشغيل؛ `RESULTS_P4_S8_M6_PACKAGING.md` + `MILESTONE_P4_S8.md`
+- [ ] متبقٍّ في P4: **M4 فقط** — دين تشخيصات مسار التشغيل (DEBT-E2E-05/06/07)؛ `tauri build` لم يُشغَّل (حدّ معلن)؛ **CAUTION مستمر**
+
 ### مستقل (لا يُدمج في Option B)
 - [ ] شكل 1 المتداخل بالعمق 3+ · بقايا شكل 3 (الطفرات المُزاحة، `element_handle`، `free_with_drop`، `drop_elements`)
 - [ ] خطة التنفيذ المرتَّبة إلى لغة مكتملة: [`docs/MASTER_EXECUTION_PLAN.md`](docs/MASTER_EXECUTION_PLAN.md) (P0 ملكية → P1 أنواع/تعميم → P2 نواة قياسية → P3 FFI/تزامن → P4 أدوات → P5 تصديق قبل رفع CAUTION)

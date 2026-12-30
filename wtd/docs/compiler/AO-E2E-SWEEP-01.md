@@ -334,3 +334,24 @@ Not touched: `ownership_gate.rs`, `move_tracking.rs`, `drop_elaboration.rs`, `se
    runtime symbol must be diagnosed, never lowered to a mangled call that dies in `llc`.
 4. `tests/golden/e2e/arrays.sha` prints `5` and exercises no array at all; `generics.sha`
    is a struct test. Both are placeholders — the golden corpus needs real content.
+
+---
+
+## 8. Debt status addendum — 2026-12-30 (P4/S8, M6 packaging)
+
+Recorded at the close of P4/S8 so the register reflects the current tree, not
+only the October/November measurements above:
+
+* **DEBT-E2E-05 / DEBT-E2E-06 — still open.** The *run* path (`شغيل`) still
+  prints arena errors with no code/position and legacy errors at the constant
+  `1:1`. This slice did not touch `src/main.rs` diagnostics. What changed is
+  that the IDE no longer depends on that path for analysis: the `shahin-lsp`
+  sidecar (P4/S1–S7) publishes `publishDiagnostics` with real UTF-16 ranges
+  and stable codes (`E-TYPE`, `E-OWNERSHIP`, …). Closing the run-path debts is
+  the M4 slice — until then the two channels may legitimately disagree, and
+  the run panel must keep naming positions it cannot verify.
+* **DEBT-E2E-04 — not reproduced on the current MSVC build** (per the IDE
+  live-run measurement recorded in `shahin_ide/README.md`); the GNU-build
+  reproduction remains unexplained and unattributed.
+* **DEBT-E2E-07 — open**, owned by the `src/main.rs` workstream; the IDE
+  detects mojibake but cannot repair it.

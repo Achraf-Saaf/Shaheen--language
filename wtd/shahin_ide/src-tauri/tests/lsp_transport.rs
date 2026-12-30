@@ -155,8 +155,10 @@ fn main() {
     o.write_all(b"Content-Length: 8\r\n\r\nNOTJSON!").unwrap();
     // 2) garbage header → reader must drop through the terminator
     o.write_all(b"this is not a frame\r\n\r\n").unwrap();
-    // 3) the valid response the client is waiting for
-    let body = br#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{"mocked":true}}}"#;
+    // 3) the valid response the client is waiting for — P4/S8: carries
+    // serverInfo.version="1.2.3" so the version handshake can pass against
+    // the staged fake `shahin.exe` (prints "shahin 1.2.3").
+    let body = br#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{"mocked":true},"serverInfo":{"name":"mock","version":"1.2.3"}}}"#;
     write!(o, "Content-Length: {}\r\n\r\n", body.len()).unwrap();
     o.write_all(body).unwrap();
     o.flush().unwrap();
@@ -168,20 +170,79 @@ fn main() {
 }
 "##;
 
+/// Fake compiler binary for the P4/S8 handshake: `shahin --version`
+/// prints "shahin 1.2.3" and exits — enough for `verify_version_pair`.
+const FAKE_SHAHIN_RS: &str = r##"
+fn main() {
+    println!("shahin 1.2.3");
+}
+"##;
+
+fn rustc_build(src: &Path, exe: &Path) {
+    let status = Command::new("rustc")
+        .args(["-O", "-o"])
+        .arg(exe)
+        .arg(src)
+        .status()
+        .expect("rustc must be on PATH to build the mock sidecar");
+    assert!(status.success(), "mock sidecar build failed: {status}");
+}
+
+/// Serializes the shared per-pid mock build dir: tests run on threads and
+/// two concurrent `rustc -o mock_lsp.exe` invocations race on the output.
+static MOCK_BUILD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn mock_sidecar() -> PathBuf {
+    let _guard = MOCK_BUILD_LOCK.lock().unwrap();
     let dir = std::env::temp_dir().join(format!("shahin_lsp_mock_{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let src = dir.join("mock_lsp.rs");
     let exe = dir.join("mock_lsp.exe");
     if !exe.is_file() {
         fs::write(&src, MOCK_RS).unwrap();
-        let status = Command::new("rustc")
-            .args(["-O", "-o"])
-            .arg(&exe)
-            .arg(&src)
-            .status()
-            .expect("rustc must be on PATH to build the mock sidecar");
-        assert!(status.success(), "mock sidecar build failed: {status}");
+        rustc_build(&src, &exe);
+    }
+    // P4/S8: the handshake probes `<sidecar_dir>/shahin.exe --version`.
+    // Stage the fake compiler sibling once so mock-based manager.start
+    // calls satisfy the pair check (serverInfo 1.2.3 == "shahin 1.2.3").
+    let shahin_src = dir.join("fake_shahin.rs");
+    let shahin_exe = dir.join("shahin.exe");
+    if !shahin_exe.is_file() {
+        fs::write(&shahin_src, FAKE_SHAHIN_RS).unwrap();
+        rustc_build(&shahin_src, &shahin_exe);
+    }
+    exe
+}
+
+/// A mock sidecar whose `serverInfo.version` is `server_version`, in its
+/// own directory. `with_shahin` stages the fake `shahin.exe` sibling
+/// (always reporting "shahin 1.2.3").
+fn mock_sidecar_versioned(tag: &str, server_version: &str, with_shahin: bool) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "shahin_lsp_mock_{tag}_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("mock_lsp.rs");
+    let exe = dir.join("mock_lsp.exe");
+    let text = MOCK_RS.replace(
+        "\"version\":\"1.2.3\"",
+        &format!("\"version\":\"{server_version}\""),
+    );
+    // For a non-default version this proves the substitution landed; for
+    // "1.2.3" it is trivially true (the placeholder IS the default).
+    assert!(
+        text.contains(server_version),
+        "version substitution must land in MOCK_RS"
+    );
+    fs::write(&src, text).unwrap();
+    rustc_build(&src, &exe);
+    if with_shahin {
+        let shahin_src = dir.join("fake_shahin.rs");
+        let shahin_exe = dir.join("shahin.exe");
+        fs::write(&shahin_src, FAKE_SHAHIN_RS).unwrap();
+        rustc_build(&shahin_src, &shahin_exe);
     }
     exe
 }
@@ -629,4 +690,142 @@ fn p4s7_kill_sidecar_degraded_restart_resumes_diagnostics() {
     assert!(params["diagnostics"].as_array().unwrap().len() >= 1);
 
     manager.stop().unwrap();
+}
+
+// ── P4/S8 — M6 packaging: version handshake + bundling controls ──────────
+
+#[test]
+fn p4s8_shahin_version_flag_prints_semver() {
+    let exe = repo_root().join("target/debug/shahin.exe");
+    assert!(exe.is_file(), "debug shahin binary missing: {exe:?}");
+    let out = Command::new(&exe)
+        .arg("--version")
+        .output()
+        .expect("shahin --version must run");
+    assert!(out.status.success(), "shahin --version exit: {:?}", out.status);
+    let text = String::from_utf8_lossy(&out.stdout);
+    // The handshake extracts a \d+.\d+.\d+ semver from this line.
+    assert!(
+        text.split_whitespace().any(|t| {
+            let mut parts = t.split('.');
+            matches!(
+                (parts.next(), parts.next(), parts.next(), parts.next()),
+                (Some(a), Some(b), Some(c), None)
+                    if a.bytes().all(|b| b.is_ascii_digit())
+                        && b.bytes().all(|b| b.is_ascii_digit())
+                        && c.bytes().all(|b| b.is_ascii_digit())
+            )
+        }),
+        "no semver token in shahin --version output: {text:?}"
+    );
+}
+
+#[test]
+fn p4s8_lsp_version_flag_exits_cleanly() {
+    let exe = debug_sidecar();
+    assert!(exe.is_file(), "debug shahin-lsp missing: {exe:?}");
+    let out = Command::new(&exe)
+        .arg("--version")
+        .output()
+        .expect("shahin-lsp --version must run");
+    assert!(
+        out.status.success(),
+        "shahin-lsp --version must exit promptly: {:?}",
+        out.status
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(!text.trim().is_empty(), "empty --version output");
+}
+
+#[test]
+fn p4s8_handshake_match_via_explicit_mock_allows_start() {
+    // Mock reports serverInfo.version="1.2.3"; staged sibling shahin.exe
+    // prints "shahin 1.2.3" → the pair verifies and the session reaches
+    // `ready`. Every started_manager() call exercises the same path on
+    // the real binaries; this pins the explicit-override route.
+    let mock = mock_sidecar();
+    let (sink, _rx) = event_channel();
+    let manager = LspManager::new(sink);
+    let ws = temp_dir("s8_match");
+    let result = manager
+        .start(
+            ws.to_str().unwrap(),
+            Some(mock.as_os_str()),
+            &repo_root(),
+            None,
+        )
+        .expect("matching version pair must start");
+    assert_eq!(result["state"], json!("ready"), "{result}");
+    manager.stop().unwrap();
+}
+
+#[test]
+fn p4s8_handshake_mismatch_is_refused_fail_closed() {
+    // serverInfo.version="9.9.9" vs fake compiler "shahin 1.2.3".
+    let mock = mock_sidecar_versioned("mismatch", "9.9.9", true);
+    let (sink, _rx) = event_channel();
+    let manager = LspManager::new(sink);
+    let ws = temp_dir("s8_mismatch");
+    let err = manager
+        .start(
+            ws.to_str().unwrap(),
+            Some(mock.as_os_str()),
+            &repo_root(),
+            None,
+        )
+        .expect_err("mismatched version pair must be refused");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("version") || msg.contains("mismatch") || msg.contains("handshake"),
+        "refusal must name the version handshake: {msg}"
+    );
+    assert_eq!(manager.status()["state"], json!("degraded"), "{msg}");
+}
+
+#[test]
+fn p4s8_handshake_missing_compiler_is_refused_fail_closed() {
+    // serverInfo present but no shahin.exe sibling → cannot verify → refuse.
+    let mock = mock_sidecar_versioned("nocompiler", "1.2.3", false);
+    let (sink, _rx) = event_channel();
+    let manager = LspManager::new(sink);
+    let ws = temp_dir("s8_nocompiler");
+    let err = manager
+        .start(
+            ws.to_str().unwrap(),
+            Some(mock.as_os_str()),
+            &repo_root(),
+            None,
+        )
+        .expect_err("unverifiable pair must be refused");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("not found")
+            || msg.contains("cannot verify")
+            || msg.contains("handshake")
+            || msg.contains("shahin"),
+        "refusal must explain the missing compiler: {msg}"
+    );
+    assert_eq!(manager.status()["state"], json!("degraded"), "{msg}");
+}
+
+#[test]
+fn p4s8_bundled_sidecar_resolves_when_no_build_tree() {
+    // A packaged install has no target/{debug,release}: resolution must
+    // fall through to the bundled binary.
+    let fake_root = temp_dir("s8_pkgroot");
+    let bundled = fake_root.join("bundled").join("shahin-lsp-x86_64-pc-windows-msvc.exe");
+    fs::create_dir_all(bundled.parent().unwrap()).unwrap();
+    fs::write(&bundled, b"fake").unwrap();
+    let r = resolve_sidecar(None, &fake_root, Some(&bundled)).unwrap();
+    assert_eq!(r.source, SidecarSource::Bundled, "{r:?}");
+    assert_eq!(r.path, bundled);
+
+    // Explicit override still wins over bundled.
+    let explicit = debug_sidecar();
+    let r2 = resolve_sidecar(Some(explicit.as_os_str()), &fake_root, Some(&bundled)).unwrap();
+    assert_eq!(r2.source, SidecarSource::Explicit);
+
+    // No bundled either → the honest error.
+    let err = resolve_sidecar(None, &fake_root, None).unwrap_err();
+    assert!(err.to_string().contains("not found"), "{err}");
 }

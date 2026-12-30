@@ -8,7 +8,7 @@
     "dev": "vite",
     "prebuild": "node scripts/copy-monaco.cjs",
     "build": "tsc && vite build",
-    "test": "npm run test:rtl && npm run test:ranges && npm run test:bidi && npm run test:lexicon && npm run test:lsp && npm run test:lspnav",
+    "test": "npm run test:rtl && npm run test:ranges && npm run test:bidi && npm run test:lexicon && npm run test:lsp && npm run test:lspnav && npm run test:bundle",
     "test:lsp": "node --experimental-strip-types --test scripts/lsp-session.test.mjs scripts/lsp-cm.test.mjs",
     "test:lspnav": "node --experimental-strip-types --test scripts/lsp-nav.test.mjs",
     "test:ranges": "node --test scripts/bidi-ranges.test.mjs",
@@ -23,7 +23,9 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "tauri:dev": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/tauri.ps1 -Mode dev",
-    "tauri:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/tauri.ps1 -Mode build"
+    "tauri:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/tauri.ps1 -Mode build",
+    "bundle:sidecar": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/bundle-sidecar.ps1",
+    "test:bundle": "node --test scripts/bundle-config.test.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",

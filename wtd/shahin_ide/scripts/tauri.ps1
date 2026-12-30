@@ -83,6 +83,14 @@ Write-Host "Windows SDK: $env:WindowsSdkDir ($env:WindowsSDKVersion)"
 Write-Host "Rust target: $env:CARGO_BUILD_TARGET"
 Write-Host "Build mode: $Mode"
 
+# P4/S8 (M6): Tauri's build script requires the externalBin resource to exist
+# even in dev. Stage the sidecar matching this mode — debug for `dev`
+# (resolve_sidecar prefers target/debug anyway), release for `build` so the
+# installer never ships a debug binary.
+$sidecarProfile = if ($Mode -eq "build") { "release" } else { "debug" }
+& (Join-Path $PSScriptRoot "bundle-sidecar.ps1") -Profile $sidecarProfile
+if ($LASTEXITCODE -ne 0) { throw "bundle-sidecar.ps1 failed with exit code $LASTEXITCODE" }
+
 Push-Location $ideRoot
 try {
     & npm.cmd run tauri -- $Mode --target x86_64-pc-windows-msvc

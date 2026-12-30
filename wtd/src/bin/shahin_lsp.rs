@@ -11,6 +11,12 @@ use shahin::lsp_server::{LspServer, LspTransport};
 
 #[tokio::main]
 async fn main() {
+    // P4/S8 (M6): `--version` prints the crate version and exits before the
+    // stdio server loop — used by the IDE's sidecar-pair handshake probe.
+    if std::env::args().any(|a| a == "--version") {
+        println!("shahin-lsp {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     let transport = LspTransport::new(LspServer::new());
     if let Err(e) = transport.run_stdio().await {
         eprintln!("shahin-lsp: {e}");

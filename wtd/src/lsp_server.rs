@@ -74,7 +74,9 @@ impl LspServer {
             },
             server_info: Some(ServerInfo {
                 name: "Shahin Language Server".to_string(),
-                version: Some("0.1.0".to_string()),
+                // P4/S8 (M6): single source of truth — the IDE handshake
+                // compares this against `shahin --version`.
+                version: Some(env!("CARGO_PKG_VERSION").to_string()),
             }),
         })
     }

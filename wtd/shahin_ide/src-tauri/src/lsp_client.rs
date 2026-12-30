@@ -83,6 +83,57 @@ pub fn resolve_sidecar(
     )
 }
 
+/// P4/S8 (M6): version handshake — refuse a mismatched sidecar/compiler
+/// pair. The compiler binary is the `shahin` sibling of the resolved
+/// sidecar; its `--version` output must equal the sidecar's LSP
+/// `serverInfo.version`. Fail-closed on every unverifiable step.
+fn verify_version_pair(sidecar: &Path, init_result: &Value) -> Result<(), String> {
+    let sidecar_version = init_result
+        .get("serverInfo")
+        .and_then(|s| s.get("version"))
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "sidecar initialize result carries no serverInfo.version".to_string())?;
+
+    let dir = sidecar.parent().unwrap_or_else(|| Path::new("."));
+    let compiler = dir.join(format!("shahin{}", std::env::consts::EXE_SUFFIX));
+    if !compiler.is_file() {
+        return Err(format!(
+            "shahin compiler binary not found next to sidecar ({}): cannot verify the version pair",
+            compiler.display()
+        ));
+    }
+    let out = Command::new(&compiler)
+        .arg("--version")
+        .output()
+        .map_err(|e| format!("تعذر تشغيل {} --version: {e}", compiler.display()))?;
+    if !out.status.success() {
+        return Err(format!("{} --version exited {}", compiler.display(), out.status));
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let compiler_version = text
+        .split_whitespace()
+        .find(|t| {
+            let parts: Vec<&str> = t.split('.').collect();
+            parts.len() == 3
+                && parts
+                    .iter()
+                    .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+        })
+        .ok_or_else(|| {
+            format!(
+                "{} --version output has no semver: {:?}",
+                compiler.display(),
+                text
+            )
+        })?;
+    if compiler_version != sidecar_version {
+        return Err(format!(
+            "version mismatch: sidecar reports {sidecar_version}, compiler reports {compiler_version} — refusing the pair"
+        ));
+    }
+    Ok(())
+}
+
 // ── wire framing ──────────────────────────────────────────────────────────
 
 enum Frame {
@@ -765,6 +816,16 @@ impl LspManager {
         let init = client.initialize(Some(&root_uri), self.request_timeout);
         match init {
             Ok(result) => {
+                // P4/S8 (M6): version handshake before declaring ready —
+                // a mismatched sidecar/compiler pair is refused fail-closed.
+                if let Err(e) = verify_version_pair(&resolution.path, &result) {
+                    client.shutdown();
+                    let mut inner = self.inner.lock().unwrap();
+                    inner.status = LspStatus::Degraded;
+                    drop(inner);
+                    self.emit_status(LspStatus::Degraded, 0);
+                    return Err(format!("lsp version handshake failed: {e}"));
+                }
                 let latency = started.elapsed().as_millis() as u64;
                 let mut inner = self.inner.lock().unwrap();
                 inner.status = LspStatus::Ready;

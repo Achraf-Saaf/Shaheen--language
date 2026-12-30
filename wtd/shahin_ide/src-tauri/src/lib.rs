@@ -1399,13 +1399,29 @@ where
 #[tauri::command]
 async fn lsp_start(
     state: tauri::State<'_, Arc<LspManager>>,
+    app: tauri::AppHandle,
     workspace_dir: String,
 ) -> Result<Value, String> {
     let manager = state.inner().clone();
     let explicit = std::env::var_os("SHAHIN_LSP_BIN");
     let compiler = compiler_dir()?;
+    // P4/S8 (M6): bundled sidecar candidates — Tauri places externalBin
+    // sidecars next to the executable; the resource dir is the fallback
+    // layout. First existing candidate wins inside resolve_sidecar.
+    let exe_name = format!("shahin-lsp{}", std::env::consts::EXE_SUFFIX);
+    let mut bundled_candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            bundled_candidates.push(dir.join(&exe_name));
+        }
+    }
+    if let Ok(res) = app.path().resource_dir() {
+        bundled_candidates.push(res.join(&exe_name));
+        bundled_candidates.push(res.join("resources").join(&exe_name));
+    }
+    let bundled = bundled_candidates.iter().find(|p| p.is_file()).cloned();
     lsp_blocking(manager, move |m| {
-        m.start(&workspace_dir, explicit.as_deref(), &compiler, None)
+        m.start(&workspace_dir, explicit.as_deref(), &compiler, bundled.as_deref())
     })
     .await
 }
