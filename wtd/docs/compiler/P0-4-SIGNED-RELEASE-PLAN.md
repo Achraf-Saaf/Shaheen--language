@@ -42,7 +42,9 @@ independent repeat of the B28 chain on the same sources).
   available independent repeat.
 - **Signing key management.** A real signing key must be supplied and kept out
   of the repo. A locally generated key proves the mechanism, not production
-  key custody.
+  key custody. Custody plan: `SHAHIN-CERT-KEY-CUSTODY-PLAN.md` (owner,
+  storage, rotation, revocation). The plan is defined; the custodian and
+  secret-manager provider are still unassigned, so condition 4 stays Open.
 - **Concurrent cargo.** Another agent's cargo/rustc processes hold the build
   directory lock; the certification must run when the lock is clear.
 
