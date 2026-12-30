@@ -576,6 +576,7 @@ fn e30003_rejected_programs_never_gate_accept() {
 }
 
 #[test]
+#[ignore = "superseded by ownership_fail_closed_small_inprocess (in-process, seconds)"]
 fn ownership_fail_closed_small() {
     let iters = 5000usize;
     let mut rng = SimpleRng::new(0xC0FFEE);
@@ -740,4 +741,152 @@ fn crafted_undef_companion_witnesses_rejected() {
         assert!(!out.contains(ACCEPT), "witness {}: gate must not Accept (AcceptedWrong):
 {}", i, out);
     }
+}
+// ── In-process variant: calls the gate directly (no binary spawn) ──────────
+
+fn run_gate_inprocess(src: &str, _force: bool) -> String {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    let mut out = String::new();
+    let res = catch_unwind(AssertUnwindSafe(|| -> String {
+        let mut acc = String::new();
+        let lexer = shahin::lexer::Lexer::new(src);
+        let mut session = shahin::compiler_session::CompilerSession::default();
+        let mut parser = shahin::parser::Parser::new(lexer, &mut session, shahin::source_manager::FileId::new());
+        let program = parser.parse_program();
+        if !parser.errors().is_empty() {
+            for d in session.diagnostics.diagnostics() {
+                acc.push_str(&format!("error{}", d.code));
+            }
+            return acc;
+        }
+        let normalized = shahin::normalizer::normalize_program(&program);
+        let stdlib_header = shahin::stdlib_loader::get_stdlib_header(None);
+        let mut analyzer = shahin::semantic::SemanticAnalyzer::with_stdlib(stdlib_header);
+        let mut sema = shahin::semantic_arena::SemanticArena::new();
+        sema.set_pool(std::mem::replace(&mut session.interner, shahin::intern::InternPool::new()));
+        analyzer.analyze_with_arena(&normalized, &mut sema);
+        for d in analyzer.diagnostics().diagnostics() {
+            acc.push_str(&format!("error{}", d.code));
+        }
+        analyzer.flush_to_session(&mut session);
+        let programs = [&program];
+        let _ = sema.materialize_move_facts_ast(&programs[..]);
+        sema.materialize_borrow_facts_ast(&programs[..]);
+        let structs_view = sema.iter_structs_legacy().into_iter().collect();
+        let enums_view = sema.iter_enums_legacy().into_iter().collect();
+        let (mir, _collector) = shahin::ast_to_mir::generate_mir_from_program(
+            &programs[..],
+            &structs_view,
+            &enums_view,
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
+            &mut sema,
+        );
+        if mir.is_empty() {
+            return acc;
+        }
+        let mut symbol_strings = std::collections::HashMap::new();
+        for i in 0..sema.pool().len() {
+            let sym = shahin::intern::SymbolId(i);
+            symbol_strings.insert(sym, sema.pool().get(sym).to_string());
+        }
+        let node_type_ids: std::collections::HashMap<_, _> = sema
+            .iter_node_type_ids()
+            .map(|(n, tid)| (n, tid.0))
+            .collect();
+        let fe_err = session.diagnostics.diagnostics().iter().any(|d| {
+            d.code == shahin::diagnostic::error_codes::OWN_CANNOT_MOVE
+                || d.code == shahin::diagnostic::error_codes::OWN_CANNOT_BORROW
+                || d.code == shahin::diagnostic::error_codes::OWN_USE_AFTER_MOVE
+        });
+        let input = shahin::ownership_gate::OwnershipInput {
+            type_props: sema.type_prop_map.clone(),
+            receiver_kinds: Default::default(),
+            arena: None,
+            root: None,
+            symbol_strings: Some(symbol_strings),
+            node_type_ids: Some(node_type_ids),
+            spans: None,
+            canonical: Some(shahin::ownership_gate::CanonicalBorrowTable {
+                borrow_facts: sema.borrow_facts.clone(),
+                borrow_fact_ids: sema.borrow_fact_ids.clone(),
+            }),
+            canonical_move: Some(shahin::ownership_gate::CanonicalMoveTable {
+                move_facts: sema.move_facts.clone(),
+                move_fact_ids: sema.move_fact_ids.clone(),
+                materialized: sema.move_facts_materialized,
+            }),
+            front_end_ownership_error: fe_err,
+        };
+        let report = shahin::ownership_gate::OwnershipForward::new(input).evaluate(&mir);
+        acc.push_str(&format!("[GATE-REPORT] verdict={:?}", report.verdict));
+        acc
+    }));
+    match res {
+        Ok(s) => s,
+        Err(_) => {
+            out.push_str("panic");
+            out
+        }
+    }
+}
+
+#[test]
+fn ownership_fail_closed_small_inprocess() {
+    let iters = 5000usize;
+    let mut rng = SimpleRng::new(0xC0FFEE);
+    let mut ice_count = 0usize;
+    let mut accepted_wrong = 0usize;
+    let mut undefined_companion = 0usize;
+    let mut e30003_seen = 0usize;
+    let mut gate_report_seen = 0usize;
+    let mut first: Option<(String, String)> = None;
+
+    for _ in 0..iters {
+        let prog = gen_program(&mut rng);
+        let out = run_gate_inprocess(&prog, true);
+        if out.contains("ICE/CRASH") || out.contains("panic") {
+            ice_count += 1;
+            if first.is_none() {
+                first = Some(("ICE".into(), prog.clone()));
+            }
+            continue;
+        }
+        if out.contains("errorE30003") {
+            e30003_seen += 1;
+        }
+        if out.contains("[GATE-REPORT] verdict=") {
+            gate_report_seen += 1;
+        }
+        let e20001_count = out.matches("errorE20001").count();
+        let e30001_count = out.matches("errorE30001").count();
+        let has_real_ownership = out.contains("errorE30002")
+            || out.contains("errorE30003")
+            || e30001_count > e20001_count;
+        if front_end_rejected_ownership(&out)
+            && out.contains("errorE20001")
+            && !has_real_ownership
+        {
+            undefined_companion += 1;
+            continue;
+        }
+        if front_end_rejected_ownership(&out) && out.contains("[GATE-REPORT] verdict=") && out.contains(ACCEPT) {
+            accepted_wrong += 1;
+            if first.is_none() {
+                first = Some(("AcceptedWrong".into(), format!("{}\n---OUT---\n{}", prog, out)));
+            }
+        }
+    }
+
+    if let Some((kind, prog)) = first {
+        eprintln!("\n⛔ FIRST {}:\n{}", kind, prog);
+    }
+    eprintln!(
+        "ownership_fail_closed_small_inprocess: iters={} ice={} accepted_wrong={} e30003_seen={} undefined_companion={} gate_report_seen={}",
+        iters, ice_count, accepted_wrong, e30003_seen, undefined_companion, gate_report_seen
+    );
+    assert!(e30003_seen > 0, "generator must produce programs that trigger front-end E30003 (non-vacuous)");
+    assert!(gate_report_seen > 0, "fuzz must reach the gate with --force at least once (non-vacuous)");
+    assert_eq!(ice_count, 0, "ICE detected in ownership fuzz");
+    assert_eq!(accepted_wrong, 0, "AcceptedWrong detected in ownership fuzz");
 }
