@@ -137,7 +137,7 @@ Extend `gen_stmt`/`gen_expr` in `quality_million_fuzz.rs` with:
 | 3 | Oracle for AcceptedWrong defined | Done | Accept + [GATE-DIAG] (front-end error codes excluded as non-gate) |
 | 4 | Harness runs with zero ICE | Done | `tests/ownership_adversarial_fuzz_p0_2.rs::fuzz_ownership_fail_closed_small` (300 iters, 0 ICE) |
 | 5 | Harness runs with zero AcceptedWrong | Done | same harness (0 AcceptedWrong by [GATE-DIAG] oracle) |
-| 6 | Results recorded in docs | Open |
+| 6 | Results recorded in docs | Done | `ADVERSARIAL-FUZZING-OWNERSHIP-P0-2.md` §8 (2026-12-30) |
 
 ## 8. Results (2026-12-30)
 
