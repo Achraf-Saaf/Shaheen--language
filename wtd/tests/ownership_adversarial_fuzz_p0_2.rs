@@ -590,7 +590,20 @@ fn ownership_fail_closed_small() {
         // error, not an ownership-illegal program. The legacy front end also
         // emits a companion E30001 ("cannot move") for the unresolved symbol.
         // With the gate fix these are now Rejected, but keep counting them.
-        if front_end_rejected_ownership(&out) && out.contains("errorE20001") {
+        // Only skip programs where the sole ownership rejection is the E20001
+        // companion. Programs that also carry E30002/E30003, or more E30001
+        // than E20001 (a real move/borrow/use-after-move error alongside an
+        // undefined name), keep going through the AcceptedWrong check so the
+        // oracle stays non-vacuous.
+        let e20001_count = out.matches("errorE20001").count();
+        let e30001_count = out.matches("errorE30001").count();
+        let has_real_ownership = out.contains("errorE30002")
+            || out.contains("errorE30003")
+            || e30001_count > e20001_count;
+        if front_end_rejected_ownership(&out)
+            && out.contains("errorE20001")
+            && !has_real_ownership
+        {
             undefined_companion += 1;
             continue;
         }
