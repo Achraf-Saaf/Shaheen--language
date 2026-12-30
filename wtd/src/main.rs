@@ -2671,6 +2671,14 @@ fn real_main() {
                     move_fact_ids: sema.move_fact_ids.clone(),
                     materialized: sema.move_facts_materialized,
                 }),
+                front_end_ownership_error: sema.diagnostics.iter().any(|d| {
+                    matches!(
+                        d.code,
+                        Some(crate::diagnostic::error_codes::OWN_CANNOT_MOVE)
+                            | Some(crate::diagnostic::error_codes::OWN_CANNOT_BORROW)
+                            | Some(crate::diagnostic::error_codes::OWN_USE_AFTER_MOVE)
+                    )
+                }),
             };
             let gate = OwnershipForward::new(input);
             let mut report = gate.evaluate(&mir_functions);
@@ -3420,10 +3428,15 @@ fn real_main() {
                 borrow_fact_ids: sema_arena.borrow_fact_ids.clone(),
             }),
             canonical_move: Some(CanonicalMoveTable {
-                move_facts: sema_arena.move_facts.clone(),
-                move_fact_ids: sema_arena.move_fact_ids.clone(),
-                materialized: sema_arena.move_facts_materialized,
-            }),
+                    move_facts: sema_arena.move_facts.clone(),
+                    move_fact_ids: sema_arena.move_fact_ids.clone(),
+                    materialized: sema_arena.move_facts_materialized,
+                }),
+                front_end_ownership_error: session.diagnostics.diagnostics().iter().any(|d| {
+                    d.code == crate::diagnostic::error_codes::OWN_CANNOT_MOVE
+                        || d.code == crate::diagnostic::error_codes::OWN_CANNOT_BORROW
+                        || d.code == crate::diagnostic::error_codes::OWN_USE_AFTER_MOVE
+                }),
         };
         let gate = OwnershipForward::new(input);
         let mut report = gate.evaluate(&mir_functions);

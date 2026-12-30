@@ -482,6 +482,10 @@ pub struct OwnershipInput {
     /// verdict). Parallel to `canonical`; both must be present for a full
     /// authority-grade gate.
     pub canonical_move: Option<CanonicalMoveTable>,
+    /// Fail-closed flag: true when the front end already rejected the program
+    /// with an ownership diagnostic (E30001/E30002/E30003). The gate must not
+    /// Accept in that case, even if the canonical move table is empty.
+    pub front_end_ownership_error: bool,
 }
 
 /// The Gate verdict: exactly three mutually exclusive states (contract §1.1).
@@ -12597,7 +12601,13 @@ impl OwnershipForward {
         );
 
         // ── 4. Verdict ── a PURE function of the authority inputs.
-        let verdict = overall_verdict(&obligations);
+        let mut verdict = overall_verdict(&obligations);
+        // Fail-closed: if the front end already rejected the program with an
+        // ownership diagnostic, the gate must not Accept, even when the canonical
+        // move table is empty (vacuous Satisfied).
+        if self.input.front_end_ownership_error && verdict == GateVerdict::Accept {
+            verdict = GateVerdict::Reject;
+        }
 
         let mut all_diagnostics = violations;
         all_diagnostics.extend(uam.diagnostics);
@@ -12861,6 +12871,7 @@ mod tests {
                 move_fact_ids: sema.move_fact_ids.clone(),
                 materialized: true,
             }),
+            front_end_ownership_error: false,
         };
 
         let mut ato_mir = crate::arena_to_mir::ArenaToMir::new(&sema);
@@ -21130,6 +21141,7 @@ mod tests {
             spans: None,
             canonical: Some(CanonicalBorrowTable::default()),
             canonical_move: Some(move_table),
+            front_end_ownership_error: false,
         }
     }
 
@@ -22698,6 +22710,7 @@ mod tests {
                 move_fact_ids: arena.move_fact_ids.clone(),
                 materialized,
             }),
+            front_end_ownership_error: false,
         };
         (input, mir_functions, materialized)
     }
