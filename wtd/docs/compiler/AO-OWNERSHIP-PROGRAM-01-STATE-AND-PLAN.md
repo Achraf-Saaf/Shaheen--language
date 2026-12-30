@@ -985,9 +985,9 @@ to the shipped behaviour rather than re-baselined.
   the unsafe/FFI contract (raw-pointer provenance/lifetime, FFI ABI validation),
   witness Phase 0b persistence (D-6) and the enum Copy policy are unchanged.
 * Several debug-only helpers (`SHAHIN_DROP_DBG`, `SHAHIN_STYLE_DBG*`,
-  `cand_dbg.py`, `site_after_read.py`, …) were used during this session; the
-  compiled debug writes were removed, but the ad-hoc `.py`/`.ps1` scripts in the
-  repository root are **not** part of the deliverable and need cleanup.
+   `cand_dbg.py`, `site_after_read.py`, …) were used during this session; the
+   compiled debug writes were removed, and the ad-hoc `.py`/`.ps1` scripts in the
+   repository root (including `cand_dbg.py`, `site_after_read.py`) were deleted in cleanup commit e25a6a0c.
 
 ### 2026-11-01 continuation — raw pointer adjudication to §3.6, allocator/free end-to-end
 

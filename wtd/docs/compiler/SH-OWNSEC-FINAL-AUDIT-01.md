@@ -180,13 +180,13 @@
 | `tests/shahin_big_test.sha` | Pre-existing | **No** — pre-existing |
 | `tests/trivial.sha` | Pre-existing | **No** — pre-existing |
 | `tests/test_matrix.sha` | Pre-existing | **No** — pre-existing |
-| `src/main.rs.bak*` (10+ files) | Backup files | **No** — pre-existing |
-| `src/parser.rs.bak` | Backup file | **No** — pre-existing |
-| `src/security_validator.rs.bak*` | Backup files | **No** — pre-existing |
-| `Cargo.toml.bak*` (5 files) | Backup files | **No** — pre-existing |
-| `__main__.py.bak*` (4 files) | Backup files | **No** — pre-existing |
-| `check_output.py.bak`, `check_test_output.py.bak`, `extract_test.py.bak`, `extract_test2.py.bak`, `fix_stress_encoding.py.bak`, `fix_tests.py.bak`, `find_closure.py.bak` | Backup files | **No** — pre-existing |
-| `crt_stub/round_stub.s.bak*` (2 files) | Backup files | **No** — pre-existing |
+| `src/main.rs.bak*` (10+ files) | Backup files | **No** — removed in cleanup commit e25a6a0c |
+| `src/parser.rs.bak` | Backup file | **No** — removed in cleanup commit e25a6a0c |
+| `src/security_validator.rs.bak*` | Backup files | **No** — removed in cleanup commit e25a6a0c |
+| `Cargo.toml.bak*` (5 files) | Backup files | **No** — removed in cleanup commit e25a6a0c |
+| `__main__.py.bak*` (4 files) | Backup files | **No** — removed in cleanup commit e25a6a0c |
+| `check_output.py.bak`, `check_test_output.py.bak`, `extract_test.py.bak`, `extract_test2.py.bak`, `fix_stress_encoding.py.bak`, `fix_tests.py.bak`, `find_closure.py.bak` | Backup files | **No** — removed in cleanup commit e25a6a0c |
+| `crt_stub/round_stub.s.bak*` (2 files) | Backup files | **No** — removed in cleanup commit e25a6a0c |
 | `7-zip.chm`, `7-zip.dll`, `7-zip32.dll`, `7z.dll`, `7z.sfx`, `7zCon.sfx` | Binary files | **No** — pre-existing |
 | `descript.ion` | Metadata file | **No** — pre-existing |
 | `CAPITAL_OF_FRANCE.md*` (3 files) | Documentation | **No** — pre-existing |

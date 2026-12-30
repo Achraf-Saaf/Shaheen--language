@@ -6,7 +6,7 @@
 **Files touched (R1 closure):** `src/arena_to_mir.rs`, `src/semantic_arena.rs`, `src/mir_to_ir.rs`,
 `src/main.rs`, `src/lib.rs`, `src/type_inference/constraint_solver.rs`, `src/type_inference/constraint_gen.rs`,
 `tests/e19_option_result_contract.rs` (harness remains green), `build.rs`, `.cargo/config.toml`,
-root capstone fixtures `capstone_some.sh`, `capstone_result_success.sh`, `capstone_none.sh`, `capstone_result_fail.sh`.
+root capstone fixtures `capstone_some.sh`, `capstone_result_success.sh`, `capstone_none.sh`, `capstone_result_fail.sh` (deleted in cleanup commit e25a6a0c; historical root fixtures).
 
 ---
 
@@ -185,10 +185,10 @@ LLVM IR → llc 18.1.0 → GNU-link → run) with **byte-exact** stdout, and the
 
 | Capstone | Program | Exe stdout (bytes) | Exit |
 |----------|---------|--------------------|------|
-| 1  بعض(30) | `capstone_some.sh` | `30` (51 48 13 10) | 0/0 |
-| 2  لا_شيء   | `capstone_none.sh` | `-2` (45 50 13 10) | 0/0 |
-| 3  نجاح(100/4) | `capstone_result_success.sh` | `25` (50 53 13 10) | 0/0 |
-| 4  فشل(1,0)  | `capstone_result_fail.sh` | `-4` (45 52 13 10) | 0/0 |
+| 1  بعض(30) | `capstone_some.sh` (deleted in cleanup e25a6a0c) | `30` (51 48 13 10) | 0/0 |
+| 2  لا_شيء   | `capstone_none.sh` (deleted in cleanup e25a6a0c) | `-2` (45 50 13 10) | 0/0 |
+| 3  نجاح(100/4) | `capstone_result_success.sh` (deleted in cleanup e25a6a0c) | `25` (50 53 13 10) | 0/0 |
+| 4  فشل(1,0)  | `capstone_result_fail.sh` (deleted in cleanup e25a6a0c) | `-4` (45 52 13 10) | 0/0 |
 | 5  full gate | `e19_06 CAPSTONE_PROGRAM` | `30 -2 25 -4` | 0/0 |
 
 Forbidden-arm values `-1`/`-3` never appear. Suite results: e19 **9/9**;

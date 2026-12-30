@@ -231,7 +231,7 @@ Two pre-existing classes, both in the AST type checker (not the arena/MIR path):
 - `طابق` pattern binders (`عمر`, `ناتج`) are never bound in the AST scope table.
 
 Consequence: the four root fixtures `capstone_some.sh`, `capstone_none.sh`,
-`capstone_result_success.sh`, `capstone_result_fail.sh` **do not compile** today, and
+`capstone_result_success.sh`, `capstone_result_fail.sh` (deleted in cleanup commit e25a6a0c) **do not compile** today, and
 the driver has no executable-emission flag (it always writes `output.exe` into the CWD
 and ignores `-o`). R1's "capstone suite 4/4 exact via driver" is retracted.
 

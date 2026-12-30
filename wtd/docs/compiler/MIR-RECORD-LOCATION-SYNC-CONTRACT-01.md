@@ -494,7 +494,7 @@ $exe='A:\opencode_tmp\shahin_t2\debug\shahin.exe'
 | T4 | unregistered instruction (Direction A) | unit test: borrow instruction with no record (cf. `ownership_gate.rs:3974`) | obligation failure; never `Accept` |
 | T5 | DCE shift at unit level | unit test reproducing §2.1 (dead `Assign` before a `borrow`) | record follows the instruction; emit/miss balance restored |
 | T6 | legitimate whole-block removal | existing tests `ownership_gate.rs:5850-5891`, `pass_manager/pipeline.rs:229-308` | still pass unchanged |
-| T7 | corpus differential | `C:\Users\user\AppData\Local\Temp\opencode\corpus_sweep.ps1` (env `SWEEP_EXE`, `SWEEP_CSV`) vs. Rev-00 baseline | **exactly** `array_borrow` `Reject→Accept`; **zero** `Accept→Reject`; all else identical |
+| T7 | corpus differential | `C:\Users\user\AppData\Local\Temp\opencode\corpus_sweep.ps1` (deleted in cleanup commit e25a6a0c; env `SWEEP_EXE`, `SWEEP_CSV`) vs. Rev-00 baseline | **exactly** `array_borrow` `Reject→Accept`; **zero** `Accept→Reject`; all else identical |
 | T8 | lib suite unchanged | `cargo test --lib` in `A:\wtd\wtd` | identical to baseline (`1699 passed / 29 failed / 7 ignored`) |
 | T9 | determinism | `& $exe --determinism <file>` (repeat) | byte-identical across runs |
 | T10 | no scaffolding | `Select-String -Path src\*.rs -Pattern 'SHAHIN_LEGACY|legacy_block_cleanup'` | empty |
