@@ -442,7 +442,7 @@ fn e30003_rejected_programs_never_gate_accept() {
 
 #[test]
 fn ownership_fail_closed_small() {
-    let iters = 1000usize;
+    let iters = 5000usize;
     let mut rng = SimpleRng::new(0xC0FFEE);
     let mut ice_count = 0usize;
     let mut accepted_wrong = 0usize;

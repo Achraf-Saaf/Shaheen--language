@@ -122,7 +122,7 @@ Extend `gen_stmt`/`gen_expr` in `quality_million_fuzz.rs` with:
 ## 6. First small fuzz target (implemented 2026-12-30)
 
 - Name: `ownership_fail_closed_small` (integration test).
-- Iterations: 1,000 (small, fast, runs in CI).
+- Iterations: 5,000 (raised from 1,000 on 2026-12-30; seed 0xC0FFEE).
 - Seed: fixed (e.g. 0xC0FFEE) for reproducibility.
 - Stage: full pipeline through gate (`--dump-gate-report`).
 - Assertions:
@@ -140,7 +140,7 @@ Extend `gen_stmt`/`gen_expr` in `quality_million_fuzz.rs` with:
 | 1 | Adversarial corpus covering all OGA obligations | Done | `ownership_adversarial_fuzz_p0_2.rs` has UAM, MOVE, BORROW/DEREF-STORE, DROP (`crafted_drop_owned_local_gate_verdict`), DBLFREE (`crafted_double_free_gate_verdict`), NLL (`crafted_nll_shared_borrow_gate_verdict`), and borrow conflict (`crafted_borrow_conflict_gate_verdict`) |
 | 2 | Fuzz generator extended with ownership constructs | Done | `gen_program`/`gen_stmt`/`gen_expr` in `ownership_adversarial_fuzz_p0_2.rs` |
 | 3 | Oracle for AcceptedWrong defined | Done | Accept while front-end emitted `errorE30003` (run with `--force`) |
-| 4 | Harness runs with zero ICE | Done | `tests/ownership_adversarial_fuzz_p0_2.rs::ownership_fail_closed_small` (1000 iters, 0 ICE) |
+| 4 | Harness runs with zero ICE | Done | `tests/ownership_adversarial_fuzz_p0_2.rs::ownership_fail_closed_small` (5000 iters, 0 ICE) |
 | 5 | Harness runs with zero AcceptedWrong | Done | same harness (0 AcceptedWrong by E30003 oracle; `e30003_rejected_programs_never_gate_accept` checks 3 cases) |
 | 6 | Results recorded in docs | Done | `ADVERSARIAL-FUZZING-OWNERSHIP-P0-2.md` §8 (2026-12-30) |
 
@@ -151,12 +151,13 @@ Extend `gen_stmt`/`gen_expr` in `quality_million_fuzz.rs` with:
   asserting a gate-level verdict): `crafted_borrow_conflict_gate_verdict`,
   `crafted_drop_owned_local_gate_verdict`, `crafted_double_free_gate_verdict`,
   `crafted_nll_shared_borrow_gate_verdict`.
-- `ownership_fail_closed_small` (first small fuzz target): 1,000 iters, seed
-  0xC0FFEE, **0 ICE, 0 AcceptedWrong** (E30003 oracle). Latest rerun 2026-12-30:
-  `ownership_fail_closed_small: iters=1000 ice=0 accepted_wrong=0`, 38.92 s;
-  9/9 harness tests pass. `e30003_rejected_programs_never_gate_accept` verifies
-  3 E30003 cases (non-vacuous: asserts `errorE30003` present, then no gate
-  Accept).
+- `ownership_fail_closed_small`: 5,000 iters, seed 0xC0FFEE, **0 ICE,
+  0 AcceptedWrong** (E30003 oracle). Run 2026-12-30:
+  `ownership_fail_closed_small: iters=5000 ice=0 accepted_wrong=0`, 376.56 s.
+  No new findings. (Earlier 1,000-iter run: `iters=1000 ice=0
+  accepted_wrong=0`, 38.92 s.) 13/13 harness tests pass.
+  `e30003_rejected_programs_never_gate_accept` verifies 3 E30003 cases
+  (non-vacuous: asserts `errorE30003` present, then no gate Accept).
   (Earlier 300-iter run: `fuzz_ownership_fail_closed_small: iters=300 ice=0
   accepted_wrong=0`.)
 - Crafted cases (illegal must not be Accepted): UAM straight-line, folded
