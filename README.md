@@ -21,28 +21,24 @@ The following is an existing source example from [examples/e01_hello_stdlib.sha]
 }
 ```
 
-This snippet illustrates the language's Arabic-native declarations and standard-library calls. It is not a claim that every language feature or platform is production-ready; use the compiler tests and the current support notes below for evidence.
+This is an illustrative example, not a claim that every language feature is production-ready.
 
-## Repository scope
-
-This repository contains the language and compiler project:
+## Repository map
 
 - `src/` — Rust compiler implementation.
-- `compiler/` — self-hosting compiler sources and implementation assets.
+- `compiler/` — self-hosting compiler sources.
 - `tests/` — compiler, language, regression, and verification tests.
-- `spec/` and root specifications — language and compiler contracts.
+- `spec/` — normative language and compiler contracts.
 - `docs/` — architecture, engineering records, verification evidence, and design decisions.
 - `examples/` — Shahin source examples.
 - `tools/` — development and verification tools.
 - `fuzz/` — fuzzing assets.
 
-The website and unrelated site/deployment files are maintained separately.
+Start with the **[documentation hub](docs/README.md)**. The technical documents previously scattered across the repository root are being consolidated under [docs/reference/](docs/reference/).
 
 ## Platform and build support
 
-**The currently documented and CI-verified native development environment is Windows x64.** The repository's current CI workflow runs on `windows-latest` and installs the Windows MSVC LLVM toolchain plus w64devkit.
-
-This does **not** establish that Shahin is inherently Windows-only. It means Linux and macOS are not currently advertised as supported, CI-verified development platforms by this workflow. Treat them as unverified until dedicated build instructions and passing CI jobs are published.
+The CI workflow currently exercises Windows x64 and Linux POSIX paths. A successful individual job is not, by itself, a release qualification: check the result for the exact commit you intend to use. macOS is not currently verified by the repository's CI.
 
 ### Windows x64 prerequisites
 
@@ -51,7 +47,7 @@ This does **not** establish that Shahin is inherently Windows-only. It means Lin
 - LLVM 18.1.x toolchain.
 - The w64devkit GCC runtime toolchain used by the native build.
 
-From the repository root, prepare the toolchain and run the checks:
+From the repository root:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass
@@ -60,9 +56,9 @@ cargo check --locked --all-targets
 cargo test --locked --all --no-fail-fast
 ```
 
-If the toolchains are installed outside the workspace, set `SHAHIN_LLVM_PREFIX` and `SHAHIN_W64DEVKIT` to their respective roots before running `setup_env.ps1`. Each root must contain the expected `bin` and `lib` directories.
+If the toolchains are installed outside the workspace, set `SHAHIN_LLVM_PREFIX` and `SHAHIN_W64DEVKIT` to their respective roots before running `setup_env.ps1`.
 
-Some integration and native-toolchain checks require additional platform tools. A successful `cargo check` alone is not a compiler release certification.
+A successful `cargo check` alone is not compiler release certification.
 
 ## Engineering principles
 
@@ -73,18 +69,16 @@ Some integration and native-toolchain checks require additional platform tools. 
 5. Explicit review for changes affecting ownership, memory safety, ABI, or compiler trust boundaries.
 6. Clear separation between implemented behavior, tested behavior, and design intent.
 
-## Project status and evidence
+## Project status
 
-A passing test suite is evidence only for the tests that ran; it is not, by itself, proof that the language or compiler is production-ready.
-
-See `docs/`, `spec/`, `COMPILER_THREAT_MODEL.md`, `SECURITY_MODEL.md`, and `FORMAL_STABILITY_POLICY.md` for the engineering record. Consult CI results for the exact commit being evaluated rather than treating historical green runs as current evidence.
+The compiler is experimental. A passing test suite is evidence only for the tests that ran; it is not, by itself, proof that the language or compiler is production-ready. See the [security policy](SECURITY.md), [formal specifications](spec/README.md), and [documentation hub](docs/README.md).
 
 ## Naming
 
-- Product and language name: **Shahin** (شاهين).
+- Product and language: **Shahin** (شاهين).
 - Rust crate and compiler executable: `shahin`.
 - Shahin source-file extension used by examples: `.sha`.
-- The current GitHub repository slug, `Shaheen--language`, is a legacy spelling and is not the canonical product spelling. Repository-URL migration is tracked separately so that links and existing clones are not silently broken.
+- Current repository slug: `Shaheen-language`. The product name remains Shahin.
 
 ## Publishing development changes
 

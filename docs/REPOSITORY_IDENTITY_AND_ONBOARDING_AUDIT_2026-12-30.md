@@ -8,7 +8,7 @@ This is a repository-level audit snapshot, not a compiler certification. It reco
 
 Two public repositories are currently visible under the same owner:
 
-- `Achraf-Saaf/Shaheen--language` — approximately 13.5 MB; contains the Rust compiler, self-hosting sources, tests, specifications, documentation, examples, fuzz assets, and build tooling. Its default branch is `main`.
+- `Achraf-Saaf/Shaheen-language` — approximately 13.5 MB; contains the Rust compiler, self-hosting sources, tests, specifications, documentation, examples, fuzz assets, and build tooling. Its default branch is `main`.
 - `Achraf-Saaf/shahin-language` — approximately 70 KB; its README says “Official website for the Shahin programming language” and its root contains an Astro site structure (`astro.config.mjs`, `package.json`, `src/`, `public/`).
 
 The language/compiler source is therefore not currently located in the repository whose slug most closely matches the canonical product name. This contradicts a language-only repository presentation and creates ambiguity for contributors, automation, and external agents.
@@ -22,7 +22,7 @@ Observed naming:
 - Product/language: Shahin (شاهين).
 - Rust crate and executable: `shahin`.
 - Language examples use the `.sha` extension.
-- Current compiler repository slug: `Shaheen--language`.
+- Current compiler repository slug: `Shaheen-language`.
 - Root `shahin.toml` currently contains placeholder-looking package metadata (`name = "test"`, dependency `dep1 = "1.0.0"`).
 
 The README now distinguishes the product name from the legacy repository slug. The `shahin.toml` file must not be renamed or deleted until its consumers and intended role are traced through source, tests, examples, and tooling.
@@ -71,11 +71,11 @@ Absolute claims such as “no undefined behavior” must be scoped to the langua
 
 ## Evidence snapshot
 
-- Compiler repository: https://github.com/Achraf-Saaf/Shaheen--language
+- Compiler repository: https://github.com/Achraf-Saaf/Shaheen-language
 - Current name-matching repository: https://github.com/Achraf-Saaf/shahin-language
-- Compiler README: https://github.com/Achraf-Saaf/Shaheen--language/blob/main/README.md
-- Existing example: https://github.com/Achraf-Saaf/Shaheen--language/blob/main/examples/e01_hello_stdlib.sha
-- CI workflow: https://github.com/Achraf-Saaf/Shaheen--language/blob/main/.github/workflows/shahin-ci.yml
-- Placeholder-looking root config: https://github.com/Achraf-Saaf/Shaheen--language/blob/main/shahin.toml
+- Compiler README: https://github.com/Achraf-Saaf/Shaheen-language/blob/main/README.md
+- Existing example: https://github.com/Achraf-Saaf/Shaheen-language/blob/main/examples/e01_hello_stdlib.sha
+- CI workflow: https://github.com/Achraf-Saaf/Shaheen-language/blob/main/.github/workflows/shahin-ci.yml
+- Placeholder-looking root config: https://github.com/Achraf-Saaf/Shaheen-language/blob/main/shahin.toml
 
 **Boundary:** no compiler source, ownership logic, code generation, build scripts, configuration files, repository deletion, or default-branch history was changed by this audit.
