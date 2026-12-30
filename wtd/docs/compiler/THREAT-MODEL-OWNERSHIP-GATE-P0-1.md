@@ -9,8 +9,8 @@ stays `Open` until every checklist item below is closed with evidence.
 
 In scope:
 - The two MIR-producing routes and how each feeds the ownership gate:
-  - Arena route (shipping path; `sema_arena`, `arena_to_mir`).
-  - Legacy route (`sema`, `ast_to_mir`).
+  - Arena route (shipping path; `sema`, `arena_to_mir`).
+  - Legacy route (`sema_arena`, `ast_to_mir`).
 - `OwnershipForward::evaluate` in `src/ownership_gate.rs` and its `OwnershipInput`.
 - The canonical provenance tables (`CanonicalBorrowTable`, `CanonicalMoveTable`)
   and the `materialized` flag.
@@ -198,10 +198,10 @@ Findings:
   `materialize_move_facts_ast`, which sets `move_facts_materialized = ok`
   (`true` on success; `false` only if materialization fails ⇒ `Unavailable`).
   Both routes are dynamic. §2 and T4 were corrected.
-- **F-2 (stale variable names, corrected).** §2 named the arena route's local
-  `sema_arena` and the legacy route's local `sema`. In code the arena route
-  (inside `if use_arena`) uses local `sema` (arena `SemanticArena`), and the
-  legacy Path B block uses local `sema_arena`. §2 was corrected.
+- **F-2 (stale variable names, corrected).** §1 Scope named the arena route's
+  local `sema_arena` and the legacy route's local `sema`. In code the arena
+  route (inside `if use_arena`) uses local `sema` (arena `SemanticArena`), and
+  the legacy Path B block uses local `sema_arena`. §1 Scope was corrected.
 - **F-3 (still open).** T8's whole-local sweep no-op exemption has no dedicated
   test yet. Evidence is still missing for that sub-case.
 - **F-4 (closed).** The project owner (user) reviewed this document and
