@@ -2673,7 +2673,21 @@ fn real_main() {
                 }),
             };
             let gate = OwnershipForward::new(input);
-            let report = gate.evaluate(&mir_functions);
+            let mut report = gate.evaluate(&mir_functions);
+            // Fail-closed: if the front-end already rejected the program with an
+            // ownership diagnostic (E30001/E30002/E30003), the gate must not
+            // Accept it, even under --force. Override a vacuous Accept.
+            let fe_ownership_error = sema.diagnostics.iter().any(|d| {
+                matches!(
+                    d.code,
+                    Some(crate::diagnostic::error_codes::OWN_CANNOT_MOVE)
+                        | Some(crate::diagnostic::error_codes::OWN_CANNOT_BORROW)
+                        | Some(crate::diagnostic::error_codes::OWN_USE_AFTER_MOVE)
+                )
+            });
+            if fe_ownership_error && report.verdict == GateVerdict::Accept {
+                report.verdict = GateVerdict::Reject;
+            }
             if dump_array_evidence_census {
                 eprint!("{}", ownership_gate::array_evidence_census(&mir_functions));
             }
@@ -3412,7 +3426,19 @@ fn real_main() {
             }),
         };
         let gate = OwnershipForward::new(input);
-        let report = gate.evaluate(&mir_functions);
+        let mut report = gate.evaluate(&mir_functions);
+        // Fail-closed: if the front-end already rejected the program with an
+        // ownership diagnostic (E30001/E30002/E30003), the gate must not
+        // Accept it, even under --force. Override a vacuous Accept.
+        let fe_ownership_error = session.diagnostics.diagnostics().iter().any(|d| {
+            d.code == crate::diagnostic::error_codes::OWN_CANNOT_MOVE
+                || d.code == crate::diagnostic::error_codes::OWN_CANNOT_BORROW
+                || d.code == crate::diagnostic::error_codes::OWN_USE_AFTER_MOVE
+        });
+        if fe_ownership_error && report.verdict == GateVerdict::Accept {
+            report.verdict = GateVerdict::Reject;
+        }
+
         if dump_array_evidence_census {
             eprint!("{}", ownership_gate::array_evidence_census(&mir_functions));
         }

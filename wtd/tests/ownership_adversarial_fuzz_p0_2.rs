@@ -545,9 +545,8 @@ fn ownership_fail_closed_small() {
         }
         // A program with an undefined name (`errorE20001`) is a name-resolution
         // error, not an ownership-illegal program. The legacy front end also
-        // emits a companion E30001 ("cannot move") for the unresolved symbol,
-        // and the gate correctly sees no move facts. Exclude it from the
-        // AcceptedWrong oracle and count it separately.
+        // emits a companion E30001 ("cannot move") for the unresolved symbol.
+        // With the gate fix these are now Rejected, but keep counting them.
         if front_end_rejected_ownership(&out) && out.contains("errorE20001") {
             undefined_companion += 1;
             continue;
@@ -555,9 +554,7 @@ fn ownership_fail_closed_small() {
         // AcceptedWrong: the front end rejected the program with an ownership
         // diagnostic code (E30001/E30002/E30003), yet the gate (run with
         // --force) reports Accept.
-        if front_end_rejected_ownership(&out)
-            && out.contains("[GATE-REPORT] verdict=")
-            && out.contains(ACCEPT) {
+        if front_end_rejected_ownership(&out) && out.contains("[GATE-REPORT] verdict=") && out.contains(ACCEPT) {
             accepted_wrong += 1;
             if first.is_none() {
                 first = Some(("AcceptedWrong".into(), format!(
