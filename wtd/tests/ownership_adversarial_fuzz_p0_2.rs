@@ -474,8 +474,8 @@ fn e30003_rejected_programs_never_gate_accept() {
             "{label}: the front-end move checker must reject with errorE30003:\n{out}"
         );
         assert!(
-            front_end_rejected_ownership(&out),
-            "{label}: non-vacuity -- the oracle must see the ownership rejection:\n{out}"
+            out.contains("[GATE-REPORT] verdict="),
+            "{label}: the program must reach the gate with --force (non-vacuous):\n{out}"
         );
         assert!(
             !out.contains(ACCEPT),
@@ -494,6 +494,7 @@ fn ownership_fail_closed_small() {
     let mut accepted_wrong = 0usize;
     let mut undefined_companion = 0usize;
     let mut e30003_seen = 0usize;
+    let mut gate_report_seen = 0usize;
     let mut first: Option<(String, String)> = None;
 
     for _ in 0..iters {
@@ -509,6 +510,9 @@ fn ownership_fail_closed_small() {
         if out.contains("errorE30003") {
             e30003_seen += 1;
         }
+        if out.contains("[GATE-REPORT] verdict=") {
+            gate_report_seen += 1;
+        }
         // A program with an undefined name (`errorE20001`) is a name-resolution
         // error, not an ownership-illegal program. The legacy front end also
         // emits a companion E30001 ("cannot move") for the unresolved symbol,
@@ -521,7 +525,9 @@ fn ownership_fail_closed_small() {
         // AcceptedWrong: the front end rejected the program with an ownership
         // diagnostic code (E30001/E30002/E30003), yet the gate (run with
         // --force) reports Accept.
-        if front_end_rejected_ownership(&out) && out.contains(ACCEPT) {
+        if front_end_rejected_ownership(&out)
+            && out.contains("[GATE-REPORT] verdict=")
+            && out.contains(ACCEPT) {
             accepted_wrong += 1;
             if first.is_none() {
                 first = Some(("AcceptedWrong".into(), format!(
@@ -535,12 +541,16 @@ fn ownership_fail_closed_small() {
         eprintln!("\n⛔ FIRST {}:\n{}", kind, prog);
     }
     eprintln!(
-        "ownership_fail_closed_small: iters={} ice={} accepted_wrong={} e30003_seen={} undefined_companion={}",
-        iters, ice_count, accepted_wrong, e30003_seen, undefined_companion
+        "ownership_fail_closed_small: iters={} ice={} accepted_wrong={} e30003_seen={} undefined_companion={} gate_report_seen={}",
+        iters, ice_count, accepted_wrong, e30003_seen, undefined_companion, gate_report_seen
     );
     assert!(
         e30003_seen > 0,
         "generator must produce programs that trigger front-end E30003 (non-vacuous)"
+    );
+    assert!(
+        gate_report_seen > 0,
+        "fuzz must reach the gate with --force at least once (non-vacuous)"
     );
     assert_eq!(ice_count, 0, "ICE detected in ownership fuzz");
     assert_eq!(accepted_wrong, 0, "AcceptedWrong detected in ownership fuzz");
