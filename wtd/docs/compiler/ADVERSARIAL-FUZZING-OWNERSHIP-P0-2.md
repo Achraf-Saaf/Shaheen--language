@@ -142,8 +142,10 @@ Extend `gen_stmt`/`gen_expr` in `quality_million_fuzz.rs` with:
 ## 8. Results (2026-12-30)
 
 - Harness: `tests/ownership_adversarial_fuzz_p0_2.rs` (8 tests, all pass).
-- `fuzz_ownership_fail_closed_small`: 300 iters, seed 0xC0FFEE, 0 ICE, 0
-  AcceptedWrong (by [GATE-DIAG] oracle).
+- `fuzz_ownership_fail_closed_small`: 300 iters, seed 0xC0FFEE, **0 ICE,
+  0 AcceptedWrong** (by [GATE-DIAG] oracle). Run 2026-12-30 on HEAD `eddde53b`:
+  `fuzz_ownership_fail_closed_small: iters=300 ice=0 accepted_wrong=0`, 8/8
+  harness tests pass.
 - Crafted cases (illegal must not be Accepted): UAM straight-line, folded
   spelling, loop-carried; double move; shared-ref store; field store through
   shared-ref. Legal: move+reinit (no ICE).
