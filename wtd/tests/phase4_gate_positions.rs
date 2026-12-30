@@ -123,6 +123,7 @@ fn gate_input(sema: &SemanticArena, spans: Option<shahin::intern::SpanTable>) ->
             move_fact_ids: sema.move_fact_ids.clone(),
             materialized: sema.move_facts_materialized,
         }),
+        front_end_ownership_error: false,
     }
 }
 

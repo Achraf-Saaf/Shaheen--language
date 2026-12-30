@@ -108,6 +108,7 @@ fn verdict(sema: &SemanticArena, mir: &[MirFunction]) -> GateVerdict {
             move_fact_ids: sema.move_fact_ids.clone(),
             materialized: sema.move_facts_materialized,
         }),
+        front_end_ownership_error: false,
     };
     OwnershipForward::new(input).evaluate(mir).verdict
 }

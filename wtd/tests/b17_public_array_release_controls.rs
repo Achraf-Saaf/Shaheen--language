@@ -283,7 +283,8 @@ fn gate_input() -> OwnershipInput {
             materialized: true,
             ..Default::default()
         }),
-    }
+    },
+        front_end_ownership_error: false,
 }
 
 fn element_obligation(report: &GateReport) -> &shahin::ownership_gate::ObligationVerdict {

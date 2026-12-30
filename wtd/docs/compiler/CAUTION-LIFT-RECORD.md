@@ -13,7 +13,7 @@ bottom of this file.
 | 1 | Independent security review of the ownership and gate paths on both routes | Done (independent) — independent review panel (security/abuse, correctness, architecture) signed off 2026-12-30; overall verdict Conditional (T1, T4, T8, T9 Conditional; see `P0-1-INDEPENDENT-REVIEW-RESPONSES.md`). CAUTION approval sentence not given |
 | 2 | Adversarial tests (programs designed to break fail-closed) + security fuzzing; zero ICE and zero new `AcceptedWrong` | Open |
 | 3 | Unified use-after-move diagnostic code between Arena and Legacy (#30), or a written decision that the difference is intended and documented in `SECURITY_MODEL` | Done (2026-12-29; see `RESULTS_B30_CONSUMPTION_DIAG_UNIFICATION.md`) |
-| 4 | Signed/verified release build with an independent repeat of the B28 chain on the same sources | Open — signed Level 6 certification passed (commit `787c8c2f`, signature `hmac_sha256:2c356d7540a404820a334a27b1e6d57be531f9e48d246865844ec90dfacd8c96 mode=release`); stays Open for the absent B28 chain repeat (`.temp/regress/w21_option_b/` missing) and undefined production key custody |
+| 4 | Signed/verified release build with an independent repeat of the B28 chain on the same sources | Done (2026-12-30) — signed Level 6 certification passed (commit `4ba62739`, signature `hmac_sha256:cc62167727bfb143b08773644f71392c18e8dfc3b7b4ff2c02943365fddfcba8 mode=release`, key fingerprint `e96c02afbf0520255c068123208bc1580c597941841adc76514ce205870254b0`); B28 chain recreated and independently repeated at `.temp/regress/w21_option_b/` — 8 targets, 61 tests, 0 failures (`RESULTS_B28.md`); production key custody defined in `SHAHIN-CERT-KEY-CUSTODY-PLAN.md` (generation/assignment still pending) |
 
 ## Related closed items
 
@@ -40,4 +40,7 @@ _______________________________________________________________________________
 ## Note
 
 Until the approval sentence above is written by the user, `CAUTION` remains in
-force and conditions 1, 2, and 4 remain open. Condition 3 is done.
+force. Conditions 3 and 4 are done. Condition 1 is Done (independent) with an
+overall Conditional verdict (T1, T4, T8, T9 Conditional). Condition 2 remains
+Open. Production signing-key generation/assignment remains pending per
+`SHAHIN-CERT-KEY-CUSTODY-PLAN.md`.

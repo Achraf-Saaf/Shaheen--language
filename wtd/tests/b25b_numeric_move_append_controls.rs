@@ -3133,6 +3133,7 @@ fn synthetic_move_obligation(
         canonical: Some(CanonicalBorrowTable::default()),
 
         canonical_move: Some(canonical_move),
+        front_end_ownership_error: false,
 
     };
 

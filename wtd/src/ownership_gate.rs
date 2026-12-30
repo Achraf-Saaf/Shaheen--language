@@ -21201,6 +21201,7 @@ mod tests {
     fn hand_input_with_borrow(borrow_table: CanonicalBorrowTable) -> OwnershipInput {
         OwnershipInput {
             canonical: Some(borrow_table),
+            front_end_ownership_error: false,
             ..hand_input(CanonicalMoveTable::default(), TypePropertyMap::new())
         }
     }

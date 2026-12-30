@@ -492,7 +492,8 @@ fn b22_gate_input() -> OwnershipInput {
             materialized: true,
             ..Default::default()
         }),
-    }
+    },
+        front_end_ownership_error: false,
 }
 
 #[test]

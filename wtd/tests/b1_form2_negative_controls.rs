@@ -152,7 +152,8 @@ fn input() -> OwnershipInput {
             materialized: true,
             ..Default::default()
         }),
-    }
+    },
+        front_end_ownership_error: false,
 }
 
 fn evaluate(mir: &MirFunction) -> GateReport {

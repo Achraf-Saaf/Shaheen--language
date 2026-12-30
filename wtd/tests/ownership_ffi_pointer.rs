@@ -118,6 +118,7 @@ fn gate_report(source: &str) -> shahin::ownership_gate::GateReport {
             move_fact_ids: sema.move_fact_ids.clone(),
             materialized: sema.move_facts_materialized,
         }),
+        front_end_ownership_error: false,
     };
     shahin::ownership_gate::OwnershipForward::new(input).evaluate(&mir)
 }
@@ -696,6 +697,7 @@ fn explicit_double_release_is_rejected_by_the_gate() {
         spans: None,
         canonical: Some(shahin::ownership_gate::CanonicalBorrowTable::default()),
         canonical_move: Some(shahin::ownership_gate::CanonicalMoveTable::default()),
+        front_end_ownership_error: false,
     };
     let report = shahin::ownership_gate::OwnershipForward::new(input).evaluate(&mir);
 
@@ -852,6 +854,7 @@ fn a_second_release_through_a_pre_release_alias_is_rejected() {
         spans: None,
         canonical: Some(shahin::ownership_gate::CanonicalBorrowTable::default()),
         canonical_move: Some(shahin::ownership_gate::CanonicalMoveTable::default()),
+        front_end_ownership_error: false,
     };
     let report = shahin::ownership_gate::OwnershipForward::new(input).evaluate(&mir);
 
@@ -899,6 +902,7 @@ fn per_iteration_allocation_and_release_in_a_loop_is_judged_clean() {
         spans: None,
         canonical: Some(shahin::ownership_gate::CanonicalBorrowTable::default()),
         canonical_move: Some(shahin::ownership_gate::CanonicalMoveTable::default()),
+        front_end_ownership_error: false,
     };
     let report = shahin::ownership_gate::OwnershipForward::new(input).evaluate(&mir);
 
@@ -933,6 +937,7 @@ fn release_then_reassign_then_release_is_accepted_by_the_gate() {
         spans: None,
         canonical: Some(shahin::ownership_gate::CanonicalBorrowTable::default()),
         canonical_move: Some(shahin::ownership_gate::CanonicalMoveTable::default()),
+        front_end_ownership_error: false,
     };
     let report = shahin::ownership_gate::OwnershipForward::new(input).evaluate(&mir);
 
@@ -979,6 +984,7 @@ fn dereference_after_release_is_rejected_as_release_u1() {
         spans: None,
         canonical: Some(shahin::ownership_gate::CanonicalBorrowTable::default()),
         canonical_move: Some(shahin::ownership_gate::CanonicalMoveTable::default()),
+        front_end_ownership_error: false,
     };
     let report = shahin::ownership_gate::OwnershipForward::new(input).evaluate(&mir);
 
@@ -1025,6 +1031,7 @@ fn dereference_before_release_is_accepted_by_the_gate() {
         spans: None,
         canonical: Some(shahin::ownership_gate::CanonicalBorrowTable::default()),
         canonical_move: Some(shahin::ownership_gate::CanonicalMoveTable::default()),
+        front_end_ownership_error: false,
     };
     let report = shahin::ownership_gate::OwnershipForward::new(input).evaluate(&mir);
 
@@ -1063,6 +1070,7 @@ fn untyped_pointer_read_before_release_is_not_a_missing_drop() {
         spans: None,
         canonical: Some(shahin::ownership_gate::CanonicalBorrowTable::default()),
         canonical_move: Some(shahin::ownership_gate::CanonicalMoveTable::default()),
+        front_end_ownership_error: false,
     };
     let report = shahin::ownership_gate::OwnershipForward::new(input).evaluate(&mir);
 

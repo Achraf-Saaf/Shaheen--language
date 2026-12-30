@@ -155,6 +155,7 @@ fn run(source: &str) -> Pipeline {
             move_fact_ids: sema.move_fact_ids.clone(),
             materialized: sema.move_facts_materialized,
         }),
+        front_end_ownership_error: false,
     };
     let report = OwnershipForward::new(input).evaluate(&fns);
     Pipeline {

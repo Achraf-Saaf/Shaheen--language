@@ -325,6 +325,7 @@ fn route(label: &str, source: &str) -> Option<Route> {
                 move_fact_ids: sema.move_fact_ids.clone(),
                 materialized: sema.move_facts_materialized,
             }),
+        front_end_ownership_error: false,
         };
         let report = OwnershipForward::new(input).evaluate(&mir_functions);
         (

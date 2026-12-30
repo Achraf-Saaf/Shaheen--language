@@ -112,6 +112,7 @@ fn gate(blocks: Vec<BasicBlock>, entry: usize) -> shahin::ownership_gate::GateRe
             materialized: true,
             ..Default::default()
         }),
+        front_end_ownership_error: false,
     };
     OwnershipForward::new(input).evaluate(&[f])
 }
@@ -288,6 +289,7 @@ fn entry_backedge_alloc_per_iteration_accepts() {
             materialized: true,
             ..Default::default()
         }),
+        front_end_ownership_error: false,
     };
     let r = OwnershipForward::new(input).evaluate(&[f]);
     assert_eq!(

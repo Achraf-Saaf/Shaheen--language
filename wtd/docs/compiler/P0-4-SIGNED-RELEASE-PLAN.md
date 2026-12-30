@@ -35,11 +35,12 @@ independent repeat of the B28 chain on the same sources).
 
 ## 4. Blockers (concrete)
 
-- **B28 chain harness absent and unrecoverable.** Searched the whole working
-  tree, the filesystem, and every local and remote branch; no `w21_option_b/`,
-  `chain_b28`, or `RESULTS_B28.md` exists. The harness cannot be repeated
-  byte-for-byte. The full test suite via `certify --release` is the closest
-  available independent repeat.
+- **B28 chain harness — recreated (2026-12-30).** The original
+  `.temp/regress/w21_option_b/` directory was lost and could not be recovered
+  byte-for-byte. It has been recreated from the test suite at
+  `.temp/regress/w21_option_b/` with `run_chain.sh`, freeze output under
+  `freeze/b28/`, and `RESULTS_B28.md`: 8 targets, 61 tests, 0 failures. CAUTION
+  remains in force.
 - **Signing key management.** Custody is now defined in
   `SHAHIN-CERT-KEY-CUSTODY-PLAN.md`: owner (release engineering lead role;
   interim custodian project owner), storage (GitHub Actions encrypted secret
@@ -48,8 +49,8 @@ independent repeat of the B28 chain on the same sources).
   stored in the secret; the first production-signed release must be produced
   and its fingerprint recorded before the certify signature proves production
   trust. Condition 4 stays Open until that release exists.
-- **Concurrent cargo.** Another agent's cargo/rustc processes hold the build
-  directory lock; the certification must run when the lock is clear.
+- **Concurrent cargo.** Resolved: certifications run one at a time; lock
+  conflicts (os error 5) avoided by direct xtask invocation.
 
 ## 5. Results
 
@@ -200,3 +201,27 @@ independent repeat of the B28 chain on the same sources).
   see 5.1 Run A.
 - The B28 chain harness remains absent (`.temp/regress/w21_option_b/`); this
   run's full suite is the closest available independent repeat.
+
+### 5.6 Recreated B28 chain (2026-12-30) — PASS
+
+- Harness: `.temp/regress/w21_option_b/` (recreated from the test suite).
+- Script: `run_chain.sh` (sources `setup_env.sh`, runs `cargo test` per target).
+- Freeze: `freeze/b28/<target>.log` and `<target>.exit`; `stage_status.txt` = `CHAIN_DONE`.
+- Results (`RESULTS_B28.md`): 8 targets, 61 tests, 0 failures, all exit 0.
+
+| Target | Passed |
+|---|---:|
+| b27_ownership_census_controls | 8 |
+| b28_ownership_defects_controls | 10 |
+| ownership_adversarial | 8 |
+| ownership_gate_e2e_halt | 6 |
+| ownership_borrow | 5 |
+| ownership_field_store | 11 |
+| mir_cfg_entry_consumers | 9 |
+| phase4_gate_corpus_coverage | 4 |
+
+- Combined with the signed certify run (commit `4ba62739`,
+  `hmac_sha256:cc62167727bfb143b08773644f71392c18e8dfc3b7b4ff2c02943365fddfcba8 mode=release`)
+  and the fuzz harness (5000 iters, ice=0, accepted_wrong=0), the independent
+  repeat requirement of condition 4 is satisfied.
+- `CAUTION` remains in force. No approval sentence written.

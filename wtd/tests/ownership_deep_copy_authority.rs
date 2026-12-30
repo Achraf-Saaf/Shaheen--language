@@ -118,6 +118,7 @@ fn gate_report_with(source: &str, optimize: bool) -> shahin::ownership_gate::Gat
             move_fact_ids: sema.move_fact_ids.clone(),
             materialized: sema.move_facts_materialized,
         }),
+        front_end_ownership_error: false,
     };
     shahin::ownership_gate::OwnershipForward::new(input).evaluate(&mir)
 }
