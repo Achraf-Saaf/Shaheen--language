@@ -95,6 +95,16 @@ independent repeat of the B28 chain on the same sources).
   Fix: invoke the built `target/debug/xtask.exe certify --release` directly
   instead of going through the `cargo run` alias.
 
+### 5.4 Rerun result (2026-12-30, direct xtask invocation) — PASS
+
+- Command: `SHAHIN_CERT_KEY=<local key> ./target/debug/xtask.exe certify --release`
+  (direct invocation, no outer cargo; environment via `setup_env.sh`).
+- Exit code: **0**. `Overall: PASS`, `Level 6 — Production Grade`.
+- Signature: `certs/CERTIFICATE.sig` =
+  `hmac_sha256:2534ddc65c6ff265b30719f2f79903f310c7c3f5400019351573aada48c5315f mode=release`.
+- Git commit in certificate: `1f77a43766fc3845baa324f0e73133745fc2a0e2`.
+- `CAUTION` remains in force.
+
 ### 5.3 Rerun result (2026-12-30, post gate-level fix) — PASS
 
 - Command: `SHAHIN_CERT_KEY=<local key> ./target/debug/xtask.exe certify --release`
