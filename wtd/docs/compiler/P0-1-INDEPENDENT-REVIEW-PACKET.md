@@ -18,6 +18,9 @@ independent reviewer signs off, item 12 stays `Open` and CAUTION is not lifted.
    boundaries, threat catalog T1–T16, checklist, residual risks.
 2. `docs/compiler/SECURITY-REVIEW-FINDINGS-P0-1.md` — security review findings.
 3. `docs/compiler/P0-4-SIGNED-RELEASE-PLAN.md` — signed release evidence.
+4. `docs/compiler/P0-1-INDEPENDENT-REVIEW-RESPONSES.md` — tracking document where
+   the independent reviewer records per-threat (T1–T16) and per-checklist (1–12)
+   responses and the sign-off block.
 
 ## 3. Code references (src/main.rs)
 
