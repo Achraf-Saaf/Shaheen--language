@@ -13,7 +13,7 @@ bottom of this file.
 | 1 | Independent security review of the ownership and gate paths on both routes | Open — threat-model review and second-reviewer sign-off recorded 2026-12-30 (`THREAT-MODEL-OWNERSHIP-GATE-P0-1.md` §7.6); CAUTION approval sentence not given |
 | 2 | Adversarial tests (programs designed to break fail-closed) + security fuzzing; zero ICE and zero new `AcceptedWrong` | Open |
 | 3 | Unified use-after-move diagnostic code between Arena and Legacy (#30), or a written decision that the difference is intended and documented in `SECURITY_MODEL` | Done (2026-12-29; see `RESULTS_B30_CONSUMPTION_DIAG_UNIFICATION.md`) |
-| 4 | Signed/verified release build with an independent repeat of the B28 chain on the same sources | Open |
+| 4 | Signed/verified release build with an independent repeat of the B28 chain on the same sources | Open — signed `cargo xtask certify --release` passed Level 6 at commit `787c8c2f` (signature `hmac_sha256:2c356d7540a404820a334a27b1e6d57be531f9e48d246865844ec90dfacd8c96 mode=release`); independent B28 chain repeat still missing because `.temp/regress/w21_option_b/` is absent |
 
 ## Related closed items
 
