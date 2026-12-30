@@ -582,3 +582,90 @@ fn ownership_fail_closed_small() {
     assert_eq!(ice_count, 0, "ICE detected in ownership fuzz");
     assert_eq!(accepted_wrong, 0, "AcceptedWrong detected in ownership fuzz");
 }
+
+/// Crafted witnesses from the 5000-iteration fuzz (undefined-companion cases that reach the gate).
+/// Each was an AcceptedWrong before the gate-level fix; now each must be Rejected.
+#[test]
+fn crafted_undef_companion_witnesses_rejected() {
+    let cases: &[&str] = &[
+        r##"دالة func0() {
+    أعد "أ";
+    متغير م = "أ";
+    إذا (27) {
+    إذا (س) {
+    متغير ع = ص;
+
+    }
+
+    }
+}
+دالة func1() {
+    متغير م = 68;
+    إذا ((33 < صحيح && م)) {
+    إذا ((س > س)) {
+    متغير م = "ب";
+
+    }
+
+    }
+}"##,
+        r##"دالة func0() {
+    إذا (90) {
+    متغير س = ص;
+
+    }
+    ص = ص;
+    إذا (21) {
+    س = ص;
+
+    }
+}
+دالة func1() {
+    أعد س;
+    متغير س = ("أ" == 20);
+}"##,
+        r##"دالة func0() {
+    متغير س = ص;
+    أعد 44;
+}
+دالة func1() {
+    متغير ص = س;
+    متغير ع = س;
+    اطبع(م);
+}"##,
+        r##"دالة func0() {
+    متغير س = 0;
+    م = م;
+    ص = م;
+}"##,
+        r##"دالة func0() {
+    متغير س = "أ";
+}
+دالة func1() {
+    ع = ع;
+    متغير م = ع;
+}"##,
+        r##"دالة func0() {
+    ع = ع;
+    ع = 77;
+    متغير س = ع;
+}"##,
+        r##"دالة func0() {
+    س = ع;
+    ص = "ب";
+    متغير س = ع;
+}"##,
+        r##"دالة func0() {
+    متغير ص = س;
+    متغير ع = س;
+    م = "ب";
+}"##,
+    ];
+    for (i, src) in cases.iter().enumerate() {
+        let out = run_gate(src, true);
+        assert!(out.contains("[GATE-REPORT] verdict="), "witness {}: did not reach gate:
+{}", i, out);
+        assert!(!out.contains(ACCEPT), "witness {}: gate must not Accept (AcceptedWrong):
+{}", i, out);
+    }
+}
