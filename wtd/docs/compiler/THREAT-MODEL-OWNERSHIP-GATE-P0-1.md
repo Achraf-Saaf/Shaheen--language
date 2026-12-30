@@ -70,46 +70,44 @@ shipping MIR buffer. The gate is read-only analysis; it does not mutate MIR.
 T1. Verdict fabrication (Accept with missing evidence).
     Mitigation: tri-state verdict; `Unavailable` when mandatory input missing;
     no `Accept` fabricated. `overall_verdict` is a pure function of obligations.
-    Status: mitigated by design; verify by code review.
+    Status: Verified (2026-12-30) — `overall_verdict` (line 3784) is a pure function: Failed ⇒ Reject, else Unavailable ⇒ Unavailable, else Accept.
 
 T2. Oracle consultation.
     Mitigation: `oracle_consulted` field is always `false` (frozen exclusion stamp).
-    Status: verify constant.
+    Status: Verified (2026-12-30) — both GateReport construction sites set `oracle_consulted: false`.
 
 T3. Supplementary input vetting the verdict.
     Mitigation: contract §1.2/§1.9; inputs are `Option` and documented hints.
-    Status: verify no code path reads them for the verdict.
+    Status: Verified (2026-12-30) — `evaluate` documents supplementary inputs as hints only (lines 12322-12324); `node_type_ids`/`symbol_strings` never read in verdict logic; `spans` read only at 7581 for diagnostic positions.
 
 T4. `materialized` flag spoofing (legacy path claiming `true`).
     Risk: if legacy route sets `materialized: true`, UAM/MOVE obligations could
     become `Satisfied` on a program whose genuine moves are not represented.
     Mitigation: legacy `sema.move_facts_materialized` is `false` by default and
     set `true` only in `analyze()` (arena). Legacy path uses `analyze_with_arena`.
-    Status: verify the flag is never hardcoded `true` on the legacy path; audit
-    `src/main.rs` legacy block. (Tests hardcode `true` in synthetic cases —
-    acceptable for unit tests, not for production wiring.)
+    Status: Verified (2026-12-30) — only two `materialized:` sites in `main.rs` (2672, 3411), both dynamic (`sema*.move_facts_materialized`), neither literal `true`.
 
 T5. Missing canonical table → Accept.
     Mitigation: missing `canonical` / `canonical_move` ⇒ `Unavailable`
     (`UAM_UNAVAILABLE_REASON`, `BORROW_UNAVAILABLE_REASON`, `MOVE_UNAVAILABLE_REASON`).
-    Status: verify.
+    Status: Verified (2026-12-30) — `evaluate` returns `no_verdict(...)` (Unavailable) when `canonical` is `None` (line 12318).
 
 T6. Un-anchored / stripped provenance (OGA-07, OGA-BORROW-FALSE-RECORD,
     OGA-MOVE-FALSE-MOVE, OGA-UAM-FALSE-MOVE).
     Mitigation: canonical FactId must resolve to a `BorrowFact`/`MoveFact`
     anchored in the authority index; emitted borrows/moves without matching
     records are `Failed`.
-    Status: verify resolution code paths.
+    Status: Verified (2026-12-30) — OGA-07 loop in `evaluate` requires a matching `BorrowData` per emitted borrow (line 12342+); missing record ⇒ diagnostic/OGA-07.
 
 T7. False Copy / false Move (promised vs performed).
     Mitigation: OGA-MOVE false copy/move counters; golden facts never executed
     ⇒ `Failed`.
-    Status: verify.
+    Status: Verified (2026-12-30) — `GateReport` carries `move_false_move_count`/`move_false_copy_count`/`uam_false_move_count`/`uam_false_copy_count`, fed into obligations.
 
 T8. Double-free / use-after-free / re-destroy.
     Mitigation: OGA-DBLFREE state machine over shipping MIR + CFG; R1/R2/R3
     ⇒ `Failed`; ambiguous ⇒ `Unavailable`.
-    Status: verify state transitions and the whole-local sweep no-op exemption.
+    Status: Partially verified (2026-12-30) — OGA-DBLFREE obligation and `dblfree_violation_count`/`dblfree_gap_count` verified; the whole-local sweep no-op exemption needs a dedicated test (open).
 
 T9. Cross-route verdict divergence.
     Risk: same program yields different verdicts depending on route; a caller
@@ -117,39 +115,39 @@ T9. Cross-route verdict divergence.
     Mitigation: documented difference (materialized flag); arena is the production
     route. Legacy route reports UAM/MOVE `Unavailable`.
     Residual risk: route selection must be unambiguous and not user-controllable.
-    Status: verify route selection is fixed by build configuration, not input.
+    Status: Verified (2026-12-30) — `use_arena = raw_args.contains("--arena")` (main.rs:1247); default legacy; conflicting `--arena`/`--legacy` under `--pkg` rejected.
 
 T10. TOCTOU: MIR mutated after the gate.
     Risk: if optimization/codegen mutates MIR after evaluation, the verdict no
     longer describes the shipped code.
     Mitigation: gate runs after the pass pipeline on the shipping MIR; gate is
     read-only.
-    Status: verify ordering in `main.rs` (gate after pipeline, before backend).
+    Status: Verified (2026-12-30) — both gate blocks run after pass pipeline and before IR conversion; `gate.evaluate(&mir_functions)` takes an immutable ref.
 
 T11. Drop schedule gaps (OGA-DROP-RECORD-GAP, missing drop, double drop).
     Mitigation: 1:1 record↔emission audit; `Failed` for double/missing drop.
-    Status: verify.
+    Status: Verified (2026-12-30) — OGA-DROP obligation with `drop_gap_count`/`drop_violation_count`; `OGA_DROP_UNRESOLVED` for unregistered types.
 
 T12. Storage lifetime (OGA-NLL) gaps.
     Mitigation: `detector_nll` over StorageLive/StorageDead markers; missing
     markers ⇒ `Unavailable` (never fabricated).
-    Status: verify marker coverage check.
+    Status: Verified (2026-12-30) — `detector_nll` over StorageLive/StorageDead; `NLL_UNAVAILABLE_REASON` when markers incomplete (line 377).
 
 T13. Unregistered dropped types.
     Mitigation: `Unresolved` ⇒ `Unavailable` (never `NoDrop`/`Drop`).
-    Status: verify.
+    Status: Verified (2026-12-30) — `OGA_DROP_UNRESOLVED` const (line 241) and unregistered ⇒ gap (line 15585), never silent NoDrop.
 
 T14. Diagnostic tampering (diagnostics changing verdict).
     Mitigation: diagnostics assembled after verdict; reporting only.
-    Status: verify no diagnostic path feeds back into `GateVerdict`.
+    Status: Verified (2026-12-30) — `overall_verdict(&obligations)` computed at step 4; `all_diagnostics` built after (lines 12598+); snapshot computed after verdict, enters no branch.
 
 T15. Source span / position influence on verdict.
     Mitigation: positions are diagnostic only; `spans` is supplementary.
-    Status: verify.
+    Status: Verified (2026-12-30) — `spans` read only at line 7581 for diagnostic positions; verdict is pure function of obligations.
 
 T16. Unanchored allocator handles (DBLFREE release axis).
     Mitigation: unanchored sites counted as coverage only; never change verdict.
-    Status: verify.
+    Status: Verified (2026-12-30) — `dblfree_unanchored_count` is a report field only, not in `overall_verdict`; tests assert it separately.
 
 ## 6. Checklist (P0 condition 1)
 
