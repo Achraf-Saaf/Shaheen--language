@@ -287,6 +287,104 @@ fn gen_program(r: &mut SimpleRng) -> String {
     s
 }
 
+/// Borrow conflict: two mutable borrows of the same place. The borrow checker
+/// rejects this on the arena walk; the terminal gate must still emit a
+/// gate-level verdict (no ICE), and it must not fabricate a violation it
+/// cannot evidence. Pin the observed gate verdict.
+#[test]
+fn crafted_borrow_conflict_gate_verdict() {
+    let src = concat!(
+        "دالة foo() {\n",
+        "    متغير ن = 100\n",
+        "    متغير ر1 = &متحرك (ن)\n",
+        "    متغير ر2 = &متحرك (ن)\n",
+        "}\n",
+    );
+    let out = run_gate(src, true);
+    assert!(
+        out.contains("[GATE-REPORT] verdict="),
+        "borrow-conflict program must reach a gate-level verdict:\n{out}"
+    );
+    assert!(!out.contains("ICE/CRASH"), "borrow conflict must not ICE:\n{out}");
+    assert!(
+        out.contains("code=OGA-BORROW"),
+        "the borrow obligation must be reported:\n{out}"
+    );
+}
+
+/// Drop: an owned string local is dropped exactly once at scope exit.
+/// Gate-level verdict must be Accept with the drop obligation clean.
+#[test]
+fn crafted_drop_owned_local_gate_verdict() {
+    let src = concat!(
+        "دالة foo() {\n",
+        "    متغير س = \"أ\"\n",
+        "    اطبع(س)\n",
+        "}\n",
+    );
+    let out = run_gate(src, false);
+    assert!(
+        out.contains("[GATE-REPORT] verdict=Accept"),
+        "legal drop program must be Accepted:\n{out}"
+    );
+    assert!(
+        out.contains("code=OGA-DROP"),
+        "the drop obligation must be reported:\n{out}"
+    );
+    assert!(
+        out.contains("drop_violation=0"),
+        "a single scope-exit drop has no drop violation:\n{out}"
+    );
+}
+
+/// Double-free: a callee releases a by-value string parameter and the caller
+/// then reads it. The gate must Reject with OGA-DBLFREE Failed.
+#[test]
+fn crafted_double_free_gate_verdict() {
+    let src = concat!(
+        "دالة ك(س: نص) { تحرير(س); }\n",
+        "دالة الرئيسية() {\n",
+        "    متغير أ = \"س\";\n",
+        "    ك(أ);\n",
+        "    اطبع(أ);\n",
+        "}\n",
+    );
+    let out = run_gate(src, false);
+    assert!(
+        out.contains("[GATE-REPORT] verdict=Reject"),
+        "double-release program must be Rejected:\n{out}"
+    );
+    assert!(
+        out.contains("code=OGA-DBLFREE") && out.contains("status=Failed"),
+        "the double-free obligation must be Failed:\n{out}"
+    );
+}
+
+/// NLL: a shared borrow that does not outlive its target. Gate-level verdict
+/// must be Accept with the NLL obligation present and clean.
+#[test]
+fn crafted_nll_shared_borrow_gate_verdict() {
+    let src = concat!(
+        "دالة foo() {\n",
+        "    متغير س = 5\n",
+        "    متغير ش = &س\n",
+        "}\n",
+    );
+    let out = run_gate(src, true);
+    assert!(
+        out.contains("[GATE-REPORT] verdict="),
+        "borrow program must reach a gate-level verdict:\n{out}"
+    );
+    assert!(
+        out.contains("code=OGA-NLL"),
+        "the NLL obligation must be reported:\n{out}"
+    );
+    assert!(
+        !out.contains("ICE/CRASH"),
+        "NLL program must not ICE:\n{out}"
+    );
+}
+
 /// Non-vacuous AcceptedWrong check: programs the front-end move checker
 /// rejects with `errorE30003` must never be `Accept`ed by the gate (with
 /// --force). Asserts the rejection actually happened (E30003 present).

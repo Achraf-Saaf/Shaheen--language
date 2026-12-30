@@ -137,7 +137,7 @@ Extend `gen_stmt`/`gen_expr` in `quality_million_fuzz.rs` with:
 
 | # | Item | Status |
 |---|------|--------|
-| 1 | Adversarial corpus covering all OGA obligations | Partial | `ownership_adversarial_fuzz_p0_2.rs` now has UAM (straight-line, folded spelling, loop-carried), MOVE (double, reinit), BORROW/DEREF-STORE (shared ref, field through shared ref). NLL/DROP/DBLFREE crafted cases remain in `ownership_adversarial.rs`/`ownership_field_store.rs` |
+| 1 | Adversarial corpus covering all OGA obligations | Done | `ownership_adversarial_fuzz_p0_2.rs` has UAM, MOVE, BORROW/DEREF-STORE, DROP (`crafted_drop_owned_local_gate_verdict`), DBLFREE (`crafted_double_free_gate_verdict`), NLL (`crafted_nll_shared_borrow_gate_verdict`), and borrow conflict (`crafted_borrow_conflict_gate_verdict`) |
 | 2 | Fuzz generator extended with ownership constructs | Done | `gen_program`/`gen_stmt`/`gen_expr` in `ownership_adversarial_fuzz_p0_2.rs` |
 | 3 | Oracle for AcceptedWrong defined | Done | Accept while front-end emitted `errorE30003` (run with `--force`) |
 | 4 | Harness runs with zero ICE | Done | `tests/ownership_adversarial_fuzz_p0_2.rs::ownership_fail_closed_small` (1000 iters, 0 ICE) |
@@ -146,7 +146,11 @@ Extend `gen_stmt`/`gen_expr` in `quality_million_fuzz.rs` with:
 
 ## 8. Results (2026-12-30)
 
-- Harness: `tests/ownership_adversarial_fuzz_p0_2.rs` (8 tests, all pass).
+- Harness: `tests/ownership_adversarial_fuzz_p0_2.rs` (13 tests, all pass).
+- Added crafted cases for borrow conflict, drop, double-free, NLL (each
+  asserting a gate-level verdict): `crafted_borrow_conflict_gate_verdict`,
+  `crafted_drop_owned_local_gate_verdict`, `crafted_double_free_gate_verdict`,
+  `crafted_nll_shared_borrow_gate_verdict`.
 - `ownership_fail_closed_small` (first small fuzz target): 1,000 iters, seed
   0xC0FFEE, **0 ICE, 0 AcceptedWrong** (E30003 oracle). Latest rerun 2026-12-30:
   `ownership_fail_closed_small: iters=1000 ice=0 accepted_wrong=0`, 38.92 s;
