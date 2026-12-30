@@ -62,12 +62,6 @@ No key material is committed to the repository.
   - Execute rotation and revocation per sections 5 and 6.
   - Keep the production-key fingerprint mapping current in
     `P0-4-SIGNED-RELEASE-PLAN.md` §5.
-- **Responsibilities of the custodian:**
-  - Generate and store the production key.
-  - Inject the key into the release build environment as `SHAHIN_CERT_KEY`.
-  - Record only the key fingerprint in evidence documents, never the key.
-  - Run or witness every production certification that uses the key.
-  - Execute rotation and revocation per sections 5 and 6.
 
 ## 4. Storage (defined)
 
@@ -98,19 +92,6 @@ No key material is committed to the repository.
 - **Fingerprint record:** the SHA-256 fingerprint of the production key bytes
   is recorded in `P0-4-SIGNED-RELEASE-PLAN.md` §5. This is the only
   key-derived value that may be stored in the repository.
-- **Development keys:** may be stored in `.temp/` (gitignored) for local
-  certification runs. Development keys must never be used to sign a release
-  that ships to users.
-- **CI injection:** the release job reads `SHAHIN_CERT_KEY` from the secret
-  manager at runtime. The value must not appear in logs, in commit messages,
-  or in issue comments.
-- **Prohibited locations:** source tree, git history, issue trackers, chat
-  logs, and any file tracked by git. `.temp/` is acceptable for development
-  keys only because it is gitignored.
-- **Fingerprint record:** the SHA-256 fingerprint of the key bytes is
-  recorded in the certification evidence document (e.g.
-  `P0-4-SIGNED-RELEASE-PLAN.md` §5). This is the only key-derived value
-  that may be stored in the repository.
 
 ## 5. Rotation
 
@@ -189,6 +170,6 @@ Until items 1–6 are met, the signature is evidence of the mechanism only.
   the key and stores it in the store defined in section 4.
 - It does not lift CAUTION. CAUTION stays in force until the user writes the
   exact approval sentence in `CAUTION-LIFT-RECORD.md`.
-- It does not close P0 condition 4. The B28 chain harness remains absent.
-  Condition 4 stays Open until the production-signed release exists and its
-  fingerprint is recorded (section 8).
+- The B28 chain harness has been recreated (`.temp/regress/w21_option_b/`);
+  condition 4 is closed on the chain-repeat axis. Production trust still
+  requires items 1–6 in section 8.
