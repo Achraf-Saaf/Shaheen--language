@@ -270,8 +270,8 @@ fn gen_program(r: &mut SimpleRng) -> String {
 }
 
 #[test]
-fn fuzz_ownership_fail_closed_small() {
-    let iters = 300usize;
+fn ownership_fail_closed_small() {
+    let iters = 1000usize;
     let mut rng = SimpleRng::new(0xC0FFEE);
     let mut ice_count = 0usize;
     let mut accepted_wrong = 0usize;
@@ -312,7 +312,7 @@ fn fuzz_ownership_fail_closed_small() {
         eprintln!("\n⛔ FIRST {}:\n{}", kind, prog);
     }
     eprintln!(
-        "fuzz_ownership_fail_closed_small: iters={} ice={} accepted_wrong={}",
+        "ownership_fail_closed_small: iters={} ice={} accepted_wrong={}",
         iters, ice_count, accepted_wrong
     );
     assert_eq!(ice_count, 0, "ICE detected in ownership fuzz");

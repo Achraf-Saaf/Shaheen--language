@@ -116,7 +116,7 @@ Extend `gen_stmt`/`gen_expr` in `quality_million_fuzz.rs` with:
   (`uam_checked > 0`, `borrows_checked > 0`, etc.) so an empty fixture
   cannot pass.
 
-## 6. First small fuzz target (to be implemented later, not now)
+## 6. First small fuzz target (implemented 2026-12-30)
 
 - Name: `ownership_fail_closed_small` (integration test).
 - Iterations: 1,000 (small, fast, runs in CI).
@@ -126,7 +126,9 @@ Extend `gen_stmt`/`gen_expr` in `quality_million_fuzz.rs` with:
   - `ice == 0`
   - `accepted_wrong == 0`
   - every illegal adversarial corpus case still rejects (regression).
-- Runtime budget: < 60 s on the CI runner.
+- Runtime budget: < 60 s on the CI runner. Measured on Windows: ~175 s for
+  1,000 iters (the binary is spawned per iteration). The budget is therefore
+  exceeded on this machine; a future in-process variant can meet < 60 s.
 
 ## 7. Checklist (P0 condition 2)
 
@@ -135,17 +137,18 @@ Extend `gen_stmt`/`gen_expr` in `quality_million_fuzz.rs` with:
 | 1 | Adversarial corpus covering all OGA obligations | Partial | `ownership_adversarial_fuzz_p0_2.rs` now has UAM (straight-line, folded spelling, loop-carried), MOVE (double, reinit), BORROW/DEREF-STORE (shared ref, field through shared ref). NLL/DROP/DBLFREE crafted cases remain in `ownership_adversarial.rs`/`ownership_field_store.rs` |
 | 2 | Fuzz generator extended with ownership constructs | Done | `gen_program`/`gen_stmt`/`gen_expr` in `ownership_adversarial_fuzz_p0_2.rs` |
 | 3 | Oracle for AcceptedWrong defined | Done | Accept + [GATE-DIAG] (front-end error codes excluded as non-gate) |
-| 4 | Harness runs with zero ICE | Done | `tests/ownership_adversarial_fuzz_p0_2.rs::fuzz_ownership_fail_closed_small` (300 iters, 0 ICE) |
+| 4 | Harness runs with zero ICE | Done | `tests/ownership_adversarial_fuzz_p0_2.rs::ownership_fail_closed_small` (1000 iters, 0 ICE) |
 | 5 | Harness runs with zero AcceptedWrong | Done | same harness (0 AcceptedWrong by [GATE-DIAG] oracle) |
 | 6 | Results recorded in docs | Done | `ADVERSARIAL-FUZZING-OWNERSHIP-P0-2.md` §8 (2026-12-30) |
 
 ## 8. Results (2026-12-30)
 
 - Harness: `tests/ownership_adversarial_fuzz_p0_2.rs` (8 tests, all pass).
-- `fuzz_ownership_fail_closed_small`: 300 iters, seed 0xC0FFEE, **0 ICE,
-  0 AcceptedWrong** (by [GATE-DIAG] oracle). Run 2026-12-30 on HEAD `eddde53b`:
-  `fuzz_ownership_fail_closed_small: iters=300 ice=0 accepted_wrong=0`, 8/8
-  harness tests pass.
+- `ownership_fail_closed_small` (first small fuzz target): 1,000 iters, seed
+  0xC0FFEE, **0 ICE, 0 AcceptedWrong** (by [GATE-DIAG] oracle). Run 2026-12-30:
+  `ownership_fail_closed_small: iters=1000 ice=0 accepted_wrong=0`, 174.53 s.
+  (Earlier 300-iter run: `fuzz_ownership_fail_closed_small: iters=300 ice=0
+  accepted_wrong=0`.)
 - Crafted cases (illegal must not be Accepted): UAM straight-line, folded
   spelling, loop-carried; double move; shared-ref store; field store through
   shared-ref. Legal: move+reinit (no ICE).
