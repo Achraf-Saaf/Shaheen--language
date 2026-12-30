@@ -72,8 +72,24 @@ fn crafted_move_reinit_then_read_accepted() {
         "}\n",
     );
     let out = run_gate(src, false);
-    // Legal programs are accepted by the front end; the gate may or may not run.
-    // We only assert it is never reported as a crash.
+    // Mirror `ownership_adversarial.rs::assert_accept_cell`: a legal move
+    // program must be Accepted by the gate, not merely non-crashing.
+    assert!(
+        out.contains(ACCEPT),
+        "legal move program must be Accepted:\n{out}"
+    );
+    assert!(
+        !out.contains("REJECT"),
+        "the gate/driver must not reject a legal program:\n{out}"
+    );
+    assert!(
+        out.contains("code=OGA-UAM name=use-after-move status=Satisfied"),
+        "OGA-UAM must be Satisfied for the legal program:\n{out}"
+    );
+    assert!(
+        out.contains("false_copy=0"),
+        "no read may be mis-classified as a Copy:\n{out}"
+    );
     assert!(!out.contains("ICE/CRASH"), "legal program must not ICE:\n{out}");
 }
 
