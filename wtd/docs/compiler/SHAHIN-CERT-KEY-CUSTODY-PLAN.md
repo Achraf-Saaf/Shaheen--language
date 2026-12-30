@@ -47,9 +47,13 @@ No key material is committed to the repository.
   appointed. While the interim custodian is in place, the custody is single
   person and does not yet prove full production independence; the appointment
   of a separate custodian is a tracked follow-up.
-- **Backup custodian:** a second person, different from the primary owner,
-  appointed by the project owner. The backup must be able to execute rotation
-  and revocation (sections 5 and 6) without the primary.
+- **Backup custodian:** unassigned as of 2026-12-30. The project owner has no
+  second person available at this time. Custody is therefore single-person
+  (interim custodian only) and does not yet satisfy the independence
+  requirement of section 3. Appointing a backup custodian who can execute
+  rotation and revocation (sections 5 and 6) without the primary is a tracked
+  follow-up; until then, the interim custodian is the sole holder and the
+  production-trust definition in section 8 item 1 is not met.
 - **Independence:** the custodian must be independent of the author of the
   threat model and of the gate code (same rule as P0 condition 1 item 12).
   The interim custodian does not satisfy this; a separate custodian is
@@ -65,12 +69,15 @@ No key material is committed to the repository.
 
 ## 4. Storage (defined)
 
-- **Production key storage (interim, defined):** GitHub Actions encrypted
-  repository secret named `SHAHIN_CERT_KEY`, scoped to the release job. This
-  is the minimum acceptable store for the current repository: the value is
-  encrypted at rest, masked in logs, and injected as an environment variable
-  only into the release job. It is not a KMS/HSM and does not provide
-  hardware-backed key protection.
+- **Secret manager provider (named):** GitHub Actions encrypted repository
+  secrets (provider: GitHub). The production key is stored as the repository
+  secret `SHAHIN_CERT_KEY`, scoped to the release job. This is the named
+  provider for the current repository: the value is encrypted at rest, masked
+  in logs, and injected as an environment variable only into the release job.
+  It is not a KMS/HSM and does not provide hardware-backed key protection.
+- **Production key storage (interim, defined):** as above — GitHub Actions
+  encrypted repository secret `SHAHIN_CERT_KEY`. This is the minimum
+  acceptable store while no cloud KMS is available.
 - **Production key storage (target):** a cloud key management service (KMS)
   or hardware security module (HSM) that exposes the secret to the CI release
   job as `SHAHIN_CERT_KEY`. Upgrade from the interim store to the target
