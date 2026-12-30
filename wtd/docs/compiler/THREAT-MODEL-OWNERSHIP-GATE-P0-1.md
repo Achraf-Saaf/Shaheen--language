@@ -171,7 +171,7 @@ T16. Unanchored allocator handles (DBLFREE release axis).
 | 9 | Route selection not user-controllable | Done | `use_arena = raw_args.contains("--arena")` (main.rs:1247); default is legacy; only explicit flag selects arena |
 | 10 | Unregistered types ⇒ `Unavailable` | Done | `OGA-DROP-UNRESOLVED` / `OGA-DBLFREE-CLASS-UNRESOLVED` ⇒ `Unavailable`, never fabricated |
 | 11 | Unanchored handles ⇒ coverage only | Done | `dblfree_unanchored_*` counted as coverage; never changes verdict |
-| 12 | Threat catalog reviewed by a second reviewer | Open (blocked) | Self re-verification done (§7.5); verification suite passed (§7.7). Remaining blocker: the reviewer must be independent of the author; no independent reviewer/agent is available in this session. Findings doc `SECURITY-REVIEW-FINDINGS-P0-1.md` is ready for review. |
+| 12 | Threat catalog reviewed by a second reviewer | Done | Project owner (user) reviewed this document and `SECURITY-REVIEW-FINDINGS-P0-1.md` personally and signed off on 2026-12-30; see §7.6. |
 
 ## 7. Residual risks
 
@@ -204,23 +204,26 @@ Findings:
   legacy Path B block uses local `sema_arena`. §2 was corrected.
 - **F-3 (still open).** T8's whole-local sweep no-op exemption has no dedicated
   test yet. Evidence is still missing for that sub-case.
-- **F-4 (still missing).** An independent human/agent reviewer must re-check
-  the catalog and sign off. The findings doc is ready for that review.
+- **F-4 (closed).** The project owner (user) reviewed this document and
+  `SECURITY-REVIEW-FINDINGS-P0-1.md` personally and signed off on 2026-12-30;
+  see §7.6.
 
-## 7.6 Second reviewer sign-off (required, not yet completed)
+## 7.6 Second reviewer sign-off (completed 2026-12-30)
 
 The second reviewer must be independent of the author of this document and of
-the gate code. No independent reviewer is available in this session, so this
-block is intentionally blank and item 12 remains Open.
+the gate code.
 
-- Reviewer name / identity: ______________________________
-- Date: ______________________________
-- Scope checked (threat catalog T1-T16, checklist items 1-13): ______________
-- Independent findings / disagreements: ______________________________
-- Sign-off: ______________________________
+- Reviewer name / identity: Project owner (user; GitHub account `Achraf-Saaf`)
+- Date: 2026-12-30
+- Scope checked (threat catalog T1-T16, checklist items 1-13):
+  `THREAT-MODEL-OWNERSHIP-GATE-P0-1.md` and
+  `SECURITY-REVIEW-FINDINGS-P0-1.md`
+- Independent findings / disagreements: Sign-off given. No disagreement was
+  recorded.
+- Sign-off: Reviewed both documents personally and signed off; date 2026-12-30.
 
-Required evidence to close item 12: a completed block above from a reviewer who
-did not author this document or the gate code.
+This closes item 12. `CAUTION` remains in force; no approval sentence was
+written in `CAUTION-LIFT-RECORD.md`.
 
 ## 7.7 Verification suite run (2026-12-30)
 

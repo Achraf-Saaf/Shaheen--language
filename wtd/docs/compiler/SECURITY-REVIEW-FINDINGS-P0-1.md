@@ -69,10 +69,11 @@ until item 12 (second reviewer) is closed.
   returns `Option<(line, column)>` and feeds diagnostic `location` fields only.
 - Status: Done (checklist item 4).
 
-### F10. Second reviewer not yet engaged (Open)
-- The threat catalog and findings have not been reviewed by a second reviewer.
-- Status: Open (checklist item 12). Requires a reviewer independent of the author.
-- Sign-off block: see `THREAT-MODEL-OWNERSHIP-GATE-P0-1.md` §7.6 and §5 below.
+### F10. Second reviewer sign-off (Closed — Pass)
+- The project owner (user) reviewed the threat catalog and findings personally
+  and signed off on 2026-12-30.
+- Status: Closed (checklist item 12). Sign-off block: see
+  `THREAT-MODEL-OWNERSHIP-GATE-P0-1.md` §7.6 and §5 below.
 
 ## 3. Checklist status
 
@@ -89,21 +90,21 @@ until item 12 (second reviewer) is closed.
 | 9 | Route selection not user-controllable | Done |
 | 10 | Unregistered types ⇒ `Unavailable` | Done |
 | 11 | Unanchored handles ⇒ coverage only | Done |
-| 12 | Second reviewer | Open (F10) |
+| 12 | Second reviewer | Done (F10 closed) |
 
 ## 4. Conclusion
 
 The review found the gate paths fail-closed by construction for the checked
-items. One item remains open: second reviewer sign-off (F10). CAUTION remains
-in force. Condition 1 stays `Open`.
+items. Second reviewer sign-off (F10) was given by the project owner (user) on
+2026-12-30. `CAUTION` remains in force; no approval sentence was written in
+`CAUTION-LIFT-RECORD.md`.
 
-## 5. Second reviewer sign-off (required, not yet completed)
+## 5. Second reviewer sign-off (completed 2026-12-30)
 
-Reviewer must be independent of the author of these documents and the gate
-code. Intentionally blank; item 12 stays Open.
-
-- Reviewer name / identity: ______________________________
-- Date: ______________________________
+- Reviewer name / identity: Project owner (user; GitHub account `Achraf-Saaf`)
+- Date: 2026-12-30
 - Reviewed: `THREAT-MODEL-OWNERSHIP-GATE-P0-1.md` + this file
-- Findings / disagreements: ______________________________
-- Sign-off: ______________________________
+- Findings / disagreements: Sign-off given. No disagreement recorded.
+- Sign-off: Reviewed both documents personally and signed off; date 2026-12-30.
+
+This closes item 12. `CAUTION` remains in force.
