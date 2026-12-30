@@ -207,6 +207,21 @@ Findings:
 - **F-4 (still missing).** An independent human/agent reviewer must re-check
   the catalog and sign off. The findings doc is ready for that review.
 
+## 7.6 Second reviewer sign-off (required, not yet completed)
+
+The second reviewer must be independent of the author of this document and of
+the gate code. No independent reviewer is available in this session, so this
+block is intentionally blank and item 12 remains Open.
+
+- Reviewer name / identity: ______________________________
+- Date: ______________________________
+- Scope checked (threat catalog T1-T16, checklist items 1-13): ______________
+- Independent findings / disagreements: ______________________________
+- Sign-off: ______________________________
+
+Required evidence to close item 12: a completed block above from a reviewer who
+did not author this document or the gate code.
+
 ## 8. Conclusion
 
 This review is in progress. CAUTION remains in force. P0 condition 1 stays
