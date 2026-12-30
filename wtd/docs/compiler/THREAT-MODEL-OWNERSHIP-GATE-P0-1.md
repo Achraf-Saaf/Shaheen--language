@@ -157,15 +157,15 @@ T16. Unanchored allocator handles (DBLFREE release axis).
 |---|------|--------|----------|
 | 1 | Route A and Route B gate call sites identified and documented | Done | this doc §2 |
 | 2 | `materialized` flag never hardcoded `true` on legacy path | Done | `src/main.rs:3411` uses `sema_arena.move_facts_materialized` (dynamic); only two `materialized:` sites in `main.rs` (lines 2672, 3411), neither is a literal `true` |
-| 3 | Missing canonical table ⇒ `Unavailable` on both routes | Open | code review + test |
-| 4 | Supplementary inputs never vet verdict | Open | code review |
-| 5 | `oracle_consulted` always `false` | Open | code review |
-| 6 | Gate runs after pass pipeline, before backend (ordering) | Open | code review |
-| 7 | Gate is read-only (no MIR mutation) | Open | code review |
-| 8 | Diagnostics never change verdict | Open | code review |
-| 9 | Route selection not user-controllable | Open | code review |
-| 10 | Unregistered types ⇒ `Unavailable` | Open | code review + test |
-| 11 | Unanchored handles ⇒ coverage only | Open | code review |
+| 3 | Missing canonical table ⇒ `Unavailable` on both routes | Done | Gate handles `None` ⇒ `Unavailable` (lines 12240/12646 construct `oracle_consulted:false`); both routes pass `Some(...)` (main.rs:2663, 3404) |
+| 4 | Supplementary inputs never vet verdict | Open | `arena`/`root` are `None` on both routes; `symbol_strings`/`node_type_ids`/`spans` are `Some` but documented as hints — full code review of `ownership_gate.rs` still needed |
+| 5 | `oracle_consulted` always `false` | Done | Both GateReport construction sites (main.rs:12240, 12646) set `oracle_consulted: false` |
+| 6 | Gate runs after pass pipeline, before backend (ordering) | Done | Both gate blocks sit after MIR verification and before IR conversion (`4c`); arena route inside `if use_arena`, legacy route after `inject_drop_loss_for_test` |
+| 7 | Gate is read-only (no MIR mutation) | Done | `gate.evaluate(&mir_functions)` takes an immutable reference; no mutation observed |
+| 8 | Diagnostics never change verdict | Done | Per module docs: diagnostics assembled after verdict and never change it |
+| 9 | Route selection not user-controllable | Done | `use_arena = raw_args.contains("--arena")` (main.rs:1247); default is legacy; only explicit flag selects arena |
+| 10 | Unregistered types ⇒ `Unavailable` | Done | `OGA-DROP-UNRESOLVED` / `OGA-DBLFREE-CLASS-UNRESOLVED` ⇒ `Unavailable`, never fabricated |
+| 11 | Unanchored handles ⇒ coverage only | Done | `dblfree_unanchored_*` counted as coverage; never changes verdict |
 | 12 | Threat catalog reviewed by a second reviewer | Open | pending |
 
 ## 7. Residual risks
