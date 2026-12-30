@@ -148,10 +148,11 @@ Extend `gen_stmt`/`gen_expr` in `quality_million_fuzz.rs` with:
 
 - Harness: `tests/ownership_adversarial_fuzz_p0_2.rs` (8 tests, all pass).
 - `ownership_fail_closed_small` (first small fuzz target): 1,000 iters, seed
-  0xC0FFEE, **0 ICE, 0 AcceptedWrong** (E30003 oracle). Run 2026-12-30:
-  `ownership_fail_closed_small: iters=1000 ice=0 accepted_wrong=0`; 9/9 harness
-  tests pass. `e30003_rejected_programs_never_gate_accept` verifies 3 E30003
-  cases (non-vacuous: asserts `errorE30003` present, then no gate Accept).
+  0xC0FFEE, **0 ICE, 0 AcceptedWrong** (E30003 oracle). Latest rerun 2026-12-30:
+  `ownership_fail_closed_small: iters=1000 ice=0 accepted_wrong=0`, 38.92 s;
+  9/9 harness tests pass. `e30003_rejected_programs_never_gate_accept` verifies
+  3 E30003 cases (non-vacuous: asserts `errorE30003` present, then no gate
+  Accept).
   (Earlier 300-iter run: `fuzz_ownership_fail_closed_small: iters=300 ice=0
   accepted_wrong=0`.)
 - Crafted cases (illegal must not be Accepted): UAM straight-line, folded
