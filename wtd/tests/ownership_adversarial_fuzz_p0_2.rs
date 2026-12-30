@@ -11,6 +11,14 @@ use std::process::Command;
 
 const ACCEPT: &str = "[GATE-REPORT] verdict=Accept";
 
+/// Front-end ownership diagnostics. If the front end already rejected a program
+/// with one of these, the gate must never Accept it (otherwise: AcceptedWrong).
+const OWNERSHIP_REJECTION_CODES: &[&str] = &["errorE30001", "errorE30002", "errorE30003"];
+
+fn front_end_rejected_ownership(out: &str) -> bool {
+    OWNERSHIP_REJECTION_CODES.iter().any(|c| out.contains(c))
+}
+
 /// Run `src` through the real binary with --dump-gate-report (+ --force) and
 /// return combined stdout+stderr.
 fn run_gate(src: &str, force: bool) -> String {
@@ -432,6 +440,10 @@ fn e30003_rejected_programs_never_gate_accept() {
             "{label}: the front-end move checker must reject with errorE30003:\n{out}"
         );
         assert!(
+            front_end_rejected_ownership(&out),
+            "{label}: non-vacuity -- the oracle must see the ownership rejection:\n{out}"
+        );
+        assert!(
             !out.contains(ACCEPT),
             "{label}: gate must not Accept a program the move checker rejected with E30003 (AcceptedWrong):\n{out}"
         );
@@ -458,9 +470,10 @@ fn ownership_fail_closed_small() {
             }
             continue;
         }
-        // AcceptedWrong: the front-end move checker rejected the program with
-        // errorE30003, yet the gate (run with --force) reports Accept.
-        if out.contains("errorE30003") && out.contains(ACCEPT) {
+        // AcceptedWrong: the front end rejected the program with an ownership
+        // diagnostic code (E30001/E30002/E30003), yet the gate (run with
+        // --force) reports Accept.
+        if front_end_rejected_ownership(&out) && out.contains(ACCEPT) {
             accepted_wrong += 1;
             if first.is_none() {
                 first = Some(("AcceptedWrong".into(), format!(

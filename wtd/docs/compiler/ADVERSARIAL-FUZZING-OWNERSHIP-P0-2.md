@@ -97,9 +97,9 @@ Extend `gen_stmt`/`gen_expr` in `quality_million_fuzz.rs` with:
 - Count: `total_crashes`; assert 0.
 
 ### 5.2 AcceptedWrong oracle
-- A program is `AcceptedWrong` if the front-end move checker already rejected
-  it with `errorE30003`, yet the gate (run with `--force`) reports
-  `verdict=Accept`.
+- A program is `AcceptedWrong` if the front end already rejected it with an
+  ownership diagnostic code (`errorE30001`/`errorE30002`/`errorE30003`), yet
+  the gate (run with `--force`) reports `verdict=Accept`.
 - This is a real AcceptedWrong: the move checker proved a use-after-move, so
   the gate must not Accept.
 - Implemented as `e30003_rejected_programs_never_gate_accept`, which runs known
@@ -141,7 +141,7 @@ Extend `gen_stmt`/`gen_expr` in `quality_million_fuzz.rs` with:
 | 2 | Fuzz generator extended with ownership constructs | Done | `gen_program`/`gen_stmt`/`gen_expr` in `ownership_adversarial_fuzz_p0_2.rs` |
 | 3 | Oracle for AcceptedWrong defined | Done | Accept while front-end emitted `errorE30003` (run with `--force`) |
 | 4 | Harness runs with zero ICE | Done | `tests/ownership_adversarial_fuzz_p0_2.rs::ownership_fail_closed_small` (5000 iters, 0 ICE) |
-| 5 | Harness runs with zero AcceptedWrong | Done | same harness (0 AcceptedWrong by E30003 oracle; `e30003_rejected_programs_never_gate_accept` checks 3 cases) |
+| 5 | Harness runs with zero AcceptedWrong | Open (finding) | Broadened oracle (E30001/E30002/E30003) found 12/5000 AcceptedWrong; first: `م = م; متغير س = م;` (front end `errorE30001`, gate `verdict=Accept`, OGA-UAM Satisfied with 0 moves cross-checked). Harness `ownership_fail_closed_small` now FAILS. |
 | 6 | Results recorded in docs | Done | `ADVERSARIAL-FUZZING-OWNERSHIP-P0-2.md` §8 (2026-12-30) |
 
 ## 8. Results (2026-12-30)
@@ -155,7 +155,14 @@ Extend `gen_stmt`/`gen_expr` in `quality_million_fuzz.rs` with:
   0 AcceptedWrong** (E30003 oracle). Run 2026-12-30:
   `ownership_fail_closed_small: iters=5000 ice=0 accepted_wrong=0`, 376.56 s.
   No new findings. (Earlier 1,000-iter run: `iters=1000 ice=0
-  accepted_wrong=0`, 38.92 s.) 13/13 harness tests pass.
+  accepted_wrong=0`, 38.92 s.)
+- **New finding (oracle broadened to E30001/E30002/E30003):**
+  `ownership_fail_closed_small: iters=5000 ice=0 accepted_wrong=12` — FAILED.
+  First witness: `م = م; متغير س = م;`. Front end emits `errorE30001`
+  (moved/unusable variable), but the gate (with `--force`) reports
+  `verdict=Accept` with `OGA-UAM ... 0 emitted Move end-point(s) cross-checked`.
+  This is a real AcceptedWrong: an ownership-illegal program the gate accepts
+  when the front end's rejection is bypassed. P0 condition 2 stays Open.
   `e30003_rejected_programs_never_gate_accept` verifies 3 E30003 cases
   (non-vacuous: asserts `errorE30003` present, then no gate Accept).
   (Earlier 300-iter run: `fuzz_ownership_fail_closed_small: iters=300 ice=0
