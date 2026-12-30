@@ -118,3 +118,20 @@ independent repeat of the B28 chain on the same sources).
   2. The signing key is a local key; production key custody is not defined.
 - `CAUTION` remains in force. No approval sentence is written in
   `CAUTION-LIFT-RECORD.md`.
+
+### 5.3 Rerun without `--locked` (2026-12-30) — PASS
+
+- Command: `SHAHIN_CERT_KEY=<local key> ./target/debug/xtask.exe certify --release`
+  (no `--locked` flag; run directly, not through the `cargo run` alias; no other
+  cargo running).
+- Exit code: **0**. `Overall: PASS`, `Level 6 — Production Grade`.
+- Certified release commit: `e6480443` (embedded in `certs/CERTIFICATE.json`).
+- Signed signature line (`certs/CERTIFICATE.sig`):
+  `hmac_sha256:a927ca32e0a8f5b1a2b757c41752084ab2f3b2bbb74cb03fc8fc4f2ed2ef4c61 mode=release`.
+- `git_dirty=True` (untracked items from another agent plus the local test
+  simplification in `tests/ownership_adversarial_fuzz_p0_2.rs`).
+- No failure was captured in this run. The earlier `CERT_EXIT=1` was caused by
+  a concurrent cargo process holding the release binary lock (os error 5);
+  see 5.1 Run A.
+- The B28 chain harness remains absent (`.temp/regress/w21_option_b/`); this
+  run's full suite is the closest available independent repeat.
