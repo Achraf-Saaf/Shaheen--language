@@ -494,6 +494,7 @@ fn b22_gate_input() -> OwnershipInput {
         }),
         front_end_ownership_error: false,
     }
+}
 
 #[test]
 fn b22_08_projected_release_remains_an_evidence_gap_with_no_artifact() {
