@@ -379,6 +379,36 @@ fn crafted_drop_owned_local_gate_verdict() {
     );
 }
 
+/// Whole-local sweep no-op: a moved whole local's scope-exit drop is a legal
+/// no-op. The gate must Accept with OGA-DBLFREE Satisfied and zero violations.
+#[test]
+fn crafted_whole_local_sweep_noop_accepted() {
+    let src = concat!(
+        "دالة foo() {\n",
+        "    متغير س = \"أ\"\n",
+        "    متغير ص = س\n",
+        "    اطبع(ص)\n",
+        "}\n",
+    );
+    let out = run_gate(src, false);
+    assert!(
+        out.contains(ACCEPT),
+        "whole-local sweep no-op program must be Accepted:\n{out}"
+    );
+    assert!(
+        out.contains("code=OGA-DBLFREE") && out.contains("status=Satisfied"),
+        "OGA-DBLFREE must be Satisfied for the sweep no-op:\n{out}"
+    );
+    assert!(
+        out.contains("dblfree_violation=0"),
+        "the sweep no-op must produce zero dblfree violations:\n{out}"
+    );
+    assert!(
+        out.contains("whole-local sweep no-op honored"),
+        "the gate must record the sweep no-op exemption:\n{out}"
+    );
+}
+
 /// Double-free: a callee releases a by-value string parameter and the caller
 /// then reads it. The gate must Reject with OGA-DBLFREE Failed.
 #[test]

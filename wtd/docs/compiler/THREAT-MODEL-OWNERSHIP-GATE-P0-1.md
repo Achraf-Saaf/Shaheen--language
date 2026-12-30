@@ -114,7 +114,7 @@ T7. False Copy / false Move (promised vs performed).
 T8. Double-free / use-after-free / re-destroy.
     Mitigation: OGA-DBLFREE state machine over shipping MIR + CFG; R1/R2/R3
     ⇒ `Failed`; ambiguous ⇒ `Unavailable`.
-    Status: Partially verified (2026-12-30) — OGA-DBLFREE obligation and `dblfree_violation_count`/`dblfree_gap_count` verified; the whole-local sweep no-op exemption needs a dedicated test (open).
+    Status: Verified (2026-12-30) — OGA-DBLFREE obligation and `dblfree_violation_count`/`dblfree_gap_count` verified; the whole-local sweep no-op exemption has a dedicated test: `crafted_whole_local_sweep_noop_accepted` in `tests/ownership_adversarial_fuzz_p0_2.rs` (Accept, OGA-DBLFREE Satisfied, dblfree_violation=0, "whole-local sweep no-op honored").
 
 T9. Cross-route verdict divergence.
     Risk: same program yields different verdicts depending on route; a caller
@@ -202,8 +202,10 @@ Findings:
   local `sema_arena` and the legacy route's local `sema`. In code the arena
   route (inside `if use_arena`) uses local `sema` (arena `SemanticArena`), and
   the legacy Path B block uses local `sema_arena`. §1 Scope was corrected.
-- **F-3 (still open).** T8's whole-local sweep no-op exemption has no dedicated
-  test yet. Evidence is still missing for that sub-case.
+- **F-3 (closed).** T8's whole-local sweep no-op exemption now has a dedicated
+  test: `crafted_whole_local_sweep_noop_accepted` in
+  `tests/ownership_adversarial_fuzz_p0_2.rs` (Accept, OGA-DBLFREE Satisfied,
+  dblfree_violation=0, "whole-local sweep no-op honored").
 - **F-4 (closed).** The project owner (user) reviewed this document and
   `SECURITY-REVIEW-FINDINGS-P0-1.md` personally and signed off on 2026-12-30;
   see §7.6.
