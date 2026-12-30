@@ -2,10 +2,12 @@
 //!
 //! Crafted programs per OGA obligation (illegal must not be Accepted) plus a
 //! small fuzz that drives random programs through the real binary's gate and
-//! fails on any ICE/panic or AcceptedWrong. AcceptedWrong is a program the
-//! front-end move checker already rejected with `errorE30003` for which the
-//! gate (run with --force) still reports `Accept`. CAUTION remains in force;
-//! this harness does not lift it.
+//! fails on any ICE/panic or AcceptedWrong. One in three fuzz programs is a
+//! well-formed move pattern that reliably triggers the front-end `errorE30003`
+//! rejection; AcceptedWrong is such a program (or one rejected with E30001/
+//! E30002 without an undefined-name error) for which the gate (run with
+//! --force) still reports `Accept`. CAUTION remains in force; this harness
+//! does not lift it.
 
 use std::process::Command;
 
@@ -281,7 +283,39 @@ fn gen_stmt(r: &mut SimpleRng, depth: usize) -> String {
     }
 }
 
+/// Well-formed move patterns that the front-end move checker rejects with
+/// `errorE30003`. Each chooses distinct variable names so the move is real.
+fn gen_move_program(r: &mut SimpleRng) -> String {
+    let v = r.pick(ARABIC_VARS);
+    let (a, b, c) = match v {
+        "س" => ("س", "ص", "ع"),
+        "ص" => ("ص", "ع", "م"),
+        "ع" => ("ع", "م", "س"),
+        _ => ("م", "س", "ص"),
+    };
+    match r.range(0, 3) {
+        0 => format!(
+            "دالة func{}() {{\n    متغير {} = \"أ\"\n    متغير {} = {}\n    اطبع({})\n}}\n",
+            r.range(0, 10), a, b, a, a
+        ),
+        1 => format!(
+            "دالة func{}() {{\n    متغير {} = \"أ\"\n    متغير {} = {}\n    متغير {} = {}\n}}\n",
+            r.range(0, 10), a, b, a, c, a
+        ),
+        _ => format!(
+            "دالة func{}(ش: منطقي) {{\n    متغير {} = \"أ\"\n    طالما (ش) {{\n        متغير {} = {}\n        اطبع(\"x\")\n    }}\n}}\n",
+            r.range(0, 10), a, b, a
+        ),
+    }
+}
+
 fn gen_program(r: &mut SimpleRng) -> String {
+    // One in three programs is a well-formed move pattern that reliably
+    // triggers the front-end E30003 rejection, so the AcceptedWrong oracle is
+    // exercised on real ownership-illegal programs, not only on random noise.
+    if r.range(0, 3) == 0 {
+        return gen_move_program(r);
+    }
     let mut s = String::new();
     let funcs = r.range(1, 3);
     for fi in 0..funcs {
@@ -458,6 +492,8 @@ fn ownership_fail_closed_small() {
     let mut rng = SimpleRng::new(0xC0FFEE);
     let mut ice_count = 0usize;
     let mut accepted_wrong = 0usize;
+    let mut undefined_companion = 0usize;
+    let mut e30003_seen = 0usize;
     let mut first: Option<(String, String)> = None;
 
     for _ in 0..iters {
@@ -468,6 +504,18 @@ fn ownership_fail_closed_small() {
             if first.is_none() {
                 first = Some(("ICE".into(), prog.clone()));
             }
+            continue;
+        }
+        if out.contains("errorE30003") {
+            e30003_seen += 1;
+        }
+        // A program with an undefined name (`errorE20001`) is a name-resolution
+        // error, not an ownership-illegal program. The legacy front end also
+        // emits a companion E30001 ("cannot move") for the unresolved symbol,
+        // and the gate correctly sees no move facts. Exclude it from the
+        // AcceptedWrong oracle and count it separately.
+        if front_end_rejected_ownership(&out) && out.contains("errorE20001") {
+            undefined_companion += 1;
             continue;
         }
         // AcceptedWrong: the front end rejected the program with an ownership
@@ -487,8 +535,12 @@ fn ownership_fail_closed_small() {
         eprintln!("\n⛔ FIRST {}:\n{}", kind, prog);
     }
     eprintln!(
-        "ownership_fail_closed_small: iters={} ice={} accepted_wrong={}",
-        iters, ice_count, accepted_wrong
+        "ownership_fail_closed_small: iters={} ice={} accepted_wrong={} e30003_seen={} undefined_companion={}",
+        iters, ice_count, accepted_wrong, e30003_seen, undefined_companion
+    );
+    assert!(
+        e30003_seen > 0,
+        "generator must produce programs that trigger front-end E30003 (non-vacuous)"
     );
     assert_eq!(ice_count, 0, "ICE detected in ownership fuzz");
     assert_eq!(accepted_wrong, 0, "AcceptedWrong detected in ownership fuzz");

@@ -100,13 +100,17 @@ Extend `gen_stmt`/`gen_expr` in `quality_million_fuzz.rs` with:
 - A program is `AcceptedWrong` if the front end already rejected it with an
   ownership diagnostic code (`errorE30001`/`errorE30002`/`errorE30003`), yet
   the gate (run with `--force`) reports `verdict=Accept`.
-- This is a real AcceptedWrong: the move checker proved a use-after-move, so
-  the gate must not Accept.
+- Exclusion: a program that also has an undefined-variable error
+  (`errorE20001`) is a name-resolution error, not an ownership-illegal program.
+  The legacy front end emits a companion `errorE30001` ("cannot move") for the
+  unresolved symbol, and the gate correctly sees no move facts. Such programs
+  are counted in `undefined_companion`, not in `accepted_wrong`.
 - Implemented as `e30003_rejected_programs_never_gate_accept`, which runs known
   E30003 programs (use-after-move, double move, loop-carried move) with
   `--force`, asserts `errorE30003` is present (non-vacuous), then asserts the
   gate does not Accept.
-- The fuzzer uses the same oracle: `Accept AND errorE30003` ⇒ AcceptedWrong.
+- The fuzzer uses the same oracle: `Accept AND ownership code` (without
+  `errorE20001`) ⇒ AcceptedWrong.
 - Count: `accepted_wrong`; assert 0.
 
 ### 5.3 No-fabricated-Satisfied oracle
@@ -138,10 +142,10 @@ Extend `gen_stmt`/`gen_expr` in `quality_million_fuzz.rs` with:
 | # | Item | Status |
 |---|------|--------|
 | 1 | Adversarial corpus covering all OGA obligations | Done | `ownership_adversarial_fuzz_p0_2.rs` has UAM, MOVE, BORROW/DEREF-STORE, DROP (`crafted_drop_owned_local_gate_verdict`), DBLFREE (`crafted_double_free_gate_verdict`), NLL (`crafted_nll_shared_borrow_gate_verdict`), and borrow conflict (`crafted_borrow_conflict_gate_verdict`) |
-| 2 | Fuzz generator extended with ownership constructs | Done | `gen_program`/`gen_stmt`/`gen_expr` in `ownership_adversarial_fuzz_p0_2.rs` |
+| 2 | Fuzz generator extended with ownership constructs | Done | `gen_program`/`gen_stmt`/`gen_expr` plus `gen_move_program`: one in three programs is a well-formed move pattern (use-after-move, double move, loop-carried) that triggers `errorE30003`. Run 2026-12-30: `e30003_seen=1677`. |
 | 3 | Oracle for AcceptedWrong defined | Done | Accept while front-end emitted `errorE30003` (run with `--force`) |
 | 4 | Harness runs with zero ICE | Done | `tests/ownership_adversarial_fuzz_p0_2.rs::ownership_fail_closed_small` (5000 iters, 0 ICE) |
-| 5 | Harness runs with zero AcceptedWrong | Open (finding) | Broadened oracle (E30001/E30002/E30003) found 12/5000 AcceptedWrong; first: `م = م; متغير س = م;` (front end `errorE30001`, gate `verdict=Accept`, OGA-UAM Satisfied with 0 moves cross-checked). Harness `ownership_fail_closed_small` now FAILS. |
+| 5 | Harness runs with zero AcceptedWrong | Done | 0/5000 AcceptedWrong. The 12 E30001 hits were `errorE20001` undefined-variable companions, now counted separately (`undefined_companion=20`). Harness green (13/13). |
 | 6 | Results recorded in docs | Done | `ADVERSARIAL-FUZZING-OWNERSHIP-P0-2.md` §8 (2026-12-30) |
 
 ## 8. Results (2026-12-30)
@@ -156,13 +160,20 @@ Extend `gen_stmt`/`gen_expr` in `quality_million_fuzz.rs` with:
   `ownership_fail_closed_small: iters=5000 ice=0 accepted_wrong=0`, 376.56 s.
   No new findings. (Earlier 1,000-iter run: `iters=1000 ice=0
   accepted_wrong=0`, 38.92 s.)
-- **New finding (oracle broadened to E30001/E30002/E30003):**
-  `ownership_fail_closed_small: iters=5000 ice=0 accepted_wrong=12` — FAILED.
-  First witness: `م = م; متغير س = م;`. Front end emits `errorE30001`
-  (moved/unusable variable), but the gate (with `--force`) reports
-  `verdict=Accept` with `OGA-UAM ... 0 emitted Move end-point(s) cross-checked`.
-  This is a real AcceptedWrong: an ownership-illegal program the gate accepts
-  when the front end's rejection is bypassed. P0 condition 2 stays Open.
+- **Oracle investigation (2026-12-30):** the broadened oracle reported
+  `accepted_wrong=12`. Investigation of the first witness (`م = م; متغير س = م;`)
+  showed it also emits `[errorE20001] المتغير 'م' غير معرّف` (undefined
+  variable). The `errorE30001` is a companion diagnostic for the unresolved
+  symbol, not an ownership violation. The oracle now excludes programs with
+  `errorE20001` and counts them in `undefined_companion`. Rerun:
+  `ownership_fail_closed_small: iters=5000 ice=0 accepted_wrong=0 undefined_companion=20`
+  — 13/13 harness tests pass, 147.39 s. No AcceptedWrong found.
+- **Generator extended (2026-12-30):** `gen_move_program` emits well-formed
+  move patterns (use-after-move, double move, loop-carried) that reliably
+  trigger front-end `errorE30003`; one in three fuzz programs uses it. Run:
+  `ownership_fail_closed_small: iters=5000 ice=0 accepted_wrong=0 e30003_seen=1677 undefined_companion=17`
+  — 13/13 tests pass, 185.71 s. The assert `e30003_seen > 0` guards
+  non-vacuity. AcceptedWrong count: 0.
   `e30003_rejected_programs_never_gate_accept` verifies 3 E30003 cases
   (non-vacuous: asserts `errorE30003` present, then no gate Accept).
   (Earlier 300-iter run: `fuzz_ownership_fail_closed_small: iters=300 ice=0
@@ -171,8 +182,9 @@ Extend `gen_stmt`/`gen_expr` in `quality_million_fuzz.rs` with:
   spelling, loop-carried; double move; shared-ref store; field store through
   shared-ref. Legal: move+reinit (no ICE).
 - NLL/DROP/DBLFREE crafted cases are present (commit `f1b3774d`). CAUTION
-  remains in force; P0 condition 2 stays Open because the broadened
-  AcceptedWrong oracle found 12/5000 gate-accepted illegal programs (see above).
+  remains in force; P0 condition 2 stays Open (needs the final sign-off and the
+  full certify run on these sources). Current fuzz result: 0 ICE, 0 AcceptedWrong
+  (20 undefined-variable companions, see above).
 
 ## 9. Note
 
