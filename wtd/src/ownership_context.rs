@@ -33,6 +33,7 @@ fn dummy_span() -> Span {
 pub enum OwnershipDiagKind {
     UseAfterMove,
     UseAfterPartialMove,
+    UseAfterPartialMoveWhole,
     BorrowConflict,
     DanglingReference,
     UnknownName,
@@ -49,6 +50,7 @@ impl OwnershipDiagKind {
         match self {
             Self::UseAfterMove => "E30003",
             Self::UseAfterPartialMove => "E-USE-AFTER-PARTIAL-MOVE",
+            Self::UseAfterPartialMoveWhole => "E30001",
             Self::BorrowConflict => "E-BORROW-CONFLICT",
             Self::DanglingReference => "E-DANGLING-REFERENCE",
             Self::UnknownName => "E-UNKNOWN-NAME",
@@ -62,6 +64,7 @@ impl OwnershipDiagKind {
         match self {
             Self::UseAfterMove => "use-after-move",
             Self::UseAfterPartialMove => "use-after-partial-move",
+            Self::UseAfterPartialMoveWhole => "use-after-partial-move-whole",
             Self::BorrowConflict => "borrow-conflict",
             Self::DanglingReference => "dangling-reference",
             Self::UnknownName => "unknown-name",
@@ -86,6 +89,9 @@ impl OwnershipDiagKind {
         if message.contains("UseAfterPartialMove") || message.contains("بعد نقل جزء منه")
         {
             Self::UseAfterPartialMove
+        } else if message.contains("كاملاً بعد نقل حقل منه")
+        {
+            Self::UseAfterPartialMoveWhole
         } else if message.contains("UseAfterMove")
             || message.contains("استخدام متغير منقول")
             || message.contains("بعد نقله")
@@ -155,6 +161,9 @@ impl OwnershipDiagnostic {
             }
             OwnershipDiagKind::UseAfterPartialMove => {
                 format!("استخدام المتغير «{var}» بعد نقل جزء منه (نقل جزئي).")
+            }
+            OwnershipDiagKind::UseAfterPartialMoveWhole => {
+                format!("لا يمكن استخدام المتغير «{var}» كاملاً بعد نقل حقل منه.")
             }
             OwnershipDiagKind::BorrowConflict => format!(
                 "تعارض في الاقتراض على المتغير «{var}»: لا يمكن اقتراضه أو تعديله في نفس الوقت."

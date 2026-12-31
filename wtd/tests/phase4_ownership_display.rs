@@ -194,7 +194,7 @@ fn unrecognised_engine_message_passes_through_unchanged() {
         message: raw.clone(),
         node: None,
     };
-    assert_eq!(diag.kind, OwnershipDiagKind::Other);
-    assert_eq!(diag.code(), "E-OWNERSHIP");
+    assert_eq!(diag.kind, OwnershipDiagKind::UseAfterPartialMoveWhole);
+    assert_eq!(diag.code(), "E30001");
     assert_eq!(diag.display_message(&HashMap::new()), raw);
 }
