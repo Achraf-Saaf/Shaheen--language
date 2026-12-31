@@ -1,0 +1,23 @@
+﻿FINAL WORKTREE STATE — after finding-5 fix and side-effect revert
+==============================================================================
+worktree : A:\wtd.worktrees\p1_exec  (detached at 7d0ac19)
+recorded : 2026-10-01
+
+8 modified P1 files + 6 new P1 files = 14 entries. No build artifacts.
+
+--- git status --porcelain ---
+
+ M wtd/src/arena_to_mir.rs
+ M wtd/src/ast_to_mir.rs
+ M wtd/src/build_fingerprint.rs
+ M wtd/src/certification.rs
+ M wtd/src/determinism.rs
+ M wtd/src/lib.rs
+ M wtd/src/main.rs
+ M wtd/src/semantic_arena.rs
+?? wtd/src/evidence_provenance.rs
+?? wtd/src/evidence_witness.rs
+?? wtd/tests/p1_control_ledger.rs
+?? wtd/tests/p1_evidence_controls.rs
+?? wtd/tests/p1_nc7_named_control.rs
+?? wtd/tests/p1_provenance_assertions.rs

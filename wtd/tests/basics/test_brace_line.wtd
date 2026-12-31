@@ -1,0 +1,6 @@
+// Test: array literal with braces, then variable on next line
+دالة الرئيسي() {
+    متغير ع = [1, 2, 3]
+    متغير ص = 10
+    ارجع ص
+}

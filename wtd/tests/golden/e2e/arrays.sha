@@ -1,0 +1,6 @@
+// AO-E2E-SWEEP-01 smoke cell (`arrays`): a five-element literal, its length
+// printed on BOTH paths. Golden: tests/e2e/golden/arrays.txt = `5\n`.
+دالة رئيسي() {
+    متغير م: مصفوفة<عدد> = [1, 2, 3, 4, 5]
+    اطبع(مصفوفة_طول(م))
+}

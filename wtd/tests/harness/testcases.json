@@ -1,0 +1,140 @@
+[
+  {
+    "id": "L001",
+    "kind": "unit",
+    "input": "lexer/input1.shahin",
+    "expected_exit": 0
+  },
+  {
+    "id": "L002",
+    "kind": "unit",
+    "input": "lexer/input2.shahin",
+    "expected_exit": 0
+  },
+  {
+    "id": "L003",
+    "kind": "unit",
+    "input": "lexer/input3.shahin",
+    "expected_exit": 0
+  },
+  {
+    "id": "L005",
+    "kind": "unit",
+    "input": "lexer/input_extra.shahin",
+    "expected_exit": 0
+  },
+  {
+    "id": "P001",
+    "kind": "unit",
+    "input": "parser/input2.shahin",
+    "expected_exit": 0
+  },
+  {
+    "id": "TC001",
+    "kind": "unit",
+    "input": "type_checker/input3.shahin",
+    "expected_exit": 0
+  },
+  {
+    "id": "INTEGRATION001",
+    "kind": "integration",
+    "input": "integration/input4.shahin",
+    "expected_exit": 0
+  },
+  {
+    "id": "L004",
+    "kind": "unit",
+    "input": "parser/input4.shahin",
+    "expected_exit": 0
+  },
+  {
+    "id": "TC002",
+    "kind": "unit",
+    "input": "type_checker/input4.shahin",
+    "expected_exit": 0
+  },
+  {
+    "id": "INTEGRATION002",
+    "kind": "integration",
+    "input": "integration/input5.shahin",
+    "expected_exit": 0
+  },
+  {
+    "id": "L_EDGE1",
+    "kind": "unit",
+    "input": "lexer/input_edge1.shahin",
+    "expected_exit": 1
+  },
+  {
+    "id": "L_EDGE2",
+    "kind": "unit",
+    "input": "lexer/input_edge2.shahin",
+    "expected_exit": 1
+  },
+  {
+    "id": "P_EDGE1",
+    "kind": "unit",
+    "input": "parser/input_edge3.shahin",
+    "expected_exit": 1
+  },
+  {
+    "id": "L_EDGE3",
+    "kind": "unit",
+    "input": "lexer/input_edge3.shahin",
+    "expected_exit": 1
+  },
+  {
+    "id": "L_EDGE4",
+    "kind": "unit",
+    "input": "lexer/input_edge4.shahin",
+    "expected_exit": 1
+  },
+  {
+    "id": "L_EDGE5",
+    "kind": "unit",
+    "input": "lexer/input_edge5.shahin",
+    "expected_exit": 1
+  },
+  {
+    "id": "L_EDGE6",
+    "kind": "unit",
+    "input": "lexer/input_edge6.shahin",
+    "expected_exit": 1
+  },
+  {
+    "id": "L_EDGE7",
+    "kind": "unit",
+    "input": "lexer/input_edge7.shahin",
+    "expected_exit": 1
+  },
+  {
+    "id": "L_EDGE8",
+    "kind": "unit",
+    "input": "lexer/input_edge8.shahin",
+    "expected_exit": 1
+  },
+  {
+    "id": "L_EDGE9",
+    "kind": "unit",
+    "input": "lexer/input_edge9.shahin",
+    "expected_exit": 1
+  },
+  {
+    "id": "L_EDGE10",
+    "kind": "unit",
+    "input": "lexer/input_edge10.shahin",
+    "expected_exit": 1
+  },
+  {
+    "id": "L_EDGE11",
+    "kind": "unit",
+    "input": "lexer/input_edge11.shahin",
+    "expected_exit": 1
+  },
+  {
+    "id": "STD_PRINT_001",
+    "kind": "unit",
+    "input": "stdlib/println_test.shahin",
+    "expected_exit": 0
+  }
+]

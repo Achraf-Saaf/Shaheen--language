@@ -1,0 +1,14 @@
+{
+  "diffs": [
+    {
+      "fact": "fn:رئيسي",
+      "old_value": "FunctionSignature { name: \"رئيسي\", param_types: [], return_type: \"TypeVar(1)\" }",
+      "new_value": "FunctionSignature { name: \"رئيسي\", param_types: [], return_type: \"Void\" }",
+      "classification": {
+        "ExpectedDifference": "engines may have different precision"
+      }
+    }
+  ],
+  "same_count": 0,
+  "diff_count": 1
+}

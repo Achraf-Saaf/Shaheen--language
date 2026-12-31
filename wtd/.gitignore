@@ -1,0 +1,106 @@
+﻿# Rust build
+target/
+# Cargo.lock - tracked for reproducible builds
+
+# Build artifacts
+*.exe
+*.obj
+*.o
+*.ll
+*.ir
+*.exp
+
+# Output / logs
+*.log
+output/
+output_test/
+
+# Editor / OS
+.vscode/
+.ruff_cache/
+*~
+
+# Temp / nested duplicate
+wtd/
+-P
+-p
+
+# LLVM distribution (large binary)
+clang+llvm-18.1.0-x86_64-pc-windows-msvc/
+
+# C toolchain
+w64devkit/
+w64devkit-x64-2.5.0.7z/
+w64devkit-x64-2.5.0.7z.exe
+
+# dummy_libs - libs are generated from defs
+dummy_libs/*.lib
+
+# Temp files
+temp_*
+
+# Local bootstrap and third-party source snapshots.  These are inputs to the
+# development environment, not Shahin source, and must never be committed as
+# part of the compiler history.
+src/rust-1.94.1/
+bootstrap/
+shahin_ide/node_modules/
+
+# Local investigation output.  Keep the reproducible generators and the
+# curated reports under docs/, but not ad-hoc console captures.
+debug_*.txt
+stdout*.txt
+stderr*.txt
+lang_out*.txt
+lang_list*.txt
+output*.txt
+error_output*.txt
+errors.txt
+test_output*.txt
+test_stderr*.txt
+test_full.txt
+build_errors.txt
+run_out.txt
+run_err.txt
+restore_report.html
+restore_report.json
+
+# Certification reports (generated)
+certs/
+CERTIFICATE.md
+
+# Test generated artifacts
+tests/audit/
+tests/reproducers/
+
+# Tests/ownership_*.rs were excluded 2026-08-13 (pre-R4 baseline: 19 failures across
+# these suites). After R4-B/R7 implementation and R5/R6 verification (2026-08-15), all
+# suites are green (edge_use_after_move_in_match was reclassified as NOT A BUG / R7.1
+# and renamed edge_match_scrutinee_read_valid; R8 — Enum Copy Derivation — was added as
+# tests/ownership_r8_gates.rs and closed, see docs/compiler/r4-0-gap-analysis.md). They
+# now form the executable ownership specification and are tracked in git. Update this
+# comment, not the ignores, when the suite state changes.
+
+# Test scripts
+tests/generate_golden.py
+tests/write_golden.py
+
+#Ignore vscode AI rules
+.github\instructions\codacy.instructions.md
+
+# E0.3 snapshot hygiene: transient session logs & build probes (repo root)
+/*.txt
+/*.sha
+*.rmeta
+/target/
+/target-*/
+/compiler/target/
+/compiler/output.exe*
+/run_*.ps1
+/run_cmd.bat
+
+# Chain/regression scaffolding outputs (never source)
+/.shahin_tmp/
+/b25b_runtmp/
+/.pytest_cache/
+/tests/.pytest_cache/

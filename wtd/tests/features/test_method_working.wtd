@@ -1,0 +1,19 @@
+// Test struct methods with proper receiver
+هيكل نقطة {
+    س: عدد
+    ص: عدد
+    
+    // Instance method with receiver
+    دالة المساحة(&ذات) -> عدد {
+        ارجع ذات.س * ذات.ص
+    }
+}
+
+دالة الرئيسي() {
+    // Create struct instance using struct literal
+    متغير ع = نقطة { س: 3، ص: 4 }
+    // Call instance method
+    متغير م = ع.المساحة()
+    اطبع_عدد(م)
+    ارجع 0
+}

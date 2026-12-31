@@ -1,0 +1,13 @@
+// SRP-01 banking mutation probe (store through a shared reference). The deposit
+// helper declares `&حساب` but writes a field. Expected: the ownership gate
+// refuses the store on both routes; the shape must not be silently accepted.
+هيكل حساب { معرف: عدد، رصيد: عدد، نشط: منطقي }
+دالة أودع_مشترك(ح: &حساب، مبلغ: عدد) {
+    ح.رصيد = ح.رصيد + مبلغ
+}
+دالة main() -> عدد {
+    متغير ح = حساب { معرف: 1، رصيد: 100، نشط: صحيح }
+    أودع_مشترك(&ح، 15)
+    اطبع_عدد(ح.رصيد)
+    ارجع 0
+}

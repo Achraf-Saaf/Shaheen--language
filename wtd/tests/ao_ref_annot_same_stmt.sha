@@ -1,0 +1,16 @@
+// AO-TEMPORARY-BORROW-REGION-01 negative witness. The mutable borrow of `ج` and
+// the read of `ج.قيمة` are in the SAME expression, so ending the temporary at the
+// call must not erase this conflict: the Arena route has to refuse it.
+هيكل عدّاد {
+    قيمة: عدد
+}
+
+دالة اضف(س: &متحرك عدّاد, ن: عدد) {
+    س.قيمة = س.قيمة + ن
+}
+
+دالة رئيسية() {
+    متغير ج = عدّاد { قيمة: 1 }
+    اضف(&متحرك ج, ج.قيمة)
+    أطبع_نص(عدد_إلى_نص(ج.قيمة))
+}

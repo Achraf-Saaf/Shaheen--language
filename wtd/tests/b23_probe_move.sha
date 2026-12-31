@@ -1,0 +1,6 @@
+// Probe: string move (non-Copy value) — a move-semantics exercise
+هيكل م { حقل: نص ، حقل2: نص }
+دالة foo() -> نص {
+    متغير ن = م { حقل: "أ" ، حقل2: "ب" }
+    رجع ن.حقل
+}

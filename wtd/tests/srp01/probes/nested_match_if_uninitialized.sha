@@ -1,0 +1,31 @@
+// Minimal reproducer: enum match assigning an outer local inside an if branch.
+// STATUS 2026-11-10: this program is now ACCEPTED on both routes and prints 1
+// (AO-LEGACY-MATCH-EXHAUSTIVE-FALLTHROUGH-01, #179). The historical
+// maybe-uninit false reject came from the phantom Goto(merge) after the last
+// exhaustive arm. (Code names are deliberately not spelled here: the CLI echoes
+// this source inside the report, which would trip substring assertions.)
+// The file name is kept for stable references; the pinning cell now asserts the
+// corrected behavior (see tests/srp01_real_world.rs).
+نوع دور_مستخدم { مدير، موظف، قارئ }
+
+هيكل مستخدم {
+    الدور: دور_مستخدم,
+    نشط: منطقي
+}
+
+دالة main() -> عدد {
+    متغير المستخدم = مستخدم {
+        الدور: دور_مستخدم::مدير،
+        نشط: صحيح
+    }
+    متغير مسموح = 0
+    اذا (المستخدم.نشط) {
+        طابق المستخدم.الدور {
+            مدير => { مسموح = 1 }
+            موظف => { مسموح = 0 }
+            قارئ => { مسموح = 0 }
+        }
+    }
+    اطبع_عدد(مسموح)
+    ارجع 0
+}

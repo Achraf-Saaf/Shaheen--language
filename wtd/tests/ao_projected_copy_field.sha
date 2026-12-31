@@ -1,0 +1,27 @@
+// AO-ARENA-PROJECTED-COPY-FIELD-01 witness (must be ACCEPTED and RUN).
+//
+// `متغير بداية = ع.الموقع` reads a Number field out of a non-Copy struct. The
+// value is Copy, so the read is a copy, not a partial move: the field stays
+// usable, the struct stays usable as a whole, and the program is valid.
+//
+// Measured before the fix: the arena walk recorded the field as moved and then
+// refused all three later uses (a field-moved diagnostic, then a whole-struct
+// one) while the legacy route compiled the same shape.
+// Expected output: 6, 6, 5.
+هيكل عداد {
+    الموقع: عدد,
+    المدخل: نص
+}
+
+دالة اقرا_الموضع(ع: &عداد) -> عدد {
+    أرجع ع.الموقع
+}
+
+دالة رئيسية() {
+    متغير ع = عداد { الموقع: 5, المدخل: "نص" }
+    متغير بداية = ع.الموقع
+    ع.الموقع = ع.الموقع + 1
+    أطبع_نص(عدد_إلى_نص(اقرا_الموضع(&ع)))
+    أطبع_نص(عدد_إلى_نص(ع.الموقع))
+    أطبع_نص(عدد_إلى_نص(بداية))
+}

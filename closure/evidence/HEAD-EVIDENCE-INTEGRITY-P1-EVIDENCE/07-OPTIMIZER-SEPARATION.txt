@@ -1,0 +1,23 @@
+==============================================================================
+P1 CONTROL RECORD : OPTIMIZER-STATE SEPARATION (LLVM pre / post PassManager)
+==============================================================================
+captured : 2026-10-01
+worktree : A:\wtd.worktrees\p1_exec  (detached, clean at start)
+HEAD     : 7d0ac19f06b64c7a2d0da6d438fcfb022169f189
+TREE     : 85ea4dc27eb15c824a8ca1b4329916087672bb1b
+fixture  : tests/reproducers/nested_struct_literal.sha
+source   : verbatim extraction from 00-p1_control_ledger.log (observed, not retyped)
+
+All values below are OBSERVED. Transcribed verbatim from the run, not retyped.
+
+  [§8] LLVM pre-PassManager  anchor: sha256=b612ba6448c83f43fe0ba08ebd29fb8ff2a8fec0c62a8986bc9c5f9fcdca4130 bytes=6552
+  [§8] LLVM post-PassManager anchor: sha256=781169e7d79521b342507d917fc1c3512add3cfcf320143177e778b72625bd3a bytes=5728
+  [§8] entry_point=RunPass run_count=6
+  [§8] pre hash == post hash on this fixture: false
+
+CONTROL      : Order §8
+  purpose    : pre- and post-PassManager LLVM must be separate artifacts, never one undifferentiated field
+  mutation   : none — one run, both optimizer states anchored
+  expected   : exactly one pre anchor and one post anchor, with an observed run_count >= 6
+  actual     : exactly one pre anchor and one post anchor, with an observed run_count >= 6
+  class      : Pass — the two states are distinct ANCHORS carrying distinct optimizer-state labels, even where the two bodies happen to coincide on a given fixture. entry_point is mandatory because run_count only increments inside run_pass, never in run_pipeline

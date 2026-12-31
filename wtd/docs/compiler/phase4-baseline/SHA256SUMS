@@ -1,0 +1,4 @@
+2568b8c448971538b9341fa2ad89fc39b87558860cef8889835cbb75f3561729 *d-verdict.tsv
+fd219511c1cda4748f8f92c2a437e875eceb810ee42f9e9e353dc1b2b20bd5c6 *d-diag.tsv
+# #119 gate NLL/borrow coverage over the G2 corpus (measured 2026-11-05; not M0-frozen)
+99975a30dd76ac74e6c764c7d6f2678601d32c0740e01d60a0d008eea5979763 *gate-coverage.tsv

@@ -1,0 +1,14 @@
+// AO-ARENA-PROJECTED-COPY-FIELD-01 negative control (must stay REFUSED).
+//
+// The field here owns a heap string; reading it OUT of the struct is a real
+// partial move, so using the same field again is a use-after-move. The repair
+// covers Copy fields only and must not turn this into an accept.
+هيكل صندوق {
+    محتوى: نص
+}
+
+دالة رئيسية() {
+    متغير ص = صندوق { محتوى: "أ" }
+    متغير م = ص.محتوى
+    أطبع_نص(ص.محتوى)
+}

@@ -1,0 +1,12 @@
+// I3.2 Acceptance Test 2: Generic function with bound that fails at link time
+// The bound "نسخ" (Clone) is satisfied by all types, so this should compile.
+// Expects exit code 0
+
+دالة نسخ_القيمة<ت: نسخ>(قيمة: ت) -> ت {
+    أرجع قيمة
+}
+
+دالة الرئيسي() {
+    متغير ن = نسخ_القيمة(100)
+    ارجع ن
+}

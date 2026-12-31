@@ -1,0 +1,7 @@
+{
+  "status": "error",
+  "diagnostics": [
+    {"code": "E30003", "line": 0},
+    {"code": "E30002", "line": 0}
+  ]
+}

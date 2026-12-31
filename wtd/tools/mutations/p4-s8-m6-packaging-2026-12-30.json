@@ -1,0 +1,65 @@
+{
+ "schema": 1,
+ "slice": "p4-s8-m6-packaging-2026-12-30",
+ "comment": "P4/S8: M6 packaging — Tauri externalBin sidecar + version handshake. Three planned mutations from docs/compiler/AO-P4-S8-M6-PACKAGING-PREREG-01.md section 3; each is killed by its named control. The src-tauri mutant needs the VS dev environment — run the gate through shahin_ide/scripts/vcenv-run.ps1. The shahin-lsp --version mutant is killed by the ROOT test target tests/p4_s8_m6_packaging_controls.rs, which rebuilds the bin through CARGO_BIN_EXE_shahin-lsp in the same cargo invocation (a src-tauri runner cannot rebuild the root bin — learned in S7).",
+ "mutations": [
+  {
+   "name": "p4s8-handshake-accepts-any-version",
+   "file": "shahin_ide/src-tauri/src/lsp_client.rs",
+   "find": "    if compiler_version != sidecar_version {",
+   "replace": "    if false && compiler_version != sidecar_version { // mutation: handshake accepts any version",
+   "occurrences": 1,
+   "runner": "cargo",
+   "cwd": ".",
+   "cargo": [
+    "test",
+    "--manifest-path",
+    "shahin_ide/src-tauri/Cargo.toml",
+    "--test",
+    "lsp_transport",
+    "p4s8_handshake_mismatch"
+   ],
+   "killer_tests": [
+    "p4s8_handshake_mismatch_is_refused_fail_closed"
+   ],
+   "note": "The pair check never fires -> the 9.9.9-vs-1.2.3 mock reaches ready -> the mismatch control's expect_err panics."
+  },
+  {
+   "name": "p4s8-bundled-candidate-dropped",
+   "file": "shahin_ide/src-tauri/src/lib.rs",
+   "find": "        m.start(&workspace_dir, explicit.as_deref(), &compiler, bundled.as_deref())",
+   "replace": "        m.start(&workspace_dir, explicit.as_deref(), &compiler, None) // mutation: bundled sidecar never passed",
+   "occurrences": 1,
+   "runner": "node",
+   "cwd": "shahin_ide",
+   "node": [
+    "--test",
+    "scripts/bundle-config.test.mjs"
+   ],
+   "killer_tests": [
+    "lsp_client.rs keeps bundled resolution and the version handshake"
+   ],
+   "note": "lsp_start stops forwarding the bundled candidate -> the static pin on bundled.as_deref() fails. (A process-level killer would need a packaged layout no dev machine reproduces; the pin guards the wiring directly.)"
+  },
+  {
+   "name": "p4s8-lsp-version-flag-removed",
+   "file": "src/bin/shahin_lsp.rs",
+   "find": "    if std::env::args().any(|a| a == \"--version\") {\n        println!(\"shahin-lsp {}\", env!(\"CARGO_PKG_VERSION\"));\n        return;\n    }",
+   "replace": "    // mutation: --version flag removed — the arg is ignored and the stdio loop runs",
+   "occurrences": 1,
+   "runner": "cargo",
+   "cwd": ".",
+   "cargo": [
+    "test",
+    "--offline",
+    "--test",
+    "p4_s8_m6_packaging_controls",
+    "p4s8_lsp_version"
+   ],
+   "killer_tests": [
+    "p4s8_lsp_version_flag_exits_without_stdio"
+   ],
+   "note": "--version enters the LSP serve loop instead of printing; stdin is null so it exits 0 with empty stdout -> the semver assertion fails. CARGO_BIN_EXE_shahin-lsp rebuilds the mutated bin inside this same cargo invocation."
+  }
+ ]
+}

@@ -1,7 +1,4 @@
-﻿* text=auto
-*.rs text eol=lf
-*.sha text eol=lf
-*.toml text eol=lf
-*.yml text eol=lf
-*.yaml text eol=lf
-*.md text eol=lf
+
+# Byte-exact source: the B28 freeze verifier hashes this file, so git must
+# neither convert its line endings nor normalize it on checkout.
+wtd/src/ownership_gate.rs -text

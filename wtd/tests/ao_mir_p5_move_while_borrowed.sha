@@ -1,0 +1,22 @@
+// AO-LEGACY-MUT-BORROW-LIVENESS-01 witness (measured 2026-11-05): a by-value
+// MOVE of a place while a `&متحرك` holder of that place is still live and used
+// afterwards. The arena walk refuses (`UseWhileBorrowed`, 1 diagnostic); the
+// default route accepts, links and runs, printing 4 then 9. The move is
+// therefore unsound on legacy — the later `ر.قيمة = 9` writes through a
+// reference to a value that has been moved out.
+هيكل سجل {
+    قيمة: عدد,
+    اسم: نص
+}
+
+دالة خذ(س: سجل) -> عدد {
+    أرجع س.قيمة
+}
+
+دالة رئيسية() {
+    متغير ج = سجل { قيمة: 4, اسم: "اسم_طويل_لكي_يُخصَّص" }
+    متغير ر = &متحرك ج
+    أطبع_نص(عدد_إلى_نص(خذ(ج)))
+    ر.قيمة = 9
+    أطبع_نص(عدد_إلى_نص(ر.قيمة))
+}

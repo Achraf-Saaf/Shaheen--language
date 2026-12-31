@@ -1,0 +1,6 @@
+// Test: string literal used directly in function calls only
+// Avoids variable assignment to prevent NLL move-tracking issues
+
+دالة رئيسية() {
+    اطبع_نص("Hello, World!");
+}

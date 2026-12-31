@@ -1,0 +1,17 @@
+// Test arrays - full test with Arabic keywords
+دالة الرئيسي() {
+    // Create array of 5 elements
+    متغير arr = مصفوفة_جديدة(5)
+    
+    // Set element at index 0 - need to pass pointer
+    // Note: arrays store void* so we need to convert
+    // For now, just test the array creation
+    
+    // Get array length
+    متغير len = مصفوفة_طول(arr)
+    
+    // Print the length
+    اطبع_عدد(len)
+    
+    أرجع 0
+}

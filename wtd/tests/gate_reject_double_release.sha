@@ -1,0 +1,9 @@
+// Probe: a callee releases a by-value parameter; the caller then reads it.
+// Reaches the gate on the default path (the front end accepts the program) and
+// the gate's OGA-DBLFREE finds concrete double-release evidence → Reject.
+دالة ك(س: نص) { تحرير(س); }
+دالة الرئيسية() {
+    متغير أ = "س";
+    ك(أ);
+    اطبع(أ);
+}

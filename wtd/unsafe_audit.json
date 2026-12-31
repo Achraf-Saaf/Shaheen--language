@@ -1,0 +1,116 @@
+{
+  "total_unsafe_blocks": 12,
+  "with_safety_comment": 0,
+  "without_safety_comment": 12,
+  "items": [
+    {
+      "file": "src\\arena_to_mir.rs",
+      "line": 149,
+      "code": "unsafe { &*self.pool }",
+      "has_safety_comment": false,
+      "safety_comment": "",
+      "classification": "Arena pool",
+      "required_action": "Document lifetime guarantees: pool outlives all references, single-thread access"
+    },
+    {
+      "file": "src\\ast_to_mir.rs",
+      "line": 534,
+      "code": "let tc = unsafe { &*type_context };",
+      "has_safety_comment": false,
+      "safety_comment": "",
+      "classification": "Type context",
+      "required_action": "Document that TypeContext outlives AstToMir, exclusive access during lowering"
+    },
+    {
+      "file": "src\\metrics\\memory.rs",
+      "line": 19,
+      "code": "unsafe impl<A: GlobalAlloc> GlobalAlloc for TrackingAllocator<A> {",
+      "has_safety_comment": false,
+      "safety_comment": "",
+      "classification": "Allocator",
+      "required_action": "Document that the allocator implementation is thread-safe and correct"
+    },
+    {
+      "file": "src\\metrics\\memory.rs",
+      "line": 20,
+      "code": "unsafe fn alloc(&self, layout: Layout) -> *mut u8 {",
+      "has_safety_comment": false,
+      "safety_comment": "",
+      "classification": "Needs review",
+      "required_action": "Classify unsafe block and add SAFETY: comment"
+    },
+    {
+      "file": "src\\metrics\\memory.rs",
+      "line": 28,
+      "code": "unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {",
+      "has_safety_comment": false,
+      "safety_comment": "",
+      "classification": "Needs review",
+      "required_action": "Classify unsafe block and add SAFETY: comment"
+    },
+    {
+      "file": "src\\qamar\\ffi_safe.rs",
+      "line": 42,
+      "code": "unsafe { CStr::from_ptr(ptr).to_str().ok().map(|s| s.to_string()) }",
+      "has_safety_comment": false,
+      "safety_comment": "",
+      "classification": "FFI",
+      "required_action": "Document that the pointer originates from a valid C string with null terminator"
+    },
+    {
+      "file": "src\\quality_report.rs",
+      "line": 108,
+      "code": "|| trimmed.contains(\" unsafe {\");",
+      "has_safety_comment": false,
+      "safety_comment": "",
+      "classification": "Needs review",
+      "required_action": "Classify unsafe block and add SAFETY: comment"
+    },
+    {
+      "file": "src\\semantic_arena.rs",
+      "line": 284,
+      "code": "unsafe { (*self.pool.unwrap()).get(sym) }",
+      "has_safety_comment": false,
+      "safety_comment": "",
+      "classification": "Arena pool",
+      "required_action": "Document lifetime guarantees: pool outlives all references, single-thread access"
+    },
+    {
+      "file": "src\\semantic_arena.rs",
+      "line": 689,
+      "code": "let name_str = unsafe { (*self.pool.unwrap()).get(name) };",
+      "has_safety_comment": false,
+      "safety_comment": "",
+      "classification": "Arena pool",
+      "required_action": "Document lifetime guarantees: pool outlives all references, single-thread access"
+    },
+    {
+      "file": "src\\semantic_arena.rs",
+      "line": 1216,
+      "code": "let struct_type = self.resolve_named_type(name, self.pool.map(|p| unsafe { &*p }));",
+      "has_safety_comment": false,
+      "safety_comment": "",
+      "classification": "Arena pool",
+      "required_action": "Document that Option<NonNull<T>> is safely unwrapped and dereferenced"
+    },
+    {
+      "file": "src\\semantic_arena.rs",
+      "line": 1281,
+      "code": "let pool_ref = self.pool.map(|p| unsafe { &*p });",
+      "has_safety_comment": false,
+      "safety_comment": "",
+      "classification": "Arena pool",
+      "required_action": "Document that Option<NonNull<T>> is safely unwrapped and dereferenced"
+    },
+    {
+      "file": "src\\unsafe_audit.rs",
+      "line": 135,
+      "code": "|| trimmed.contains(\" unsafe {\");",
+      "has_safety_comment": false,
+      "safety_comment": "",
+      "classification": "Needs review",
+      "required_action": "Classify unsafe block and add SAFETY: comment"
+    }
+  ],
+  "summary": "Unsafe blocks: 12 total, 0 with SAFETY comment (0.0% compliance), 12 without"
+}

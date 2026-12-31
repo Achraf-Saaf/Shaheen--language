@@ -1,0 +1,5 @@
+// P4-01: minimal accepted program. Expected: every route parses, accepts, walks.
+دالة رئيسية() {
+    متغير س = 5
+    أطبع_نص(عدد_إلى_نص(س))
+}

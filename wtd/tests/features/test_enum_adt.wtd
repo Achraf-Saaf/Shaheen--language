@@ -1,0 +1,13 @@
+// Enum with data (ADT)
+نوع نقطة {
+    Coordinate(عدد, عدد)
+    Named(x: عدد, y: عدد)
+    None
+}
+
+دالة الرئيسي() {
+    متغير p1 = نقطة::Coordinate(10, 20)
+    متغير p2 = نقطة::Named(5, 15)
+    متغير p3 = نقطة::None
+    أرجع 0
+}

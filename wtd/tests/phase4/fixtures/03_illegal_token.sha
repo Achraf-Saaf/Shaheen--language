@@ -1,0 +1,4 @@
+// P4-03: lexical defect — `@` has no token kind (Lexer -> Token::Illegal).
+دالة رئيسية() {
+    متغير س = 5 @ 3
+}

@@ -1,0 +1,24 @@
+LIBRARY "USER32.dll"
+EXPORTS
+CreateWindowExA
+CreateWindowExW
+DefWindowProcA
+DefWindowProcW
+DestroyWindow
+DispatchMessageA
+DispatchMessageW
+GetMessageA
+GetMessageW
+MessageBoxA
+MessageBoxW
+PostMessageA
+PostMessageW
+RegisterClassA
+RegisterClassW
+SendMessageA
+SendMessageW
+SetWindowTextA
+SetWindowTextW
+ShowWindow
+TranslateMessage
+UpdateWindow

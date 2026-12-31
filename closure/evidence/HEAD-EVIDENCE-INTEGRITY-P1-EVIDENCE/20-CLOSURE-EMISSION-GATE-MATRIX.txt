@@ -1,0 +1,230 @@
+================================================================================
+HEAD-EVIDENCE-INTEGRITY-P1 — CLOSURE REVIEW
+CR-2 / CR-1 EVIDENCE: THE EMISSION-GATE MATRIX
+================================================================================
+
+Worktree : A:\wtd.worktrees\p1_exec  (detached 7d0ac19)
+HEAD     : 7d0ac19f06b64c7a2d0da6d438fcfb022169f189
+TREE     : 85ea4dc27eb15c824a8ca1b4329916087672bb1b
+Binary   : wtd\target\debug\shahin.exe
+Method   : child cwd pinned into a scratch directory for every probe, so the
+           executable could never write into the P1 worktree. Verified after the
+           run: worktree porcelain still exactly 14 entries and
+           wtd/compiler_build.json still byte-identical to HEAD.
+
+THIS IS THE DECISIVE CLOSURE FINDING. It is reported as observed, not argued.
+
+
+--------------------------------------------------------------------------------
+1. THE OBSERVED MATRIX — 2 emission paths x 4 inputs
+--------------------------------------------------------------------------------
+
+PATH                  INPUT         EXIT  EMITTED  V3     FIXTURE_IDENTITY
+--build-fingerprint   missing-path  1     False    -      (nothing-emitted)
+--build-fingerprint   0-byte        1     False    -      (nothing-emitted)
+--build-fingerprint   bom-only      0     True     False  ecaa88f7fa0bf610a5a26cf545dcd3aa
+--build-fingerprint   valid         0     True     False  5ed4a2c58dcdbafdcf8f26be2db3ba8d
+--reproducible-check  missing-path  0     True     True   d41d8cd98f00b204e9800998ecf8427e
+--reproducible-check  0-byte        0     True     True   d41d8cd98f00b204e9800998ecf8427e
+--reproducible-check  bom-only      0     True     True   d41d8cd98f00b204e9800998ecf8427e
+--reproducible-check  valid         0     True     True   d41d8cd98f00b204e9800998ecf8427e
+
+V3 column = "the emitted document's evidence.fixture_identity equals EMPTY_MD5".
+
+Reading the matrix:
+
+  * The `--build-fingerprint` path is GATED. A missing path and a 0-byte file
+    both produce exit 1 and NO artifact. V3 works.
+
+  * The `--reproducible-check` path is NOT GATED. Every input — including a
+    0-byte file and a path that does not exist at all — produces exit 0 and a
+    persisted compiler_build.json whose evidence.fixture_identity is
+    d41d8cd98f00b204e9800998ecf8427e.
+
+d41d8cd98f00b204e9800998ecf8427e is the MD5 of the empty string. V3 names this
+exact value and forbids it:
+
+    evidence_provenance.rs
+        if self.fixture_identity == EMPTY_MD5 { v.push(EmptyFixture); }
+
+and the existing, passing control pins it:
+
+    tests/p1_evidence_controls.rs:238-242
+        m.fixture_identity = EMPTY_MD5.to_string();
+        let errs = m.validate().expect_err("EMPTY_MD5 fixture must be rejected");
+        assert!(errs.contains(&ManifestViolation::EmptyFixture), ...);
+
+So the value was REJECTED by validate() and then emitted to disk anyway, with
+exit code 0. This is not a label disagreement. It is a document that the rule
+set refuses, arriving in a file.
+
+
+--------------------------------------------------------------------------------
+2. THE EMITTED DOCUMENT, dumped verbatim (real schema)
+--------------------------------------------------------------------------------
+
+File : compiler_build.json, 5,784 bytes, written by an --reproducible-check run
+       whose exit code was 0.
+
+evidence top-level keys (6):
+   compiler_binary_identity  '4df178b3b32731c01915764cd0aa32319fd5e631cd89cacb07878d1d627e3fd0'
+   compiler_version          '0.1.0'
+   fixture_identity          'd41d8cd98f00b204e9800998ecf8427e'   <-- V3 forbids this
+   schema_version            'p1-evidence-1'
+   source                    dict keys=[commit, content_digest, tree, working_tree_clean]
+   stage_anchors             list[4]
+
+stage_anchors[0] verbatim:
+   arena                      {"lowering_id": 2, "codegen_id": 3}
+   artifact_bytes             2
+   artifact_hash              "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+   authority                  "AstToMir"
+   binary_identity            "4df178b3b32731c01915764cd0aa32319fd5e631cd89cacb07878d1d627e3fd0"
+   fixture_hash               "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   llvm_optimizer_state       null
+   lowering_entry_count       1
+   lowering_instance_nonce    1
+   pass_manager               {"entry_point": "NotInvoked", "run_count": 0,
+                              "pipeline_stage": "", "last_pass": "", "llvm_artifacts": []}
+   source                     {"commit": "7d0ac19f...", "tree": "85ea4dc2...",
+                              "content_digest": "e3b0c442...", "working_tree_clean": false}
+   stage                      "Mir"
+
+Anchor roles as recorded (this part is sound):
+   [0] Mir       opt=null            pass_manager.entry_point = NotInvoked, run_count = 0
+   [1] MirOpt    opt=null            entry_point = RunPass, run_count = 6,
+                                    pipeline_stage = "mir-pipeline", last_pass = "licm",
+                                    llvm_artifacts = ["pre-passmanager","post-passmanager"]
+   [2] LlvmIr    opt=PrePassManager  artifact_bytes 3463, hash 873ae158...
+   [3] LlvmIr    opt=PostPassManager artifact_bytes 3463, hash 873ae158...
+
+Note on [2]/[3]: the two PassManager anchors carry DIFFERENT optimizer-state
+labels and DIFFERENT arena codegen_ids (3 vs 4), but the SAME digest, because
+the six passes are a measured no-op on this degenerate 2-byte input. This is the
+already-disclosed finding 3, not a new one. It does mean digest alone cannot
+separate pre- from post-PassManager on such a fixture; the label and the arena
+id do.
+
+
+--------------------------------------------------------------------------------
+3. ROOT CAUSE ISOLATED BY DIFFERENTIAL, NOT INFERRED
+--------------------------------------------------------------------------------
+
+main.rs:249 (P1) reads:
+
+    let source = if let Some(path) = raw_args.iter().skip(1).find(|a| !a.starts_with("--")) {
+        std::fs::read_to_string(path).unwrap_or_default()
+
+`.skip(1).find(|a| !a.starts_with("--"))` takes the first argument that does not
+begin with "--". When the user writes
+
+    shahin --reproducible-check --iterations 2 <file>
+
+that first non-"--" argument is the ITERATION COUNT "2", not <file>. So the
+compiler tries to open a file literally named "2", fails, and
+`unwrap_or_default()` yields "".
+
+Differential proving it:
+
+  A  --reproducible-check --iterations 2 <valid.sha>
+       exit 0, fixture_identity = d41d8cd98f00b204e9800998ecf8427e   (EMPTY_MD5)
+  B  --reproducible-check <valid.sha>
+       exit 0, fixture_identity = 5ed4a2c58dcdbafdcf8f26be2db3ba8d   (real content)
+  C  --reproducible-check                (no file at all)
+       exit 0, fixture_identity = 4af73cbbdef96785686d9bbdb113c671   (built-in default)
+
+Removing only the "--iterations 2" pair changes the fixture identity from
+EMPTY_MD5 to the true digest of valid.sha. The iteration flag is therefore the
+cause, and the empty string is produced by unwrap_or_default() on the failed
+read.
+
+
+--------------------------------------------------------------------------------
+4. FAIR ATTRIBUTION — WHAT IS HEAD'S AND WHAT IS P1's
+--------------------------------------------------------------------------------
+
+Checked against HEAD directly, not assumed:
+
+  * The arg-shadowing bug is PRE-EXISTING. HEAD wtd/src/main.rs:213 is the same
+    `skip(1).find(|a| !a.starts_with("--"))` + `unwrap_or_default()` line. P1 did
+    not introduce it. HEAD has the identical construct at lines 138-139,
+    187-188 and 213-214.
+
+  * HEAD had NO manifest validation gate anywhere:
+        git show HEAD:wtd/src/main.rs | grep -E 'validate\(\)|ManifestViolation'
+        -> no matches
+    HEAD tracks neither evidence_provenance.rs nor evidence_witness.rs.
+
+  * P1 introduced V1-V7 AND the enforcement idiom, then applied that idiom to
+    ONE of the two emission paths. The diff shows P1 adding, in the
+    --build-fingerprint block only:
+        - read failure        -> exit 1
+        - empty/blank source  -> exit 1
+        - validate() failure  -> exit 1   ("do not publish what validation rejects")
+    The --reproducible-check block still carries the unguarded
+    `read_to_string(path).unwrap_or_default()` and still calls
+    build_fingerprint::collect_fingerprint() and writes the file, with no
+    validate() call anywhere on that path.
+
+So the honest split is:
+
+  PRE-EXISTING AT HEAD (not P1's defect)
+    - the --iterations value shadowing the source path
+
+  P1 GAP (P1's own defect, and the one that matters)
+    - P1 defined the rule "a manifest failing any V-rule must not be emitted",
+      then enforced it on one emission path and not the other. On the unenforced
+      path a defaulted field reached a persisted artifact.
+
+The pre-existing bug is what made the P1 gap reachable with a single ordinary
+command line. It is not an excuse for it: A4 claims no defaulted field can reach
+an emitted manifest, and one did.
+
+
+--------------------------------------------------------------------------------
+5. WHAT THIS DOES AND DOES NOT FALSIFY
+--------------------------------------------------------------------------------
+
+It DOES falsify, empirically:
+  A4  "No guessed/defaulted/\"unknown\" field can reach an emitted manifest"
+      -> fixture_identity = d41d8cd9... was produced by unwrap_or_default() and
+         reached compiler_build.json.
+  A5  "\"d41d8cd9...\" is structurally impossible"
+      -> V3 rejects it in validate(), and the control proves the rule works, but
+         the value is not impossible. It is merely unenforced on one path.
+
+It does NOT touch:
+  A1, A2, A3, A6, A7, A8, A9, A10
+      -> no observation contradicts these. Authority is still mechanically
+         sourced (NC-7), stages are still body-separated (NC-4), PassManager
+         state is still measured (A8), OBS-1 is still detect-only (NC-8), and
+         the clean-worktree binding is unaffected.
+
+The rule set itself is NOT the problem. V1-V7 are correct and NC-3/NC-4 pass.
+The defect is ENFORCEMENT COMPLETENESS: a correct rule applied at one of two
+call sites that can emit evidence.
+
+
+--------------------------------------------------------------------------------
+6. VERDICT
+--------------------------------------------------------------------------------
+
+CR-2 = FAIL.   The BOM-only limitation, considered alone, is an auxiliary
+               representation gap: ecaa88f7... is the genuine MD5 of three real
+               bytes, so no V-rule fires and no acceptance item is violated by
+               it. But it cannot be recorded as "an accepted limitation" while
+               the same emission path is observed to publish a V3-rejected
+               document for every input. The family is open.
+
+CR-1 = FAIL.   The `binary_identity().unwrap_or_default()` value "" is correctly
+               rejected by V1 (pinned by the passing control at
+               p1_evidence_controls.rs:337-341). The rule is therefore sound. But
+               CR-1 part 4 asks whether V1 rejects the manifest BEFORE evidence
+               can be accepted. On --build-fingerprint: yes. On
+               --reproducible-check: no, there is nothing to reject with. The
+               honest classification is REACHABLE, RULE CORRECT, ENFORCEMENT
+               INCOMPLETE.
+
+P1 = OPEN. Named failing criteria: A4, A5 (and therefore CR-1, CR-2, CR-7's
+enforcement clause, and CR-10's "no item unsatisfied").
+================================================================================

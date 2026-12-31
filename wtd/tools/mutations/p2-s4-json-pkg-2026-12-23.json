@@ -1,0 +1,202 @@
+{
+  "schema": 1,
+  "slice": "p2-s4-json-pkg-2026-12-23",
+  "comment": "P2/S4: strict JSON runtime + local packages (--pkg). Mutations re-introduce measured defects AO-P2-S4-JSON-PKG-DEFECT-01..05 across runtime.c (leading zero, raw control, lone surrogate, NUL escape, integer overflow, get_number bool), package_manager.rs (init overwrite), and main.rs (manifest ignored, route flag not propagated, test exit ignores failures). Each mutation is killed by registered S4 controls; restores must be byte-identical.",
+  "mutations": [
+    {
+      "name": "p2s4-json-leading-zero-accepted",
+      "file": "src/qamar/runtime.c",
+      "find": "        if (**p == '0') {\r\n            (*p)++;\r\n            if (**p >= '0' && **p <= '9') return NULL;\r\n        } else if (**p >= '1' && **p <= '9') {\r\n",
+      "replace": "        if (**p == '0') {\r\n            (*p)++;\r\n            while (**p >= '0' && **p <= '9') (*p)++;\r\n        } else if (**p >= '1' && **p <= '9') {\r\n",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s4_json_pkg_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s4_json_rejects_grammar_violations_both_routes"
+      ],
+      "note": "Removes the leading-zero rejection and consumes following integer digits so 01/-01 are accepted as numbers (DEFECT-01). The narrower one-line mutation (only guarding the rejection) survived because the trailing-data check still rejected 01; this anchor faithfully reintroduces the measured baseline."
+    },
+    {
+      "name": "p2s4-json-raw-control-accepted",
+      "file": "src/qamar/runtime.c",
+      "find": "        if ((unsigned char)**p < 0x20) { free(b.data); return NULL; }\r\n",
+      "replace": "        if (0) { free(b.data); return NULL; }\r\n",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s4_json_pkg_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s4_json_rejects_grammar_violations_both_routes"
+      ],
+      "note": "Removes the unescaped control-character rejection in JSON strings so raw newline/tab are accepted (DEFECT-01)."
+    },
+    {
+      "name": "p2s4-json-lone-surrogate-accepted",
+      "file": "src/qamar/runtime.c",
+      "find": "                    if (cp >= 0xD800 && cp <= 0xDBFF) {\r\n                        if ((*p)[0] != '\\\\' || (*p)[1] != 'u') { free(b.data); return NULL; }\r\n                        *p += 2;\r\n                        uint32_t low = 0;\r\n                        if (!json_parse_hex4(p, &low)) { free(b.data); return NULL; }\r\n                        if (low < 0xDC00 || low > 0xDFFF) { free(b.data); return NULL; }\r\n                        cp = 0x10000 + (((cp - 0xD800) << 10) | (low - 0xDC00));\r\n                    } else if (cp >= 0xDC00 && cp <= 0xDFFF) {\r\n                        free(b.data);\r\n                        return NULL;\r\n                    }\r",
+      "replace": "                    /* mutation: encode any code point including lone surrogates as raw UTF-8 */\r",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s4_json_pkg_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s4_json_surrogates_nul_and_invalid_utf8_rejected_both_routes"
+      ],
+      "note": "Bypasses surrogate pairing/rejection so a lone surrogate is emitted as invalid raw UTF-8 bytes (DEFECT-01)."
+    },
+    {
+      "name": "p2s4-json-nul-escape-accepted",
+      "file": "src/qamar/runtime.c",
+      "find": "                    if (cp == 0) { free(b.data); return NULL; }\r\n",
+      "replace": "                    if (0) { free(b.data); return NULL; }\r\n",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s4_json_pkg_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s4_json_surrogates_nul_and_invalid_utf8_rejected_both_routes"
+      ],
+      "note": "Accepts \\u0000 instead of rejecting it fail-closed, allowing silent string truncation (DEFECT-01)."
+    },
+    {
+      "name": "p2s4-json-number-overflow-saturates",
+      "file": "src/qamar/runtime.c",
+      "find": "            if (endptr != tmp + nlen || errno == ERANGE) return NULL;\r\n",
+      "replace": "            if (endptr != tmp + nlen) return NULL;\r\n",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s4_json_pkg_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s4_json_number_range_and_finite_contract_both_routes"
+      ],
+      "note": "Drops the i64 ERANGE rejection so integer overflow saturates to LLONG_MAX/MIN instead of failing (DEFECT-01)."
+    },
+    {
+      "name": "p2s4-json-get-number-bool",
+      "file": "src/qamar/runtime.c",
+      "find": "    if (n->kind == SHAHIN_JSON_NUMBER) return n->int_val;\r\n",
+      "replace": "    if (n->kind == SHAHIN_JSON_NUMBER || n->kind == SHAHIN_JSON_BOOL) return n->int_val;\r\n",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s4_json_pkg_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s4_json_build_query_and_api_type_contract_both_routes",
+        "p2_s4_json_number_range_and_finite_contract_both_routes"
+      ],
+      "note": "Restores accepting BOOL as a number in shahin_json_get_number (DEFECT-01)."
+    },
+    {
+      "name": "p2s4-pkg-init-overwrites-existing",
+      "file": "src/package_manager.rs",
+      "find": "        if manifest_path.exists() {\n            return Err(PackageError::ManifestExists(manifest_path));\n        }\n",
+      "replace": "        /* mutation: existing manifest overwritten */\n",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s4_json_pkg_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s4_pkg_init_creates_and_refuses_overwrite_both_routes",
+        "p2_s4_pkg_library_init_contract_both_routes"
+      ],
+      "note": "Removes the existing-manifest refusal in PackageManager::init so init overwrites shahin.toml (DEFECT-02)."
+    },
+    {
+      "name": "p2s4-pkg-build-ignores-manifest",
+      "file": "src/main.rs",
+      "find": "                let manifest = match shahin::package_manager::PackageManifest::from_file(&manifest_path) {\r\n                    Ok(m) => m,\r\n                    Err(e) => {\r\n                        eprintln!(\"فشل قراءة shahin.toml: {e}\");\r\n                        std::process::exit(1);\r\n                    }\r\n                };\r",
+      "replace": "                let manifest = shahin::package_manager::PackageManifest::from_file(&manifest_path)\r\n                    .unwrap_or_else(|_| {\r\n                        shahin::package_manager::PackageManifest::new(\r\n                            \"fallback\".to_string(),\r\n                            \"0.0.0\".to_string(),\r\n                        )\r\n                    });\r",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s4_json_pkg_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s4_pkg_build_manifest_and_binary_entry_contract_both_routes",
+        "p2_s4_pkg_test_import_compile_error_and_no_tests_both_routes"
+      ],
+      "note": "Tolerates missing/malformed shahin.toml and falls back to src/main.sha instead of failing closed (DEFECT-03)."
+    },
+    {
+      "name": "p2s4-pkg-route-arena-not-propagated",
+      "file": "src/main.rs",
+      "find": "                    .find(|a| a.as_str() == \"--arena\" || a.as_str() == \"--legacy\")\r\n",
+      "replace": "                    .find(|_a| false)\r\n",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s4_json_pkg_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s4_pkg_build_multifile_project_one_command_both_routes",
+        "p2_s4_pkg_test_in_language_unit_tests_pass_fail_both_routes"
+      ],
+      "note": "Stops propagating --arena/--legacy to the child compile for --pkg build/test (DEFECT-04)."
+    },
+    {
+      "name": "p2s4-pkg-test-exit-ignores-failures",
+      "file": "src/main.rs",
+      "find": "                    std::process::exit(if failed == 0 { 0 } else { 1 });\r\n",
+      "replace": "                    std::process::exit(0);\r\n",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s4_json_pkg_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s4_pkg_test_in_language_unit_tests_pass_fail_both_routes",
+        "p2_s4_pkg_test_import_compile_error_and_no_tests_both_routes"
+      ],
+      "note": "Makes --pkg test exit 0 even when one or more tests failed (DEFECT-03/contract)."
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+// argument_read_is_legal: passing a value into a function by value does not
+// consume the caller's variable. The callee borrows caller memory and the
+// caller may read, re-pass and move it afterwards.
+// Pinned by ADR-OWNERSHIP-ARGUMENT-TRANSFER-01.
+هيكل بيانات {
+    قيمة: عدد
+}
+
+دالة استقبل(د: بيانات) -> عدد {
+    رجع د.قيمة
+}
+
+دالة رئيسيه() -> عدد {
+    متغير أ = بيانات { قيمة: 80 }
+    متغير ن = استقبل(أ)
+    متغير م = استقبل(أ)   // المنادي ما زال يملك أ
+    متغير ب = أ            // النقل الحقيقي يحدث هنا فقط
+    رجع ن + م + ب.قيمة
+}

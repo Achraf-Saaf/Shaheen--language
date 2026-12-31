@@ -1,0 +1,3 @@
+// Minimal test - just parse stdlib types
+متغير س = 5
+اطبع_عدد(س)

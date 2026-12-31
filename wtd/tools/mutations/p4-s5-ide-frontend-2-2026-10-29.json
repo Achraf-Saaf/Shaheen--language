@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "slice": "p4-s5-ide-frontend-2-2026-10-29",
+  "comment": "P4/S5: IDE frontend part 2 (M3.4-M3.7). Three planned mutations from docs/compiler/AO-P4-S5-IDE-FRONTEND-2-PREREG-01.md section 2. runner=node entries execute node --experimental-strip-types --test scripts/<file> with cwd=shahin_ide.",
+  "mutations": [
+    {
+      "name": "p4s5-rename-not-atomic",
+      "file": "shahin_ide/src/shahinLsp.ts",
+      "find": "      view.dispatch({\n        changes: specs,\n        selection: { anchor: specs[0].from + specs[0].insert.length },\n        scrollIntoView: true,\n      });",
+      "replace": "      for (const spec of specs) {\n        view.dispatch({ changes: [spec], scrollIntoView: true });\n      } // mutation: one dispatch per edit — undo is no longer atomic",
+      "occurrences": 1,
+      "runner": "node",
+      "cwd": "shahin_ide",
+      "node": [
+        "--experimental-strip-types",
+        "--test",
+        "scripts/lsp-nav.test.mjs"
+      ],
+      "killer_tests": [
+        "nav_rename_applies_workspace_edit_atomically"
+      ],
+      "note": "WorkspaceEdit applied as N separate dispatches -> N undo steps -> a single undo no longer restores the whole rename -> control 4 fails."
+    },
+    {
+      "name": "p4s5-rename-cancel-still-applies",
+      "file": "shahin_ide/src/shahinLsp.ts",
+      "find": "    if (newName == null || newName === \"\") return; // cancel: nothing sent",
+      "replace": "    // mutation: cancel falls through and still sends the request",
+      "occurrences": 1,
+      "runner": "node",
+      "cwd": "shahin_ide",
+      "node": [
+        "--experimental-strip-types",
+        "--test",
+        "scripts/lsp-nav.test.mjs"
+      ],
+      "killer_tests": [
+        "nav_rename_cancel_sends_nothing"
+      ],
+      "note": "promptRename resolving null no longer aborts -> an lsp_rename request is sent on cancel -> control 5 fails."
+    },
+    {
+      "name": "p4s5-status-ready-lies",
+      "file": "shahin_ide/src/shahinLsp.ts",
+      "find": "    case \"degraded\":\n      return { label: \"LSP: متدهور — التحليل غير متاح\", unavailable: true };",
+      "replace": "    case \"degraded\":\n      return { label: \"LSP: جاهز\", unavailable: false }; // mutation: degraded reported as ready",
+      "occurrences": 1,
+      "runner": "node",
+      "cwd": "shahin_ide",
+      "node": [
+        "--experimental-strip-types",
+        "--test",
+        "scripts/lsp-nav.test.mjs"
+      ],
+      "killer_tests": [
+        "status_bar_never_says_no_problems"
+      ],
+      "note": "Degraded status is reported as a clean ready state -> the status bar lies about analysis availability -> control 10 fails."
+    }
+  ]
+}

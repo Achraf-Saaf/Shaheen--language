@@ -1,0 +1,18 @@
+// AO-TEMPORARY-BORROW-REGION-01 / AO-ARENA-REF-ANNOT-01 witness.
+// The Arena route must: (1) type `س` as a reference to `عدّاد` (not Unknown),
+// (2) let the store through `&متحرك` reach the caller's variable — the program
+// prints 42, and (3) not report the following read of `ج` as UseWhileBorrowed:
+// the borrow was a temporary that died with the call.
+هيكل عدّاد {
+    قيمة: عدد
+}
+
+دالة زِد(س: &متحرك عدّاد) {
+    س.قيمة = س.قيمة + 1
+}
+
+دالة رئيسية() {
+    متغير ج = عدّاد { قيمة: 41 }
+    زِد(&متحرك ج)
+    أطبع_نص(عدد_إلى_نص(ج.قيمة))
+}

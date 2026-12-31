@@ -1,0 +1,9 @@
+// Struct test
+هيكل Point {
+    x:Number
+    y:Number
+}
+
+دالة الرئيسي() {
+    أرجع 0
+}

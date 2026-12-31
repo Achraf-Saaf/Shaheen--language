@@ -1,0 +1,743 @@
+{
+  "total_dead_code": 92,
+  "total_allow_dead_code": 60,
+  "total_unused_imports": 0,
+  "items": [
+    {
+      "file": "src\\analysis.rs",
+      "line": 139,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: struct MemorySSA { version: usize }",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\arena_to_mir.rs",
+      "line": 170,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn define_var_with_type(&mut self, name: SymbolId, id: LocalId, ty: TypeId) {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\arena_to_mir.rs",
+      "line": 171,
+      "kind": "unused_function",
+      "code": "fn define_var_with_type(&mut self, name: SymbolId, id: LocalId, ty: TypeId) {",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\arena_to_mir.rs",
+      "line": 239,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // Legacy: replaced by semantic lookup in arena pipeline // next: fn extract_enum_name_from_type_id(&self, type_id: TypeId) -> Option<String> {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\ast_to_mir.rs",
+      "line": 280,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn current_stmt_idx(&self, mir: &MirFunction, block: BlockId) -> usize {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\ast_to_mir.rs",
+      "line": 281,
+      "kind": "unused_function",
+      "code": "fn current_stmt_idx(&self, mir: &MirFunction, block: BlockId) -> usize {",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\borrow_check.rs",
+      "line": 155,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: polonius_next: Option<PoloniusNextEngine>,",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\borrow_check.rs",
+      "line": 829,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn analyze_variable_states_across_yields(&mut self, mir: &MirFunction) -> Vec<YieldPointState> {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\borrow_check.rs",
+      "line": 830,
+      "kind": "unused_function",
+      "code": "fn analyze_variable_states_across_yields(&mut self, mir: &MirFunction) -> Vec<YieldPointState> {",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\dead_code_audit.rs",
+      "line": 38,
+      "kind": "allow(dead_code)",
+      "code": "if code.contains(\"#[allow(dead_code)]\") || code.contains(\"#[warn(unused)]\") { // next: return (\"Reserved\".into(), \"Remove annotation — either delete code or add #[allow(dead_code)] with justification comment\".into());",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\dead_code_audit.rs",
+      "line": 39,
+      "kind": "allow(dead_code)",
+      "code": "return (\"Reserved\".into(), \"Remove annotation — either delete code or add #[allow(dead_code)] with justification comment\".into()); // next: }",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\dead_code_audit.rs",
+      "line": 95,
+      "kind": "allow(dead_code)",
+      "code": "// #[allow(dead_code)] // next: if trimmed.contains(\"#[allow(dead_code)]\") || trimmed.contains(\"#[warn(unused)]\") {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\dead_code_audit.rs",
+      "line": 96,
+      "kind": "allow(dead_code)",
+      "code": "if trimmed.contains(\"#[allow(dead_code)]\") || trimmed.contains(\"#[warn(unused)]\") { // next: report.total_allow_dead_code += 1;",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\dead_code_audit.rs",
+      "line": 116,
+      "kind": "allow(dead_code)",
+      "code": "if i > 0 && lines[i-1].trim() == \"#[allow(dead_code)]\" { // next: report.total_dead_code += 1;",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\integration_tests.rs",
+      "line": 181,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn create_simple_function() -> MirFunction {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\integration_tests.rs",
+      "line": 182,
+      "kind": "unused_function",
+      "code": "fn create_simple_function() -> MirFunction {",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\integration_tests.rs",
+      "line": 215,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn create_function_with_constants() -> MirFunction {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\integration_tests.rs",
+      "line": 216,
+      "kind": "unused_function",
+      "code": "fn create_function_with_constants() -> MirFunction {",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\integration_tests.rs",
+      "line": 248,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn create_function_with_escapes() -> MirFunction {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\integration_tests.rs",
+      "line": 249,
+      "kind": "unused_function",
+      "code": "fn create_function_with_escapes() -> MirFunction {",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\integration_tests.rs",
+      "line": 268,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn create_function_with_critical_edge() -> MirFunction {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\integration_tests.rs",
+      "line": 269,
+      "kind": "unused_function",
+      "code": "fn create_function_with_critical_edge() -> MirFunction {",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\integration_tests.rs",
+      "line": 300,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn create_function_with_moves() -> MirFunction {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\integration_tests.rs",
+      "line": 301,
+      "kind": "unused_function",
+      "code": "fn create_function_with_moves() -> MirFunction {",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\integration_tests.rs",
+      "line": 325,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn create_function_with_phi() -> MirFunction {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\integration_tests.rs",
+      "line": 326,
+      "kind": "unused_function",
+      "code": "fn create_function_with_phi() -> MirFunction {",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\integration_tests.rs",
+      "line": 362,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn create_function_with_dead_code() -> MirFunction {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\integration_tests.rs",
+      "line": 363,
+      "kind": "unused_function",
+      "code": "fn create_function_with_dead_code() -> MirFunction {",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\integration_tests.rs",
+      "line": 386,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn create_function_with_expressions() -> MirFunction {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\integration_tests.rs",
+      "line": 387,
+      "kind": "unused_function",
+      "code": "fn create_function_with_expressions() -> MirFunction {",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\lib.rs",
+      "line": 2344,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: const LEXER_EXTERN_HEADER: &str = r#\"",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\lib.rs",
+      "line": 2359,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn strip_imports(source: &str) -> String {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\lib.rs",
+      "line": 2360,
+      "kind": "unused_function",
+      "code": "fn strip_imports(source: &str) -> String {",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\metrics\\json.rs",
+      "line": 3,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn json_escape(s: &str) -> String {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\metrics\\json.rs",
+      "line": 4,
+      "kind": "unused_function",
+      "code": "fn json_escape(s: &str) -> String {",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\metrics\\json.rs",
+      "line": 24,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn kv_str(key: &str, val: &str) -> String {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\metrics\\json.rs",
+      "line": 25,
+      "kind": "unused_function",
+      "code": "fn kv_str(key: &str, val: &str) -> String {",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\mir_to_ir.rs",
+      "line": 2723,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn unary_op_to_string(&self, op: &UnaryOp) -> String {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\mir_to_ir.rs",
+      "line": 2724,
+      "kind": "unused_function",
+      "code": "fn unary_op_to_string(&self, op: &UnaryOp) -> String {",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\mir_to_ir.rs",
+      "line": 2733,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // Legacy: replaced by local type inference in MIR passes // next: fn ir_type_for_place(&self, place: &Place) -> String {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\nll.rs",
+      "line": 384,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn track_rvalue_last_uses(",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\nll.rs",
+      "line": 385,
+      "kind": "unused_function",
+      "code": "fn track_rvalue_last_uses(",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\nll.rs",
+      "line": 421,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn track_operand_last_uses(",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\nll.rs",
+      "line": 422,
+      "kind": "unused_function",
+      "code": "fn track_operand_last_uses(",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\parallel.rs",
+      "line": 133,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: id: usize,",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\parser.rs",
+      "line": 65,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn identifier(&self, value: String) -> Identifier {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\parser.rs",
+      "line": 66,
+      "kind": "unused_function",
+      "code": "fn identifier(&self, value: String) -> Identifier {",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\parser.rs",
+      "line": 77,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn is_field_name_token(token: &Token) -> bool {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\parser.rs",
+      "line": 78,
+      "kind": "unused_function",
+      "code": "fn is_field_name_token(token: &Token) -> bool {",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\parser.rs",
+      "line": 196,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn recover_to_statement_start(&mut self) {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\parser.rs",
+      "line": 197,
+      "kind": "unused_function",
+      "code": "fn recover_to_statement_start(&mut self) {",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\parser.rs",
+      "line": 204,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn recover_from_error(&mut self) -> bool {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\parser.rs",
+      "line": 205,
+      "kind": "unused_function",
+      "code": "fn recover_from_error(&mut self) -> bool {",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\parser.rs",
+      "line": 1514,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn current_token_is(&self, t: Token) -> bool {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\parser.rs",
+      "line": 1515,
+      "kind": "unused_function",
+      "code": "fn current_token_is(&self, t: Token) -> bool {",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\polonius.rs",
+      "line": 2205,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: num_regions: usize,",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\qamar\\memory.rs",
+      "line": 54,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: pub fn smart_allocate(",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\qamar\\memory.rs",
+      "line": 105,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn allocate_stack(",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\qamar\\memory.rs",
+      "line": 106,
+      "kind": "unused_function",
+      "code": "fn allocate_stack(",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\qamar\\memory.rs",
+      "line": 133,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn allocate_heap(",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\qamar\\memory.rs",
+      "line": 134,
+      "kind": "unused_function",
+      "code": "fn allocate_heap(",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\qamar\\memory.rs",
+      "line": 157,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: pub fn get_type_size(&self, ty: &IrType) -> u64 {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\qamar\\memory.rs",
+      "line": 175,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: pub fn reset_stack(&mut self) {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\qamar\\memory.rs",
+      "line": 181,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn allocate_from_arena(",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\qamar\\memory.rs",
+      "line": 182,
+      "kind": "unused_function",
+      "code": "fn allocate_from_arena(",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\qamar\\memory.rs",
+      "line": 214,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn allocate_from_pool(",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\qamar\\memory.rs",
+      "line": 215,
+      "kind": "unused_function",
+      "code": "fn allocate_from_pool(",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\qamar\\safety.rs",
+      "line": 14,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: Local,",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\qamar\\safety.rs",
+      "line": 21,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: Store,",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\qamar\\safety.rs",
+      "line": 29,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: scope_level: usize,",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\qamar\\safety.rs",
+      "line": 103,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn analyze_block(&mut self, var_name: &str, statements: &[Box<dyn Statement>]) {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\qamar\\safety.rs",
+      "line": 104,
+      "kind": "unused_function",
+      "code": "fn analyze_block(&mut self, var_name: &str, statements: &[Box<dyn Statement>]) {",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\quality_report.rs",
+      "line": 149,
+      "kind": "allow(dead_code)",
+      "code": "// #[allow(dead_code)] or #[warn(unused)] markers // next: if trimmed.contains(\"#[allow(dead_code)]\") || trimmed.contains(\"#[warn(unused)]\") {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\quality_report.rs",
+      "line": 150,
+      "kind": "allow(dead_code)",
+      "code": "if trimmed.contains(\"#[allow(dead_code)]\") || trimmed.contains(\"#[warn(unused)]\") { // next: report.total_dead_code += 1;",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\region_inference.rs",
+      "line": 495,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: graph: ConstraintGraph,",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\region_inference.rs",
+      "line": 504,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: num_region_vars: usize,",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\region_inference.rs",
+      "line": 513,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: num_region_vars: usize,",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\semantic.rs",
+      "line": 605,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: struct Variable {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\semantic.rs",
+      "line": 677,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn update_type(&mut self, name: &str, new_type: ShahinType) {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\semantic.rs",
+      "line": 678,
+      "kind": "unused_function",
+      "code": "fn update_type(&mut self, name: &str, new_type: ShahinType) {",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\semantic.rs",
+      "line": 700,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn get_recursive(&self, name: &str) -> Option<(ShahinType, usize)> {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\semantic.rs",
+      "line": 701,
+      "kind": "unused_function",
+      "code": "fn get_recursive(&self, name: &str) -> Option<(ShahinType, usize)> {",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\semantic.rs",
+      "line": 807,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: // اسم الدالة -> قائمة المعاملات العامة",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\semantic.rs",
+      "line": 821,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: imported_functions: HashMap<String, (Vec<ShahinType>, ShahinType)>,",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\semantic.rs",
+      "line": 830,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: pub instantiated_generics: HashMap<(String, String), String>,",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\semantic.rs",
+      "line": 2203,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn is_var_in_current_scope(&self, name: &str) -> bool {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\semantic.rs",
+      "line": 2204,
+      "kind": "unused_function",
+      "code": "fn is_var_in_current_scope(&self, name: &str) -> bool {",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\semantic.rs",
+      "line": 2217,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn is_var_in_outer_scope(&self, name: &str) -> bool {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\semantic.rs",
+      "line": 2218,
+      "kind": "unused_function",
+      "code": "fn is_var_in_outer_scope(&self, name: &str) -> bool {",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    },
+    {
+      "file": "src\\semantic_arena.rs",
+      "line": 144,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: type_param_stack: Vec<HashMap<SymbolId, TypeId>>,",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\semantic_arena.rs",
+      "line": 375,
+      "kind": "allow(dead_code)",
+      "code": "#[allow(dead_code)] // next: fn lookup_type_id(&self, name: SymbolId) -> Option<TypeId> {",
+      "classification": "Reserved",
+      "suggestion": "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment"
+    },
+    {
+      "file": "src\\semantic_arena.rs",
+      "line": 376,
+      "kind": "unused_function",
+      "code": "fn lookup_type_id(&self, name: SymbolId) -> Option<TypeId> {",
+      "classification": "Needs review",
+      "suggestion": "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used"
+    }
+  ]
+}

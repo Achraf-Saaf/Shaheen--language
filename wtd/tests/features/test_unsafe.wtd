@@ -1,0 +1,7 @@
+// اختبار unsafe blocks
+دالة الرئيسي() {
+    غير_امن {
+        اطبع("inside unsafe block")
+    }
+    أرجع 0
+}

@@ -1,0 +1,35 @@
+==============================================================================
+P1 CONTROL RECORD : STAGE SEPARATION (MIR / MIR-OPT / LLVM-IR) + EXPLICIT ABSENCE
+==============================================================================
+captured : 2026-10-01
+worktree : A:\wtd.worktrees\p1_exec  (detached, clean at start)
+HEAD     : 7d0ac19f06b64c7a2d0da6d438fcfb022169f189
+TREE     : 85ea4dc27eb15c824a8ca1b4329916087672bb1b
+fixture  : tests/reproducers/nested_struct_literal.sha
+source   : verbatim extraction from 00-p1_control_ledger.log (observed, not retyped)
+
+All values below are OBSERVED. Transcribed verbatim from the run, not retyped.
+
+  [N4] stage separability, by content hash and by token
+    stage=Mir      token=MIR      bytes=4501   sha256=74285d1b62a2a24f6441f65ae1593765e18c2ee0158f1b0250ddee25d1a7ac49
+    stage=MirOpt   token=MIR-OPT  bytes=4386   sha256=7ac077796ecc3b23543b536fb54b41ad49fc2e57c1b9219e6da72e7c077c139d
+    stage=LlvmIr   token=LLVM-IR  bytes=5728   sha256=781169e7d79521b342507d917fc1c3512add3cfcf320143177e778b72625bd3a
+
+CONTROL      : N4 = NC-4
+  purpose    : MIR, MIR-OPT and LLVM-IR must be mechanically separable, never inferred from stdout
+  mutation   : none — three stages derived from one fixture under one authority
+  expected   : 3 pairwise-distinct content hashes and 3 distinct machine tokens
+  actual     : 3 pairwise-distinct content hashes and 3 distinct machine tokens
+  class      : Pass — separability is by content hash; the token is a cross-check, not the oracle
+
+  [§7] MIR-opt without an optimizer -> absent, reason = optimizer not executed on this path; MIR-opt absent by construction
+  [§7] manifest.anchor(MirOpt)    = None
+  [§7] manifest.anchor(Mir)       = present = true
+  [§7] recorded absent stages     = [(MirOpt, "optimizer not executed on this path; MIR-opt absent by construction"), (LlvmIr, "post-passmanager not requested")]
+
+CONTROL      : Order §7 / §4
+  purpose    : a stage that does not exist must be represented explicitly, never substituted by another stage's hash
+  mutation   : ArenaPolicy::Canonical with the optimizer NOT run, so the MIR-opt stage genuinely does not exist
+  expected   : explicit absent record with a reason; no MIR-opt anchor; MIR anchor still present
+  actual     : explicit absent record with a reason; no MIR-opt anchor; MIR anchor still present
+  class      : Absent { reason } — the unoptimized MIR hash is NOT reused as the MIR-opt hash, and the stage is not inferred from stdout

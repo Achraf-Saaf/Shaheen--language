@@ -1,0 +1,13 @@
+// I3.2 Acceptance Test 6: Multiple type parameters with different bounds
+// T: قابل_للطباعة (primitives satisfy this)
+// ب: نسخ (all types satisfy this)
+// Expects exit code 10
+
+دالة مزدوج<ت: قابل_للطباعة>(أ: ت, ب: عدد) -> عدد {
+    ارجع 10
+}
+
+دالة الرئيسي() {
+    متغير ن = مزدوج("مرحبا", 3)
+    ارجع ن
+}

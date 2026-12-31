@@ -1,0 +1,33 @@
+fixture	route	code	message	line	col	span_kind	byte_start	byte_end
+01_valid	lib	NONE	????? ????!			none		
+02_syntax_missing_brace	lib	NONE	????? ????!			none		
+03_illegal_token	parse	NONE	لا يوجد معرب بادئ للرمز Illegal('@') في السطر (pos:9)			none		
+03_illegal_token	lib	NONE	لا يوجد معرب بادئ للرمز Illegal('@') في السطر (pos:9)			none		
+03_illegal_token	lsp	E-SYNTAX	لا يوجد معرب بادئ للرمز Illegal('@') في السطر (pos:9)	2	19	real		
+04_undefined_name	default	E20001	المتغير 'غير_موجود' غير معرّف	0	0	synthetic		
+04_undefined_name	arena	None	متغير غير معرّف: غير_موجود			none		
+04_undefined_name	lib	NONE	متغير غير معرّف: غير_موجود			none		
+04_undefined_name	lsp	E-UNKNOWN-NAME	متغير غير معرّف: غير_موجود	2	12	real		
+05_use_after_move	default	E30003	خطأ ملكية: استخدام متغير منقول (Moved Value) 'ا'	1	0	synthetic		
+05_use_after_move	walk	NONE	لا يمكن استخدام المتغير: UseAfterMove { variable: "ا", move_location: Span { start: Position { line: 9, column: 19 }, end: Position { line: 9, column: 19 } }, use_location: Span { start: Position { line: 9, column: 19 }, end: Position { line: 9, column: 19 } } }			none		
+05_use_after_move	lib	NONE	خطأ ملكية: استخدام متغير منقول (Moved Value) 'ا'			none		
+05_use_after_move	lsp	E-USE-AFTER-MOVE	لا يمكن استخدام المتغير «ا» بعد نقله (استخدام بعد النقل).	8	12	real		
+06_import_main	default	E20004	تعذر إيجاد الملف: 06_mod.sha	0	0	synthetic		
+06_import_main	default	E30010	توقيع الملكية مفقود للدالة 'تحيه': لا يوجد توقيع مسجَّل بهذا الاسم	1	0	synthetic		
+06_import_main	arena	None	تعذر إيجاد الملف: 06_mod.sha			none		
+06_import_main	arena	None	متغير غير معرّف: تحيه			none		
+06_import_main	lib	NONE	تعذر إيجاد الملف: 06_mod.sha			none		
+06_import_main	lib	NONE	متغير غير معرّف: تحيه			none		
+06_import_main	lsp	E-TYPE	تعذر إيجاد الملف: 06_mod.sha	0	0	real		
+06_import_main	lsp	E-UNKNOWN-NAME	متغير غير معرّف: تحيه	4	12	real		
+06_mod	lib	NONE	????? ????!			none		
+07_stdlib_extern	lib	NONE	????? ????!			none		
+08_arabic_variant	lib	NONE	????? ????!			none		
+09_bool_return	lib	NONE	????? ????!			none		
+10_type_mismatch	default	E20003	تضارب في الأنواع: عدد لا يتطابق مع نص	0	0	synthetic		
+10_type_mismatch	default	E20003	نوع المتغير المذكور 'عدد' لا يتطابق مع نوع القيمة المسندة 'نص'	0	0	synthetic		
+10_type_mismatch	arena	None	تضارب في الأنواع: 'س' لا يتطابق مع Str			none		
+10_type_mismatch	lib	NONE	تضارب في الأنواع: 'س' لا يتطابق مع Str			none		
+10_type_mismatch	lsp	E-TYPE	تضارب في الأنواع: عدد لا يتطابق مع نص	0	0	real		
+10_type_mismatch	lsp	E-TYPE	نوع المتغير المذكور 'عدد' لا يتطابق مع نوع القيمة المسندة 'نص'	0	0	real		
+10_type_mismatch	lsp	E-TYPE	تضارب في الأنواع: 'س' لا يتطابق مع Str	2	4	real		

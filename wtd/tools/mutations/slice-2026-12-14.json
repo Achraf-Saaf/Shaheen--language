@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "slice": "close-19-red-cells-2026-12-14",
+  "comment": "Deliberate source mutations re-introducing each defect this slice fixed. Each entry must be KILLED by its named control; the runner restores the file byte-for-byte and verifies the SHA-256.",
+  "mutations": [
+    {
+      "name": "a2-instantiation-ceiling-4097",
+      "file": "src/arena_to_mir.rs",
+      "find": "        const MAX_UNIQUE_INSTANTIATIONS: usize = 4096;",
+      "replace": "        const MAX_UNIQUE_INSTANTIATIONS: usize = 4097;",
+      "occurrences": 1,
+      "cargo": ["test", "--offline", "--test", "mfc_a2_instantiation_ceiling", "-j", "2"],
+      "killer_tests": ["a2_01_ceiling_at_4096_unique_instances"],
+      "note": "MFC-A2: one identity past the frozen ceiling must be rejected; a ceiling of 4097 admits it."
+    },
+    {
+      "name": "a1-dependency-dedup-off",
+      "file": "src/arena_to_mir.rs",
+      "find": "        if targets.iter().any(|existing| existing == to) {",
+      "replace": "        if false {",
+      "occurrences": 1,
+      "cargo": ["test", "--offline", "--lib", "test_i8_6_duplicate_dependency_is_registered_once", "-j", "2"],
+      "killer_tests": [
+        "test_i8_6_duplicate_dependency_is_registered_once"
+      ],
+      "note": "E1.6/F1: a caller->callee edge is registered once; disabling dedup doubles dep_graph_edges."
+    },
+    {
+      "name": "storage-dead-per-block-guard-off",
+      "file": "src/ast_to_mir.rs",
+      "find": "                    if !already_dead_here {",
+      "replace": "                    if true {",
+      "occurrences": 2,
+      "cargo": ["test", "--offline", "--test", "sh_unification_01_parity_v2", "-j", "2"],
+      "killer_tests": [
+        "parity_v2_mir_observation_captures_semantic_shape_without_claiming_equivalence"
+      ],
+      "note": "StorageDead ends once per block; removing the guard restores the duplicated Assign,StorageDead x4 shape."
+    },
+    {
+      "name": "loan-holder-copy-propagation-off",
+      "file": "src/ownership_gate.rs",
+      "find": "                                if holders.contains(&source) {",
+      "replace": "                                if false {",
+      "occurrences": 2,
+      "cargo": ["test", "--offline", "--test", "element_borrow_place", "-j", "2"],
+      "killer_tests": [
+        "element_store_rejects_borrow_created_in_branch_and_used_after_join"
+      ],
+      "note": "The token-holder set must survive Copy/Move through multiple holders; disabling propagation hides the branch-join crossing."
+    }
+  ]
+}

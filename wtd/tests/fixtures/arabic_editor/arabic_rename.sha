@@ -1,0 +1,4 @@
+// Rename testing — identifier used in multiple places
+متغير قيمة: عدد = 10;
+متغير نتيجة = قيمة * 2;
+اطبع(قيمة);

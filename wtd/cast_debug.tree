@@ -1,0 +1,7 @@
+0 NumberLiteral { value: 1, span: SpanId(4) }
+1 TypeAnnotation { name: SymbolId(1), params: [], span: SpanId(3) }
+2 CastExpression { expression: NodeId(0), target_type: NodeId(1), is_unsafe: true, span: SpanId(3) }
+3 ExpressionStatement { expression: NodeId(2), span: SpanId(2) }
+4 BlockStatement { statements: [NodeId(3)], span: SpanId(1) }
+5 FunctionDeclaration { name: SymbolId(0), params: [], return_type: None, body: NodeId(4), is_public: false, is_async: false, span: SpanId(0), generics: [] }
+6 Program { statements: [NodeId(5)], span: SpanId(5) }

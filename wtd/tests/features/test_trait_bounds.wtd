@@ -1,0 +1,26 @@
+// Test generic functions with trait bounds
+// Syntax: دالة<T: نسخ>(value: T) -> T
+
+// First, define a simple struct
+هيكل نقطة {
+    س: عدد
+    ص: عدد
+}
+
+// Generic function with trait bound
+// This function requires T to implement "نسخ" (Copy)
+دالة نسخ_قيمة<T: نسخ>(قيمة: T) -> T {
+    أرجع قيمة
+}
+
+// Simple generic without bounds
+دالة احصل_أول<T>(قائمة: مؤشر) -> T {
+    أرجع مصفوفة_احصل(قائمة, 0) as T
+}
+
+دالة الرئيسي() {
+    // Test simple generic function
+    متغير عناص = مصفوفة_جديدة(3)
+    // Note: arrays are pointer-based in current implementation
+    أرجع 0
+}

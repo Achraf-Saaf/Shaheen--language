@@ -1,0 +1,26 @@
+================================================================================
+HEAD-EVIDENCE-INTEGRITY-P1 -- A4/A5 REMEDIATION
+RECORD: NC7-POST-REMEDIATION
+================================================================================
+
+Order 9 requires NC-7 to be neither weakened nor modified, and to remain decisive:
+
+    truthful AstToMir artifact  +  anchor.authority := ArenaToMir
+        ->  validate() = Ok
+        ->  verify()   = RejectAuthorityForgery
+        ->  claimed    = ArenaToMir
+        ->  observed   = AstToMir
+
+NC-7 lives in Layer 2 (witness re-derivation) and touches no code modified by
+the A4/A5 remediation, which is confined to wtd/src/main.rs argument parsing
+and the persistence gate. It is re-run here anyway, because 'unaffected by
+construction' is an argument, not evidence.
+
+--------------------------------------------------------------------------------
+VERBATIM (cargo test --test p1_nc7_named_control -- --nocapture)
+--------------------------------------------------------------------------------
+
+NC-7 GATE: REJECTED — claimed=ArenaToMir observed=AstToMir
+test nc7_gate_forged_authority_is_rejected ... ok
+test nc7_gate_is_not_satisfied_by_a_merely_invalid_manifest ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.10s

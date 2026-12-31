@@ -1,0 +1,2796 @@
+{
+  "rwq": "RWQ-01",
+  "app": "دفتر",
+  "contract": {
+    "path": "docs/compiler/RWQ-PREREG-01.md",
+    "sha256": "e2cf97a8fd15faea4f2f447baeeac4dc531cfe7d22d5e14a6bd2db92184d4724"
+  },
+  "manifest": {
+    "contract": {
+      "path": "docs/compiler/RWQ-PREREG-01.md",
+      "sha256": "e2cf97a8fd15faea4f2f447baeeac4dc531cfe7d22d5e14a6bd2db92184d4724"
+    },
+    "compiler": {
+      "path": "D:\\wtd\\wtd\\target\\release\\shahin.exe",
+      "sha256": "e6fd048496f8d8566c435072d0f4b78076b8248c7723753504fc83a41d472dff",
+      "size": 10315776
+    },
+    "app_files": {
+      "e2e/run_e2e.py": "094842f69027b058c87f973f254428dc0b4a98d02987b171d3b8ad51a47ebc42",
+      "shahin.toml": "18b9ee9d733b4af040c647746449be2ef1ca5f86923c333c6ac9982b82146044",
+      "src/main.sha": "13cdf7ef310b98b13947404593a2bc06c65af6f2c56c2236ab95bfc79aac3e92",
+      "src/أوامر.sha": "3cdbc47327b5c6d613813125931ab1ce601e38c2b3588fe9bbd74e8371a043a3",
+      "src/تخزين.sha": "dae12df48be0cab2d9377d7e08e6acd637d0b333b335ed7a0709e84dabd1daee",
+      "src/عرض.sha": "ea0755c9ff7cbaddc2ff5b30a01b7ff0844a4b6806faad3fc20afc9ed99a275e",
+      "src/نموذج.sha": "c524a67d0b431f388772bbc49a2779a6d4c63746a847b90c95dce1df7d9a2b8b",
+      "tests/t01_model.sha": "149acfd6d718febfbf974c7ccd5ebea0bb6fa6aed3508493af0d59478161acb4",
+      "tests/t02_storage.sha": "213626b1430b2946cda4cfba06fdd66c3c0e5b41c7c6c255085e943e8b64902d",
+      "tests/t03_commands.sha": "221b1080c028638769734865ff051c8f3ef12272716628010fbd28e37b254a31",
+      "tests/t04_errors.sha": "89e8a2ea18e7f176eef33fdd4e11696529186b19cd59eb7c27c389bf4464b039",
+      "tests/t05_encoding.sha": "dd764b1e759d3dcd9dd4880409680b1c239ee0d862c589a7dd787a68c62f1f43",
+      "tests/t06_schema.sha": "21849bfc14c4539e6631171fa25994d2a65b7178cc6bd470591d3fd9ffdd0b29"
+    },
+    "started_local": "2026-12-31T02:50:57+01:00",
+    "unhandled_crash_markers": [
+      "String Index Error",
+      "خطأ في الوصول",
+      "panic",
+      "Panic",
+      "Traceback",
+      "Segmentation fault",
+      "Access violation",
+      "stack overflow"
+    ]
+  },
+  "top_level_ok": false,
+  "mechanical_checks_ok": true,
+  "qualification_status": "success_with_gaps",
+  "blocking_gaps": [
+    "application_max_id_add",
+    "application_sum_overflow",
+    "schema_float_amount",
+    "schema_float_amount_rewrite",
+    "schema_float_id"
+  ],
+  "routes": {
+    "legacy": {
+      "route": "legacy",
+      "arena": false,
+      "translation": {
+        "cmd": [
+          "D:\\wtd\\wtd\\target\\release\\shahin.exe",
+          "C:\\Users\\chouc\\AppData\\Local\\Temp\\rwq_daftar_e2e_pf52fao1\\build_legacy\\src\\main.sha",
+          "--dump-gate-report"
+        ],
+        "rc": 1,
+        "marker_present": true,
+        "exe_exists": true,
+        "exe_size": 262361,
+        "ownership_gate_accept": true,
+        "gate_lines": [
+          "[GATE-REPORT] verdict=Accept"
+        ],
+        "auto_run_tail": [
+          "@.str.arg69 = private constant [25 x i8] c\"\\d8\\a3\\d9\\85\\d8\\b1\\20\\d8\\ba\\d9\\8a\\d8\\b1\\20\\d9\\85\\d8\\b9\\d8\\b1\\d9\\88\\d9\\81\\00\"",
+          "@.str.arg70 = private constant [38 x i8] c\"\\d8\\b9\\d8\\af\\d8\\af\\20\\d8\\a7\\d9\\84\\d9\\88\\d8\\b3\\d8\\a7\\d8\\a6\\d8\\b7\\20\\d8\\ba\\d9\\8a\\d8\\b1\\20\\d8\\b5\\d8\\ad\\d9\\8a\\d8\\ad\\00\"",
+          "6️⃣  جاري تجميع البرنامج...",
+          "✅ تم تجميع الملف التنفيذي بنجاح!",
+          "📺 مخرجات البرنامج:",
+          "==================",
+          "❌ خطأ في التشغيل: Executable failed with status: exit code: 2",
+          "stdout: خطأ: عدد الوسائط غير صحيح",
+          "الاستخدام: دفتر <المسار> <أمر> [وسائط]",
+          "stderr: "
+        ],
+        "stderr_tail": [
+          "[GATE-OBL] code=OGA-BORROW name=borrow validity status=Satisfied reason=borrow validity: 0 authentic borrowed end-point(s); 0 false-record(s); 0 false-promise(s); 0 false-identity(ies); 0 evidence-gap(s)",
+          "[GATE-OBL] code=OGA-NLL name=NLL/liveness status=Satisfied reason=0 emitted borrow variable(s) verified: every read occurs within the target's StorageLive..StorageDead storage lifetime",
+          "[GATE-OBL] code=OGA-DROP name=drop correctness status=Satisfied reason=117 drop site(s) verified: every emitted Drop carries a matching MirDropRecord, its dropped type classifies is_drop, no double-drop and no missing drop",
+          "[GATE-OBL] code=OGA-DBLFREE name=double-free status=Satisfied reason=126 destruction/release/access/escape site(s) verified: every destroy is exactly-once on every structurally-reachable path (R1/R2/R3-clean, projection-aware, whole-local sweep no-op honored; every allocator-anchored release is at most once and no access reaches a released allocation); 48 release/access site(s) examined but outside the anchored evidence scope (reported, not judged: no-allocator-anchor:24, unknown-callee:24)",
+          "[GATE-OBL] code=OGA-DEREF-STORE name=store through a reference status=Satisfied reason=every store through a reference uses a mutable safe reference (0 checked)",
+          "[GATE-OBL] code=OGA-ELEMENT-BORROW-CONFLICT name=element access safety status=Satisfied reason=0 indexed stores checked, 0 live-borrow conflict(s), 0 out-of-bounds access(es), 0 evidence gap(s)",
+          "[GATE-STATS] borrows_checked=0 uam_checked=0 uam_unresolved=0 false_move=0 false_copy=0 oga07=0 moves_classified=0 move_unresolved=0 move_false_move=0 move_false_copy=0 borrows_classified=0 borrow_unresolved=0 borrow_false_record=0 borrow_false_promise=0 borrow_false_identity=0 nll_checked=0 nll_uncovered=0 nll_violation=0 drop_sites_checked=117 drop_gap=0 drop_violation=0 dblfree_sites_checked=126 dblfree_gap=0 dblfree_violation=0 dblfree_unanchored=48 dblfree_unanchored_reasons=no-allocator-anchor:24,unknown-callee:24 deref_store_checked=0 deref_store_violations=0",
+          "[GATE-UNANCHORED-DETAIL] b0s2l0:unknown-callee param=None field=None,b0s2l0:unknown-callee param=None field=None,b0s2l0:unknown-callee param=None field=None,b0s2l0:unknown-callee param=None field=None,b0s1l0:unknown-callee param=None field=None,b3s1l0:unknown-callee param=None field=None,b6s1l0:unknown-callee param=None field=None,b9s1l0:unknown-callee param=None field=None,b12s1l0:unknown-callee param=None field=None,b15s2l0:unknown-callee param=None field=None,b22s2l0:unknown-callee param=None field=None,b27s1l27:no-allocator-anchor param=None field=None,b30s2l0:unknown-callee param=None field=None,b37s2l0:unknown-callee param=None field=None,b0s1l0:unknown-callee param=None field=None,b3s1l0:unknown-callee param=None field=None,b6s2l0:unknown-callee param=None field=None,b9s2l0:unknown-callee param=None field=None,b0s2l0:unknown-callee param=None field=None,b3s2l0:unknown-callee param=None field=None,b1s1l2:unknown-callee param=None field=None,b4s0l2:no-allocator-anchor param=None field=None,b1s0l4:no-allocator-anchor param=None field=None,b1s1l2:no-allocator-anchor param=None field=None,b1s1l2:no-allocator-anchor param=None field=None,b1s1l2:no-allocator-anchor param=None field=None,b0s1l1:no-allocator-anchor param=None field=None,b1s1l4:no-allocator-anchor param=None field=None,b7s1l7:unknown-callee param=None field=None,b10s2l7:unknown-callee param=None field=None,b5s1l5:unknown-callee param=None field=None,b0s2l1:unknown-callee param=None field=None,b6s1l5:no-allocator-anchor param=None field=None,b9s1l5:no-allocator-anchor param=None field=None,b13s1l11:no-allocator-anchor param=None field=None,b31s1l5:no-allocator-anchor param=None field=None,b38s1l5:no-allocator-anchor param=None field=None,b18s2l16:no-allocator-anchor param=None field=None,b42s2l40:no-allocator-anchor param=None field=None,b65s1l5:no-allocator-anchor param=None field=None,b23s1l21:no-allocator-anchor param=None field=None,b69s2l67:no-allocator-anchor param=None field=None,b77s1l5:no-allocator-anchor param=None field=None,b47s1l45:no-allocator-anchor param=None field=None,b81s1l79:no-allocator-anchor param=None field=None,b52s2l50:no-allocator-anchor param=None field=None,b84s1l79:no-allocator-anchor param=None field=None,b57s1l55:no-allocator-anchor param=None field=None"
+        ],
+        "ok": true
+      },
+      "pkg_build": {
+        "cmd": [
+          "D:\\wtd\\wtd\\target\\release\\shahin.exe",
+          "--pkg",
+          "build"
+        ],
+        "rc": 1,
+        "marker_present": true,
+        "exe_exists": true,
+        "exe_size": 262361,
+        "stdout_tail": [
+          "@.str.arg69 = private constant [25 x i8] c\"\\d8\\a3\\d9\\85\\d8\\b1\\20\\d8\\ba\\d9\\8a\\d8\\b1\\20\\d9\\85\\d8\\b9\\d8\\b1\\d9\\88\\d9\\81\\00\"",
+          "@.str.arg70 = private constant [38 x i8] c\"\\d8\\b9\\d8\\af\\d8\\af\\20\\d8\\a7\\d9\\84\\d9\\88\\d8\\b3\\d8\\a7\\d8\\a6\\d8\\b7\\20\\d8\\ba\\d9\\8a\\d8\\b1\\20\\d8\\b5\\d8\\ad\\d9\\8a\\d8\\ad\\00\"",
+          "6️⃣  جاري تجميع البرنامج...",
+          "✅ تم تجميع الملف التنفيذي بنجاح!",
+          "📺 مخرجات البرنامج:",
+          "==================",
+          "❌ خطأ في التشغيل: Executable failed with status: exit code: 2",
+          "stdout: خطأ: عدد الوسائط غير صحيح",
+          "الاستخدام: دفتر <المسار> <أمر> [وسائط]",
+          "stderr: "
+        ],
+        "stderr_tail": [],
+        "compiled_ok": true
+      },
+      "pkg_test": {
+        "cmd": [
+          "D:\\wtd\\wtd\\target\\release\\shahin.exe",
+          "--pkg",
+          "test"
+        ],
+        "rc": 0,
+        "summary_line": "النتيجة: 6 ناجح، 0 فاشل",
+        "passed": 6,
+        "failed": 0,
+        "test_markers": [
+          "✅ تم تحميل: نظام.sha، نصوص.sha، مصفوفة.sha، قاموس.sha، اخطاء.sha، ملفات.sha، رياضيات.sha، وقت.sha، عشوائي.sha",
+          "✅ C:\\Users\\chouc\\AppData\\Local\\Temp\\rwq_daftar_e2e_pf52fao1\\tests_legacy\\tests\\t01_model.sha",
+          "✅ تم تحميل: نظام.sha، نصوص.sha، مصفوفة.sha، قاموس.sha، اخطاء.sha، ملفات.sha، رياضيات.sha، وقت.sha، عشوائي.sha",
+          "✅ C:\\Users\\chouc\\AppData\\Local\\Temp\\rwq_daftar_e2e_pf52fao1\\tests_legacy\\tests\\t02_storage.sha",
+          "✅ تم تحميل: نظام.sha، نصوص.sha، مصفوفة.sha، قاموس.sha، اخطاء.sha، ملفات.sha، رياضيات.sha، وقت.sha، عشوائي.sha",
+          "✅ C:\\Users\\chouc\\AppData\\Local\\Temp\\rwq_daftar_e2e_pf52fao1\\tests_legacy\\tests\\t03_commands.sha",
+          "✅ تم تحميل: نظام.sha، نصوص.sha، مصفوفة.sha، قاموس.sha، اخطاء.sha، ملفات.sha، رياضيات.sha، وقت.sha، عشوائي.sha",
+          "✅ C:\\Users\\chouc\\AppData\\Local\\Temp\\rwq_daftar_e2e_pf52fao1\\tests_legacy\\tests\\t04_errors.sha",
+          "✅ تم تحميل: نظام.sha، نصوص.sha، مصفوفة.sha، قاموس.sha، اخطاء.sha، ملفات.sha، رياضيات.sha، وقت.sha، عشوائي.sha",
+          "✅ C:\\Users\\chouc\\AppData\\Local\\Temp\\rwq_daftar_e2e_pf52fao1\\tests_legacy\\tests\\t05_encoding.sha",
+          "✅ تم تحميل: نظام.sha، نصوص.sha، مصفوفة.sha، قاموس.sha، اخطاء.sha، ملفات.sha، رياضيات.sha، وقت.sha، عشوائي.sha",
+          "✅ C:\\Users\\chouc\\AppData\\Local\\Temp\\rwq_daftar_e2e_pf52fao1\\tests_legacy\\tests\\t06_schema.sha"
+        ],
+        "stderr_tail": [],
+        "ok": true,
+        "no_crash": true
+      },
+      "scenario": {
+        "steps": [
+          {
+            "name": "initial_view_missing",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 0,
+            "stdout": "لا توجد سجلات\n",
+            "stderr": "",
+            "file_exists": false,
+            "file_content": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "add_1",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "250",
+              "راتب شهر ديسمبر"
+            ],
+            "rc": 0,
+            "stdout": "تمت الإضافة: #1\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[{\"المعرف\":1,\"النوع\":\"دخل\",\"المبلغ\":250,\"الوصف\":\"راتب شهر ديسمبر\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "add_2",
+            "args_after_ledger": [
+              "أضف",
+              "مصروف",
+              "40",
+              "قهوة ☕"
+            ],
+            "rc": 0,
+            "stdout": "تمت الإضافة: #2\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[{\"المعرف\":1,\"النوع\":\"دخل\",\"المبلغ\":250,\"الوصف\":\"راتب شهر ديسمبر\"},{\"المعرف\":2,\"النوع\":\"مصروف\",\"المبلغ\":40,\"الوصف\":\"قهوة ☕\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "view_after_restart",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 0,
+            "stdout": "#1 | دخل | 250 | راتب شهر ديسمبر\n#2 | مصروف | 40 | قهوة ☕\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[{\"المعرف\":1,\"النوع\":\"دخل\",\"المبلغ\":250,\"الوصف\":\"راتب شهر ديسمبر\"},{\"المعرف\":2,\"النوع\":\"مصروف\",\"المبلغ\":40,\"الوصف\":\"قهوة ☕\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "edit_2",
+            "args_after_ledger": [
+              "عدّل",
+              "2",
+              "مصروف",
+              "55",
+              "قهوة وحلوى"
+            ],
+            "rc": 0,
+            "stdout": "تم تعديل السجل: #2\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[{\"المعرف\":1,\"النوع\":\"دخل\",\"المبلغ\":250,\"الوصف\":\"راتب شهر ديسمبر\"},{\"المعرف\":2,\"النوع\":\"مصروف\",\"المبلغ\":55,\"الوصف\":\"قهوة وحلوى\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "view_after_edit",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 0,
+            "stdout": "#1 | دخل | 250 | راتب شهر ديسمبر\n#2 | مصروف | 55 | قهوة وحلوى\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[{\"المعرف\":1,\"النوع\":\"دخل\",\"المبلغ\":250,\"الوصف\":\"راتب شهر ديسمبر\"},{\"المعرف\":2,\"النوع\":\"مصروف\",\"المبلغ\":55,\"الوصف\":\"قهوة وحلوى\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "search_hit",
+            "args_after_ledger": [
+              "ابحث",
+              "قهوة"
+            ],
+            "rc": 0,
+            "stdout": "#2 | مصروف | 55 | قهوة وحلوى\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[{\"المعرف\":1,\"النوع\":\"دخل\",\"المبلغ\":250,\"الوصف\":\"راتب شهر ديسمبر\"},{\"المعرف\":2,\"النوع\":\"مصروف\",\"المبلغ\":55,\"الوصف\":\"قهوة وحلوى\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "search_miss",
+            "args_after_ledger": [
+              "ابحث",
+              "غير_موجود"
+            ],
+            "rc": 0,
+            "stdout": "لا توجد نتائج\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[{\"المعرف\":1,\"النوع\":\"دخل\",\"المبلغ\":250,\"الوصف\":\"راتب شهر ديسمبر\"},{\"المعرف\":2,\"النوع\":\"مصروف\",\"المبلغ\":55,\"الوصف\":\"قهوة وحلوى\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "summary",
+            "args_after_ledger": [
+              "مجموع"
+            ],
+            "rc": 0,
+            "stdout": "عدد السجلات: 2\nإجمالي الدخل: 250\nإجمالي المصروف: 55\nالرصيد: 195\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[{\"المعرف\":1,\"النوع\":\"دخل\",\"المبلغ\":250,\"الوصف\":\"راتب شهر ديسمبر\"},{\"المعرف\":2,\"النوع\":\"مصروف\",\"المبلغ\":55,\"الوصف\":\"قهوة وحلوى\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "delete_1",
+            "args_after_ledger": [
+              "احذف",
+              "1"
+            ],
+            "rc": 0,
+            "stdout": "تم حذف السجل: #1\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[{\"المعرف\":2,\"النوع\":\"مصروف\",\"المبلغ\":55,\"الوصف\":\"قهوة وحلوى\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "view_after_delete",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 0,
+            "stdout": "#2 | مصروف | 55 | قهوة وحلوى\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[{\"المعرف\":2,\"النوع\":\"مصروف\",\"المبلغ\":55,\"الوصف\":\"قهوة وحلوى\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "add_3",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "10",
+              "مكافأة"
+            ],
+            "rc": 0,
+            "stdout": "تمت الإضافة: #3\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[{\"المعرف\":2,\"النوع\":\"مصروف\",\"المبلغ\":55,\"الوصف\":\"قهوة وحلوى\"},{\"المعرف\":3,\"النوع\":\"دخل\",\"المبلغ\":10,\"الوصف\":\"مكافأة\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "delete_3",
+            "args_after_ledger": [
+              "احذف",
+              "3"
+            ],
+            "rc": 0,
+            "stdout": "تم حذف السجل: #3\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[{\"المعرف\":2,\"النوع\":\"مصروف\",\"المبلغ\":55,\"الوصف\":\"قهوة وحلوى\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "delete_2",
+            "args_after_ledger": [
+              "احذف",
+              "2"
+            ],
+            "rc": 0,
+            "stdout": "تم حذف السجل: #2\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "view_empty",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 0,
+            "stdout": "لا توجد سجلات\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "view_empty_restart",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 0,
+            "stdout": "لا توجد سجلات\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "summary_empty",
+            "args_after_ledger": [
+              "مجموع"
+            ],
+            "rc": 0,
+            "stdout": "عدد السجلات: 0\nإجمالي الدخل: 0\nإجمالي المصروف: 0\nالرصيد: 0\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[]",
+            "failures": [],
+            "ok": true
+          }
+        ],
+        "passed": 17,
+        "failed": 0,
+        "ok": true,
+        "failures": []
+      },
+      "errors": {
+        "cases": [
+          {
+            "name": "corrupt_view",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "b32d24f400b00deba0539ce9809471cba22f5e4e3dff5df6b1925ac80a9d2c1f",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "corrupt_add",
+            "setup": "write",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "10",
+              "س"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "b32d24f400b00deba0539ce9809471cba22f5e4e3dff5df6b1925ac80a9d2c1f",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "corrupt_edit",
+            "setup": "write",
+            "args_after_ledger": [
+              "عدّل",
+              "1",
+              "دخل",
+              "10",
+              "س"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "b32d24f400b00deba0539ce9809471cba22f5e4e3dff5df6b1925ac80a9d2c1f",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "corrupt_delete",
+            "setup": "write",
+            "args_after_ledger": [
+              "احذف",
+              "1"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "b32d24f400b00deba0539ce9809471cba22f5e4e3dff5df6b1925ac80a9d2c1f",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "corrupt_search",
+            "setup": "write",
+            "args_after_ledger": [
+              "ابحث",
+              "س"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "b32d24f400b00deba0539ce9809471cba22f5e4e3dff5df6b1925ac80a9d2c1f",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "corrupt_sum",
+            "setup": "write",
+            "args_after_ledger": [
+              "مجموع"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "b32d24f400b00deba0539ce9809471cba22f5e4e3dff5df6b1925ac80a9d2c1f",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "empty_file_view",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "empty_file_add",
+            "setup": "write",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "10",
+              "س"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "root_object",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "015abd7f5cc57a2dd94b7590f04ad8084273905ee33ec5cebeae62276a97f862",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "root_number",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "73475cb40a568e8da8a045ced110137e159f890ac4da883b6b17dc651b3a8049",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "schema_missing_field",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "8f058f07abb007eb576907b4c00ce8188ed3e3bdfb8814a2f748aa7183169025",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "schema_wrong_id_type",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "4090d79faad9927df9fb958a2a6b0c9741ebcb4af9c97dd9a1ec4c9dc0aae9d9",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "schema_wrong_amount_type",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "1bdca945e800ab23b72b40410ee818ddd40500605693d77bdba92e648f00b7d2",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "schema_wrong_kind_type",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "b56c6425c773f9d4de0a92a7e2dc9ad59a2f98dcabd0b94f69794af5dc08e547",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "schema_invalid_kind_value",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "1082c33d6c9982f0a8406d36c4061658687570d87c6b9857c19feaeb9fbca885",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "schema_zero_amount",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "0dbd492f1b5650d4ba64cd9ae5cd325078642f3f25546b8306b60c084d666cfc",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "schema_negative_amount",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "b3c190db748d3624f9d62edd9695d77a081ea8f7b0eb59e0fe3616c41e576b37",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "schema_duplicate_id",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "0a9ae6302622c217007afceb6d9c7a561b6d7092666a8c2d0eb1d4f152653fb3",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "schema_unsorted_ids",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "b972232df05ee72c8b9829d3a6e975da2055a4f69550a22135403328376e776b",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "schema_non_object_item",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "49a64717d5d4cb19952e6eac2946415cf6879adacf9908e7d872332d32c6e684",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "schema_add_missing_field",
+            "setup": "write",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "10",
+              "س"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "8f058f07abb007eb576907b4c00ce8188ed3e3bdfb8814a2f748aa7183169025",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "valid_edit_missing_id",
+            "setup": "valid",
+            "args_after_ledger": [
+              "عدّل",
+              "9",
+              "دخل",
+              "5",
+              "س"
+            ],
+            "rc": 3,
+            "stdout": "خطأ: السجل #9 غير موجود\n",
+            "stderr": "",
+            "file_after_sha256": "ed7b206491c8c946e7027575194e693bcea63380deea77b9e5b1b8f1951687a3",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "valid_delete_missing_id",
+            "setup": "valid",
+            "args_after_ledger": [
+              "احذف",
+              "9"
+            ],
+            "rc": 3,
+            "stdout": "خطأ: السجل #9 غير موجود\n",
+            "stderr": "",
+            "file_after_sha256": "ed7b206491c8c946e7027575194e693bcea63380deea77b9e5b1b8f1951687a3",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "missing_file_edit",
+            "setup": "missing",
+            "args_after_ledger": [
+              "عدّل",
+              "1",
+              "دخل",
+              "5",
+              "س"
+            ],
+            "rc": 3,
+            "stdout": "خطأ: السجل #1 غير موجود\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "missing_file_delete",
+            "setup": "missing",
+            "args_after_ledger": [
+              "احذف",
+              "1"
+            ],
+            "rc": 3,
+            "stdout": "خطأ: السجل #1 غير موجود\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_no_args",
+            "setup": "missing",
+            "args_after_ledger": [],
+            "rc": 2,
+            "stdout": "خطأ: عدد الوسائط غير صحيح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_only_path",
+            "setup": "missing",
+            "args_after_ledger": [],
+            "rc": 2,
+            "stdout": "خطأ: عدد الوسائط غير صحيح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_unknown_command",
+            "setup": "missing",
+            "args_after_ledger": [
+              "طار"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: أمر غير معروف\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_add_missing_arg",
+            "setup": "missing",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "10"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: عدد الوسائط غير صحيح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_add_extra_arg",
+            "setup": "missing",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "10",
+              "س",
+              "ز"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: عدد الوسائط غير صحيح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_view_extra_arg",
+            "setup": "missing",
+            "args_after_ledger": [
+              "اعرض",
+              "ز"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: عدد الوسائط غير صحيح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_edit_missing_arg",
+            "setup": "missing",
+            "args_after_ledger": [
+              "عدّل",
+              "1",
+              "دخل",
+              "5"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: عدد الوسائط غير صحيح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_delete_missing_arg",
+            "setup": "missing",
+            "args_after_ledger": [
+              "احذف"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: عدد الوسائط غير صحيح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_search_missing_arg",
+            "setup": "missing",
+            "args_after_ledger": [
+              "ابحث"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: عدد الوسائط غير صحيح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_bad_type_add",
+            "setup": "missing",
+            "args_after_ledger": [
+              "أضف",
+              "تحويل",
+              "10",
+              "س"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: نوع غير صالح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_bad_amount_zero",
+            "setup": "missing",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "0",
+              "س"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: مبلغ غير صالح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_bad_amount_negative",
+            "setup": "missing",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "-5",
+              "س"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: مبلغ غير صالح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_bad_amount_alpha",
+            "setup": "missing",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "12abc",
+              "س"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: مبلغ غير صالح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_bad_amount_space",
+            "setup": "missing",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              " 5",
+              "س"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: مبلغ غير صالح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_bad_amount_arabic_digits",
+            "setup": "missing",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "١٢",
+              "س"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: مبلغ غير صالح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_bad_amount_decimal",
+            "setup": "missing",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "12.5",
+              "س"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: مبلغ غير صالح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_bad_amount_overflow",
+            "setup": "missing",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "9223372036854775808",
+              "س"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: مبلغ غير صالح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_bad_amount_huge",
+            "setup": "missing",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "999999999999999999999999",
+              "س"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: مبلغ غير صالح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_empty_desc_add",
+            "setup": "missing",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "10",
+              ""
+            ],
+            "rc": 2,
+            "stdout": "خطأ: وصف فارغ\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_bad_id_alpha",
+            "setup": "missing",
+            "args_after_ledger": [
+              "احذف",
+              "abc"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: معرف غير صالح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_bad_id_zero",
+            "setup": "missing",
+            "args_after_ledger": [
+              "احذف",
+              "0"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: معرف غير صالح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_bad_id_negative",
+            "setup": "missing",
+            "args_after_ledger": [
+              "احذف",
+              "-1"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: معرف غير صالح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_bad_id_overflow",
+            "setup": "missing",
+            "args_after_ledger": [
+              "احذف",
+              "9223372036854775808"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: معرف غير صالح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_empty_search",
+            "setup": "missing",
+            "args_after_ledger": [
+              "ابحث",
+              ""
+            ],
+            "rc": 2,
+            "stdout": "خطأ: نص البحث فارغ\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_valid_bad_type_edit",
+            "setup": "valid",
+            "args_after_ledger": [
+              "عدّل",
+              "1",
+              "تحويل",
+              "10",
+              "س"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: نوع غير صالح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": "ed7b206491c8c946e7027575194e693bcea63380deea77b9e5b1b8f1951687a3",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_valid_empty_desc_edit",
+            "setup": "valid",
+            "args_after_ledger": [
+              "عدّل",
+              "1",
+              "دخل",
+              "10",
+              ""
+            ],
+            "rc": 2,
+            "stdout": "خطأ: وصف فارغ\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": "ed7b206491c8c946e7027575194e693bcea63380deea77b9e5b1b8f1951687a3",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_valid_bad_amount_edit",
+            "setup": "valid",
+            "args_after_ledger": [
+              "عدّل",
+              "1",
+              "دخل",
+              "0",
+              "س"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: مبلغ غير صالح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": "ed7b206491c8c946e7027575194e693bcea63380deea77b9e5b1b8f1951687a3",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "unwritable_parent",
+            "setup": "missing",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "10",
+              "س"
+            ],
+            "rc": 4,
+            "stdout": "خطأ: تعذر حفظ ملف السجلات\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "path_is_dir_view",
+            "setup": "dir",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 4,
+            "stdout": "خطأ: تعذر قراءة ملف السجلات\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "path_is_dir_add",
+            "setup": "dir",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "10",
+              "س"
+            ],
+            "rc": 4,
+            "stdout": "خطأ: تعذر قراءة ملف السجلات\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          }
+        ],
+        "passed": 55,
+        "failed": 0,
+        "ok": true,
+        "failures": [],
+        "documented_gaps": [
+          {
+            "name": "schema_float_amount",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 0,
+            "stdout": "#1 | دخل | 5 | أ\n",
+            "stderr": "",
+            "file_after_sha256": "7a8f9ec3e6cb70197e94255f35be846f0e1f813489341241b1f47b39947fa832",
+            "file_after_content": "[{\"المعرف\":1,\"النوع\":\"دخل\",\"المبلغ\":5.5,\"الوصف\":\"أ\"}]",
+            "unexpected_success": true,
+            "accepted_malformed": true,
+            "crashes": [],
+            "blocking": true,
+            "classification": "stdlib",
+            "detail": "JSON type 2 conflates integer and double; جيسون_احصل_عدد truncates double to integer without an is_integer accessor"
+          },
+          {
+            "name": "schema_float_id",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 0,
+            "stdout": "#1 | دخل | 5 | أ\n",
+            "stderr": "",
+            "file_after_sha256": "8a551832903256dea5ea8e3a593a2103a078a491d2d941598b76508ddb719e7c",
+            "file_after_content": "[{\"المعرف\":1.0,\"النوع\":\"دخل\",\"المبلغ\":5,\"الوصف\":\"أ\"}]",
+            "unexpected_success": true,
+            "accepted_malformed": true,
+            "crashes": [],
+            "blocking": true,
+            "classification": "stdlib",
+            "detail": "JSON type 2 conflates integer and double; جيسون_احصل_عدد truncates double to integer without an is_integer accessor"
+          },
+          {
+            "name": "schema_float_amount_rewrite",
+            "setup": "write",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "2",
+              "جديد"
+            ],
+            "rc": 0,
+            "stdout": "تمت الإضافة: #2\n",
+            "stderr": "",
+            "file_after_sha256": "8ef92547a72e4c481a36bea99540a421ed1f19a59a81c5f913069415911f099a",
+            "file_after_content": "[{\"المعرف\":1,\"النوع\":\"دخل\",\"المبلغ\":5.5,\"الوصف\":\"أ\"},{\"المعرف\":2,\"النوع\":\"دخل\",\"المبلغ\":2,\"الوصف\":\"جديد\"}]",
+            "unexpected_success": true,
+            "accepted_malformed": true,
+            "crashes": [],
+            "blocking": true,
+            "classification": "stdlib",
+            "detail": "JSON type 2 conflates integer and double; جيسون_احصل_عدد truncates double to integer without an is_integer accessor"
+          },
+          {
+            "name": "application_max_id_add",
+            "setup": "write",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "2",
+              "نهاية"
+            ],
+            "rc": 0,
+            "stdout": "تمت الإضافة: #-9223372036854775808\n",
+            "stderr": "",
+            "file_after_sha256": "69db97d1bb0658b7e6a53ce5638a5d6d1e717977cf705709840227bfbd6c49bd",
+            "file_after_content": "[{\"المعرف\":9223372036854775807,\"النوع\":\"دخل\",\"المبلغ\":5,\"الوصف\":\"أ\"},{\"المعرف\":-9223372036854775808,\"النوع\":\"دخل\",\"المبلغ\":2,\"الوصف\":\"نهاية\"}]",
+            "unexpected_success": true,
+            "accepted_malformed": false,
+            "crashes": [],
+            "blocking": true,
+            "classification": "application",
+            "detail": "adding one to the maximum signed 64-bit identifier wraps and writes an invalid negative identifier"
+          },
+          {
+            "name": "application_sum_overflow",
+            "setup": "write",
+            "args_after_ledger": [
+              "مجموع"
+            ],
+            "rc": 0,
+            "stdout": "عدد السجلات: 2\nإجمالي الدخل: -9223372036854775808\nإجمالي المصروف: 0\nالرصيد: -9223372036854775808\n",
+            "stderr": "",
+            "file_after_sha256": "c8c659dc91dad387a0404066ec587eacfc143a9a8d0afd48ac2529860ca035b6",
+            "file_after_content": "[{\"المعرف\":1,\"النوع\":\"دخل\",\"المبلغ\":9223372036854775807,\"الوصف\":\"أ\"},{\"المعرف\":2,\"النوع\":\"دخل\",\"المبلغ\":1,\"الوصف\":\"ب\"}]",
+            "unexpected_success": true,
+            "accepted_malformed": false,
+            "crashes": [],
+            "blocking": true,
+            "classification": "application",
+            "detail": "summing valid positive amounts past the signed 64-bit limit wraps instead of reporting overflow"
+          }
+        ]
+      },
+      "encoding": {
+        "steps": [
+          {
+            "name": "add_special_chars",
+            "args_after_path": [
+              "أضف",
+              "دخل",
+              "123",
+              "فاتورة \"ديسمبر\" \\ مهم ☕"
+            ],
+            "rc": 0,
+            "stdout": "تمت الإضافة: #1\n",
+            "stderr": "",
+            "file_content": "[{\"المعرف\":1,\"النوع\":\"دخل\",\"المبلغ\":123,\"الوصف\":\"فاتورة \\\"ديسمبر\\\" \\\\ مهم ☕\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "view_special_chars",
+            "args_after_path": [
+              "اعرض"
+            ],
+            "rc": 0,
+            "stdout": "#1 | دخل | 123 | فاتورة \"ديسمبر\" \\ مهم ☕\n",
+            "stderr": "",
+            "file_content": "[{\"المعرف\":1,\"النوع\":\"دخل\",\"المبلغ\":123,\"الوصف\":\"فاتورة \\\"ديسمبر\\\" \\\\ مهم ☕\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "search_arabic",
+            "args_after_path": [
+              "ابحث",
+              "ديسمبر"
+            ],
+            "rc": 0,
+            "stdout": "#1 | دخل | 123 | فاتورة \"ديسمبر\" \\ مهم ☕\n",
+            "stderr": "",
+            "file_content": "[{\"المعرف\":1,\"النوع\":\"دخل\",\"المبلغ\":123,\"الوصف\":\"فاتورة \\\"ديسمبر\\\" \\\\ مهم ☕\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "edit_special_chars",
+            "args_after_path": [
+              "عدّل",
+              "1",
+              "مصروف",
+              "45",
+              "قهوة ☕ \"خاصة\" \\ مسار"
+            ],
+            "rc": 0,
+            "stdout": "تم تعديل السجل: #1\n",
+            "stderr": "",
+            "file_content": "[{\"المعرف\":1,\"النوع\":\"مصروف\",\"المبلغ\":45,\"الوصف\":\"قهوة ☕ \\\"خاصة\\\" \\\\ مسار\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "view_after_edit",
+            "args_after_path": [
+              "اعرض"
+            ],
+            "rc": 0,
+            "stdout": "#1 | مصروف | 45 | قهوة ☕ \"خاصة\" \\ مسار\n",
+            "stderr": "",
+            "file_content": "[{\"المعرف\":1,\"النوع\":\"مصروف\",\"المبلغ\":45,\"الوصف\":\"قهوة ☕ \\\"خاصة\\\" \\\\ مسار\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "search_after_edit",
+            "args_after_path": [
+              "ابحث",
+              "خاصة"
+            ],
+            "rc": 0,
+            "stdout": "#1 | مصروف | 45 | قهوة ☕ \"خاصة\" \\ مسار\n",
+            "stderr": "",
+            "file_content": "[{\"المعرف\":1,\"النوع\":\"مصروف\",\"المبلغ\":45,\"الوصف\":\"قهوة ☕ \\\"خاصة\\\" \\\\ مسار\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "search_emoji",
+            "args_after_path": [
+              "ابحث",
+              "☕"
+            ],
+            "rc": 0,
+            "stdout": "#1 | مصروف | 45 | قهوة ☕ \"خاصة\" \\ مسار\n",
+            "stderr": "",
+            "file_content": "[{\"المعرف\":1,\"النوع\":\"مصروف\",\"المبلغ\":45,\"الوصف\":\"قهوة ☕ \\\"خاصة\\\" \\\\ مسار\"}]",
+            "failures": [],
+            "ok": true
+          }
+        ],
+        "passed": 7,
+        "failed": 0,
+        "ok": true,
+        "failures": []
+      }
+    },
+    "arena": {
+      "route": "arena",
+      "arena": true,
+      "translation": {
+        "cmd": [
+          "D:\\wtd\\wtd\\target\\release\\shahin.exe",
+          "--arena",
+          "C:\\Users\\chouc\\AppData\\Local\\Temp\\rwq_daftar_e2e_pf52fao1\\build_arena\\src\\main.sha",
+          "--dump-gate-report"
+        ],
+        "rc": 1,
+        "marker_present": true,
+        "exe_exists": true,
+        "exe_size": 262361,
+        "ownership_gate_accept": true,
+        "gate_lines": [
+          "[SH-UNI-WALK] verdict=accept diags=0",
+          "[GATE-REPORT] verdict=Accept"
+        ],
+        "auto_run_tail": [
+          "@.str.arg69 = private constant [25 x i8] c\"\\d8\\a3\\d9\\85\\d8\\b1\\20\\d8\\ba\\d9\\8a\\d8\\b1\\20\\d9\\85\\d8\\b9\\d8\\b1\\d9\\88\\d9\\81\\00\"",
+          "@.str.arg70 = private constant [38 x i8] c\"\\d8\\b9\\d8\\af\\d8\\af\\20\\d8\\a7\\d9\\84\\d9\\88\\d8\\b3\\d8\\a7\\d8\\a6\\d8\\b7\\20\\d8\\ba\\d9\\8a\\d8\\b1\\20\\d8\\b5\\d8\\ad\\d9\\8a\\d8\\ad\\00\"",
+          "6️⃣  جاري تجميع البرنامج...",
+          "✅ تم تجميع الملف التنفيذي بنجاح!",
+          "📺 مخرجات البرنامج:",
+          "==================",
+          "❌ خطأ في التشغيل: Executable failed with status: exit code: 2",
+          "stdout: خطأ: عدد الوسائط غير صحيح",
+          "الاستخدام: دفتر <المسار> <أمر> [وسائط]",
+          "stderr: "
+        ],
+        "stderr_tail": [
+          "[GATE-OBL] code=OGA-BORROW name=borrow validity status=Satisfied reason=borrow validity: 0 authentic borrowed end-point(s); 0 false-record(s); 0 false-promise(s); 0 false-identity(ies); 0 evidence-gap(s)",
+          "[GATE-OBL] code=OGA-NLL name=NLL/liveness status=Satisfied reason=0 emitted borrow variable(s) verified: every read occurs within the target's StorageLive..StorageDead storage lifetime",
+          "[GATE-OBL] code=OGA-DROP name=drop correctness status=Satisfied reason=117 drop site(s) verified: every emitted Drop carries a matching MirDropRecord, its dropped type classifies is_drop, no double-drop and no missing drop",
+          "[GATE-OBL] code=OGA-DBLFREE name=double-free status=Satisfied reason=126 destruction/release/access/escape site(s) verified: every destroy is exactly-once on every structurally-reachable path (R1/R2/R3-clean, projection-aware, whole-local sweep no-op honored; every allocator-anchored release is at most once and no access reaches a released allocation); 48 release/access site(s) examined but outside the anchored evidence scope (reported, not judged: no-allocator-anchor:24, unknown-callee:24)",
+          "[GATE-OBL] code=OGA-DEREF-STORE name=store through a reference status=Satisfied reason=every store through a reference uses a mutable safe reference (0 checked)",
+          "[GATE-OBL] code=OGA-ELEMENT-BORROW-CONFLICT name=element access safety status=Satisfied reason=0 indexed stores checked, 0 live-borrow conflict(s), 0 out-of-bounds access(es), 0 evidence gap(s)",
+          "[GATE-STATS] borrows_checked=0 uam_checked=0 uam_unresolved=0 false_move=0 false_copy=0 oga07=0 moves_classified=0 move_unresolved=0 move_false_move=0 move_false_copy=0 borrows_classified=0 borrow_unresolved=0 borrow_false_record=0 borrow_false_promise=0 borrow_false_identity=0 nll_checked=0 nll_uncovered=0 nll_violation=0 drop_sites_checked=117 drop_gap=0 drop_violation=0 dblfree_sites_checked=126 dblfree_gap=0 dblfree_violation=0 dblfree_unanchored=48 dblfree_unanchored_reasons=no-allocator-anchor:24,unknown-callee:24 deref_store_checked=0 deref_store_violations=0",
+          "[GATE-UNANCHORED-DETAIL] b0s1l0:unknown-callee param=None field=None,b0s1l0:unknown-callee param=None field=None,b0s1l0:unknown-callee param=None field=None,b0s1l0:unknown-callee param=None field=None,b0s0l0:unknown-callee param=None field=None,b3s0l0:unknown-callee param=None field=None,b6s0l0:unknown-callee param=None field=None,b9s0l0:unknown-callee param=None field=None,b12s0l0:unknown-callee param=None field=None,b15s1l0:unknown-callee param=None field=None,b22s1l0:unknown-callee param=None field=None,b27s0l27:no-allocator-anchor param=None field=None,b30s1l0:unknown-callee param=None field=None,b37s1l0:unknown-callee param=None field=None,b0s0l0:unknown-callee param=None field=None,b3s0l0:unknown-callee param=None field=None,b6s1l0:unknown-callee param=None field=None,b9s1l0:unknown-callee param=None field=None,b0s1l0:unknown-callee param=None field=None,b3s1l0:unknown-callee param=None field=None,b1s0l2:unknown-callee param=None field=None,b4s0l2:no-allocator-anchor param=None field=None,b1s0l4:no-allocator-anchor param=None field=None,b1s1l2:no-allocator-anchor param=None field=None,b1s1l2:no-allocator-anchor param=None field=None,b1s1l2:no-allocator-anchor param=None field=None,b0s1l1:no-allocator-anchor param=None field=None,b1s1l4:no-allocator-anchor param=None field=None,b7s0l7:unknown-callee param=None field=None,b10s1l7:unknown-callee param=None field=None,b5s0l5:unknown-callee param=None field=None,b0s1l1:unknown-callee param=None field=None,b6s0l5:no-allocator-anchor param=None field=None,b9s0l5:no-allocator-anchor param=None field=None,b13s0l12:no-allocator-anchor param=None field=None,b31s0l5:no-allocator-anchor param=None field=None,b38s0l5:no-allocator-anchor param=None field=None,b18s1l17:no-allocator-anchor param=None field=None,b42s1l41:no-allocator-anchor param=None field=None,b65s0l5:no-allocator-anchor param=None field=None,b23s0l22:no-allocator-anchor param=None field=None,b69s1l68:no-allocator-anchor param=None field=None,b77s0l5:no-allocator-anchor param=None field=None,b47s0l46:no-allocator-anchor param=None field=None,b81s0l80:no-allocator-anchor param=None field=None,b52s1l51:no-allocator-anchor param=None field=None,b84s0l80:no-allocator-anchor param=None field=None,b57s0l56:no-allocator-anchor param=None field=None"
+        ],
+        "ok": true
+      },
+      "pkg_build": {
+        "cmd": [
+          "D:\\wtd\\wtd\\target\\release\\shahin.exe",
+          "--pkg",
+          "build",
+          "--arena"
+        ],
+        "rc": 1,
+        "marker_present": true,
+        "exe_exists": true,
+        "exe_size": 262361,
+        "stdout_tail": [
+          "@.str.arg69 = private constant [25 x i8] c\"\\d8\\a3\\d9\\85\\d8\\b1\\20\\d8\\ba\\d9\\8a\\d8\\b1\\20\\d9\\85\\d8\\b9\\d8\\b1\\d9\\88\\d9\\81\\00\"",
+          "@.str.arg70 = private constant [38 x i8] c\"\\d8\\b9\\d8\\af\\d8\\af\\20\\d8\\a7\\d9\\84\\d9\\88\\d8\\b3\\d8\\a7\\d8\\a6\\d8\\b7\\20\\d8\\ba\\d9\\8a\\d8\\b1\\20\\d8\\b5\\d8\\ad\\d9\\8a\\d8\\ad\\00\"",
+          "6️⃣  جاري تجميع البرنامج...",
+          "✅ تم تجميع الملف التنفيذي بنجاح!",
+          "📺 مخرجات البرنامج:",
+          "==================",
+          "❌ خطأ في التشغيل: Executable failed with status: exit code: 2",
+          "stdout: خطأ: عدد الوسائط غير صحيح",
+          "الاستخدام: دفتر <المسار> <أمر> [وسائط]",
+          "stderr: "
+        ],
+        "stderr_tail": [
+          "[SH-UNI-WALK] verdict=accept diags=0"
+        ],
+        "compiled_ok": true
+      },
+      "pkg_test": {
+        "cmd": [
+          "D:\\wtd\\wtd\\target\\release\\shahin.exe",
+          "--pkg",
+          "test",
+          "--arena"
+        ],
+        "rc": 0,
+        "summary_line": "النتيجة: 6 ناجح، 0 فاشل",
+        "passed": 6,
+        "failed": 0,
+        "test_markers": [
+          "✅ تم تحميل: نظام.sha، نصوص.sha، مصفوفة.sha، قاموس.sha، اخطاء.sha، ملفات.sha، رياضيات.sha، وقت.sha، عشوائي.sha",
+          "✅ C:\\Users\\chouc\\AppData\\Local\\Temp\\rwq_daftar_e2e_pf52fao1\\tests_arena\\tests\\t01_model.sha",
+          "✅ تم تحميل: نظام.sha، نصوص.sha، مصفوفة.sha، قاموس.sha، اخطاء.sha، ملفات.sha، رياضيات.sha، وقت.sha، عشوائي.sha",
+          "✅ C:\\Users\\chouc\\AppData\\Local\\Temp\\rwq_daftar_e2e_pf52fao1\\tests_arena\\tests\\t02_storage.sha",
+          "✅ تم تحميل: نظام.sha، نصوص.sha، مصفوفة.sha، قاموس.sha، اخطاء.sha، ملفات.sha، رياضيات.sha، وقت.sha، عشوائي.sha",
+          "✅ C:\\Users\\chouc\\AppData\\Local\\Temp\\rwq_daftar_e2e_pf52fao1\\tests_arena\\tests\\t03_commands.sha",
+          "✅ تم تحميل: نظام.sha، نصوص.sha، مصفوفة.sha، قاموس.sha، اخطاء.sha، ملفات.sha، رياضيات.sha، وقت.sha، عشوائي.sha",
+          "✅ C:\\Users\\chouc\\AppData\\Local\\Temp\\rwq_daftar_e2e_pf52fao1\\tests_arena\\tests\\t04_errors.sha",
+          "✅ تم تحميل: نظام.sha، نصوص.sha، مصفوفة.sha، قاموس.sha، اخطاء.sha، ملفات.sha، رياضيات.sha، وقت.sha، عشوائي.sha",
+          "✅ C:\\Users\\chouc\\AppData\\Local\\Temp\\rwq_daftar_e2e_pf52fao1\\tests_arena\\tests\\t05_encoding.sha",
+          "✅ تم تحميل: نظام.sha، نصوص.sha، مصفوفة.sha، قاموس.sha، اخطاء.sha، ملفات.sha، رياضيات.sha، وقت.sha، عشوائي.sha",
+          "✅ C:\\Users\\chouc\\AppData\\Local\\Temp\\rwq_daftar_e2e_pf52fao1\\tests_arena\\tests\\t06_schema.sha"
+        ],
+        "stderr_tail": [
+          "[SH-UNI-WALK] verdict=accept diags=0",
+          "[SH-UNI-WALK] verdict=accept diags=0",
+          "[SH-UNI-WALK] verdict=accept diags=0",
+          "[SH-UNI-WALK] verdict=accept diags=0",
+          "[SH-UNI-WALK] verdict=accept diags=0",
+          "[SH-UNI-WALK] verdict=accept diags=0"
+        ],
+        "ok": true,
+        "no_crash": true
+      },
+      "scenario": {
+        "steps": [
+          {
+            "name": "initial_view_missing",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 0,
+            "stdout": "لا توجد سجلات\n",
+            "stderr": "",
+            "file_exists": false,
+            "file_content": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "add_1",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "250",
+              "راتب شهر ديسمبر"
+            ],
+            "rc": 0,
+            "stdout": "تمت الإضافة: #1\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[{\"المعرف\":1,\"النوع\":\"دخل\",\"المبلغ\":250,\"الوصف\":\"راتب شهر ديسمبر\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "add_2",
+            "args_after_ledger": [
+              "أضف",
+              "مصروف",
+              "40",
+              "قهوة ☕"
+            ],
+            "rc": 0,
+            "stdout": "تمت الإضافة: #2\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[{\"المعرف\":1,\"النوع\":\"دخل\",\"المبلغ\":250,\"الوصف\":\"راتب شهر ديسمبر\"},{\"المعرف\":2,\"النوع\":\"مصروف\",\"المبلغ\":40,\"الوصف\":\"قهوة ☕\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "view_after_restart",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 0,
+            "stdout": "#1 | دخل | 250 | راتب شهر ديسمبر\n#2 | مصروف | 40 | قهوة ☕\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[{\"المعرف\":1,\"النوع\":\"دخل\",\"المبلغ\":250,\"الوصف\":\"راتب شهر ديسمبر\"},{\"المعرف\":2,\"النوع\":\"مصروف\",\"المبلغ\":40,\"الوصف\":\"قهوة ☕\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "edit_2",
+            "args_after_ledger": [
+              "عدّل",
+              "2",
+              "مصروف",
+              "55",
+              "قهوة وحلوى"
+            ],
+            "rc": 0,
+            "stdout": "تم تعديل السجل: #2\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[{\"المعرف\":1,\"النوع\":\"دخل\",\"المبلغ\":250,\"الوصف\":\"راتب شهر ديسمبر\"},{\"المعرف\":2,\"النوع\":\"مصروف\",\"المبلغ\":55,\"الوصف\":\"قهوة وحلوى\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "view_after_edit",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 0,
+            "stdout": "#1 | دخل | 250 | راتب شهر ديسمبر\n#2 | مصروف | 55 | قهوة وحلوى\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[{\"المعرف\":1,\"النوع\":\"دخل\",\"المبلغ\":250,\"الوصف\":\"راتب شهر ديسمبر\"},{\"المعرف\":2,\"النوع\":\"مصروف\",\"المبلغ\":55,\"الوصف\":\"قهوة وحلوى\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "search_hit",
+            "args_after_ledger": [
+              "ابحث",
+              "قهوة"
+            ],
+            "rc": 0,
+            "stdout": "#2 | مصروف | 55 | قهوة وحلوى\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[{\"المعرف\":1,\"النوع\":\"دخل\",\"المبلغ\":250,\"الوصف\":\"راتب شهر ديسمبر\"},{\"المعرف\":2,\"النوع\":\"مصروف\",\"المبلغ\":55,\"الوصف\":\"قهوة وحلوى\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "search_miss",
+            "args_after_ledger": [
+              "ابحث",
+              "غير_موجود"
+            ],
+            "rc": 0,
+            "stdout": "لا توجد نتائج\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[{\"المعرف\":1,\"النوع\":\"دخل\",\"المبلغ\":250,\"الوصف\":\"راتب شهر ديسمبر\"},{\"المعرف\":2,\"النوع\":\"مصروف\",\"المبلغ\":55,\"الوصف\":\"قهوة وحلوى\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "summary",
+            "args_after_ledger": [
+              "مجموع"
+            ],
+            "rc": 0,
+            "stdout": "عدد السجلات: 2\nإجمالي الدخل: 250\nإجمالي المصروف: 55\nالرصيد: 195\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[{\"المعرف\":1,\"النوع\":\"دخل\",\"المبلغ\":250,\"الوصف\":\"راتب شهر ديسمبر\"},{\"المعرف\":2,\"النوع\":\"مصروف\",\"المبلغ\":55,\"الوصف\":\"قهوة وحلوى\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "delete_1",
+            "args_after_ledger": [
+              "احذف",
+              "1"
+            ],
+            "rc": 0,
+            "stdout": "تم حذف السجل: #1\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[{\"المعرف\":2,\"النوع\":\"مصروف\",\"المبلغ\":55,\"الوصف\":\"قهوة وحلوى\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "view_after_delete",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 0,
+            "stdout": "#2 | مصروف | 55 | قهوة وحلوى\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[{\"المعرف\":2,\"النوع\":\"مصروف\",\"المبلغ\":55,\"الوصف\":\"قهوة وحلوى\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "add_3",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "10",
+              "مكافأة"
+            ],
+            "rc": 0,
+            "stdout": "تمت الإضافة: #3\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[{\"المعرف\":2,\"النوع\":\"مصروف\",\"المبلغ\":55,\"الوصف\":\"قهوة وحلوى\"},{\"المعرف\":3,\"النوع\":\"دخل\",\"المبلغ\":10,\"الوصف\":\"مكافأة\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "delete_3",
+            "args_after_ledger": [
+              "احذف",
+              "3"
+            ],
+            "rc": 0,
+            "stdout": "تم حذف السجل: #3\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[{\"المعرف\":2,\"النوع\":\"مصروف\",\"المبلغ\":55,\"الوصف\":\"قهوة وحلوى\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "delete_2",
+            "args_after_ledger": [
+              "احذف",
+              "2"
+            ],
+            "rc": 0,
+            "stdout": "تم حذف السجل: #2\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "view_empty",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 0,
+            "stdout": "لا توجد سجلات\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "view_empty_restart",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 0,
+            "stdout": "لا توجد سجلات\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "summary_empty",
+            "args_after_ledger": [
+              "مجموع"
+            ],
+            "rc": 0,
+            "stdout": "عدد السجلات: 0\nإجمالي الدخل: 0\nإجمالي المصروف: 0\nالرصيد: 0\n",
+            "stderr": "",
+            "file_exists": true,
+            "file_content": "[]",
+            "failures": [],
+            "ok": true
+          }
+        ],
+        "passed": 17,
+        "failed": 0,
+        "ok": true,
+        "failures": []
+      },
+      "errors": {
+        "cases": [
+          {
+            "name": "corrupt_view",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "b32d24f400b00deba0539ce9809471cba22f5e4e3dff5df6b1925ac80a9d2c1f",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "corrupt_add",
+            "setup": "write",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "10",
+              "س"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "b32d24f400b00deba0539ce9809471cba22f5e4e3dff5df6b1925ac80a9d2c1f",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "corrupt_edit",
+            "setup": "write",
+            "args_after_ledger": [
+              "عدّل",
+              "1",
+              "دخل",
+              "10",
+              "س"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "b32d24f400b00deba0539ce9809471cba22f5e4e3dff5df6b1925ac80a9d2c1f",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "corrupt_delete",
+            "setup": "write",
+            "args_after_ledger": [
+              "احذف",
+              "1"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "b32d24f400b00deba0539ce9809471cba22f5e4e3dff5df6b1925ac80a9d2c1f",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "corrupt_search",
+            "setup": "write",
+            "args_after_ledger": [
+              "ابحث",
+              "س"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "b32d24f400b00deba0539ce9809471cba22f5e4e3dff5df6b1925ac80a9d2c1f",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "corrupt_sum",
+            "setup": "write",
+            "args_after_ledger": [
+              "مجموع"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "b32d24f400b00deba0539ce9809471cba22f5e4e3dff5df6b1925ac80a9d2c1f",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "empty_file_view",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "empty_file_add",
+            "setup": "write",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "10",
+              "س"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "root_object",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "015abd7f5cc57a2dd94b7590f04ad8084273905ee33ec5cebeae62276a97f862",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "root_number",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "73475cb40a568e8da8a045ced110137e159f890ac4da883b6b17dc651b3a8049",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "schema_missing_field",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "8f058f07abb007eb576907b4c00ce8188ed3e3bdfb8814a2f748aa7183169025",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "schema_wrong_id_type",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "4090d79faad9927df9fb958a2a6b0c9741ebcb4af9c97dd9a1ec4c9dc0aae9d9",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "schema_wrong_amount_type",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "1bdca945e800ab23b72b40410ee818ddd40500605693d77bdba92e648f00b7d2",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "schema_wrong_kind_type",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "b56c6425c773f9d4de0a92a7e2dc9ad59a2f98dcabd0b94f69794af5dc08e547",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "schema_invalid_kind_value",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "1082c33d6c9982f0a8406d36c4061658687570d87c6b9857c19feaeb9fbca885",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "schema_zero_amount",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "0dbd492f1b5650d4ba64cd9ae5cd325078642f3f25546b8306b60c084d666cfc",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "schema_negative_amount",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "b3c190db748d3624f9d62edd9695d77a081ea8f7b0eb59e0fe3616c41e576b37",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "schema_duplicate_id",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "0a9ae6302622c217007afceb6d9c7a561b6d7092666a8c2d0eb1d4f152653fb3",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "schema_unsorted_ids",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "b972232df05ee72c8b9829d3a6e975da2055a4f69550a22135403328376e776b",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "schema_non_object_item",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "49a64717d5d4cb19952e6eac2946415cf6879adacf9908e7d872332d32c6e684",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "schema_add_missing_field",
+            "setup": "write",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "10",
+              "س"
+            ],
+            "rc": 5,
+            "stdout": "خطأ: ملف السجلات تالف\n",
+            "stderr": "",
+            "file_after_sha256": "8f058f07abb007eb576907b4c00ce8188ed3e3bdfb8814a2f748aa7183169025",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "valid_edit_missing_id",
+            "setup": "valid",
+            "args_after_ledger": [
+              "عدّل",
+              "9",
+              "دخل",
+              "5",
+              "س"
+            ],
+            "rc": 3,
+            "stdout": "خطأ: السجل #9 غير موجود\n",
+            "stderr": "",
+            "file_after_sha256": "ed7b206491c8c946e7027575194e693bcea63380deea77b9e5b1b8f1951687a3",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "valid_delete_missing_id",
+            "setup": "valid",
+            "args_after_ledger": [
+              "احذف",
+              "9"
+            ],
+            "rc": 3,
+            "stdout": "خطأ: السجل #9 غير موجود\n",
+            "stderr": "",
+            "file_after_sha256": "ed7b206491c8c946e7027575194e693bcea63380deea77b9e5b1b8f1951687a3",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "missing_file_edit",
+            "setup": "missing",
+            "args_after_ledger": [
+              "عدّل",
+              "1",
+              "دخل",
+              "5",
+              "س"
+            ],
+            "rc": 3,
+            "stdout": "خطأ: السجل #1 غير موجود\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "missing_file_delete",
+            "setup": "missing",
+            "args_after_ledger": [
+              "احذف",
+              "1"
+            ],
+            "rc": 3,
+            "stdout": "خطأ: السجل #1 غير موجود\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_no_args",
+            "setup": "missing",
+            "args_after_ledger": [],
+            "rc": 2,
+            "stdout": "خطأ: عدد الوسائط غير صحيح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_only_path",
+            "setup": "missing",
+            "args_after_ledger": [],
+            "rc": 2,
+            "stdout": "خطأ: عدد الوسائط غير صحيح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_unknown_command",
+            "setup": "missing",
+            "args_after_ledger": [
+              "طار"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: أمر غير معروف\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_add_missing_arg",
+            "setup": "missing",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "10"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: عدد الوسائط غير صحيح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_add_extra_arg",
+            "setup": "missing",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "10",
+              "س",
+              "ز"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: عدد الوسائط غير صحيح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_view_extra_arg",
+            "setup": "missing",
+            "args_after_ledger": [
+              "اعرض",
+              "ز"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: عدد الوسائط غير صحيح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_edit_missing_arg",
+            "setup": "missing",
+            "args_after_ledger": [
+              "عدّل",
+              "1",
+              "دخل",
+              "5"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: عدد الوسائط غير صحيح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_delete_missing_arg",
+            "setup": "missing",
+            "args_after_ledger": [
+              "احذف"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: عدد الوسائط غير صحيح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_search_missing_arg",
+            "setup": "missing",
+            "args_after_ledger": [
+              "ابحث"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: عدد الوسائط غير صحيح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_bad_type_add",
+            "setup": "missing",
+            "args_after_ledger": [
+              "أضف",
+              "تحويل",
+              "10",
+              "س"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: نوع غير صالح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_bad_amount_zero",
+            "setup": "missing",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "0",
+              "س"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: مبلغ غير صالح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_bad_amount_negative",
+            "setup": "missing",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "-5",
+              "س"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: مبلغ غير صالح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_bad_amount_alpha",
+            "setup": "missing",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "12abc",
+              "س"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: مبلغ غير صالح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_bad_amount_space",
+            "setup": "missing",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              " 5",
+              "س"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: مبلغ غير صالح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_bad_amount_arabic_digits",
+            "setup": "missing",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "١٢",
+              "س"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: مبلغ غير صالح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_bad_amount_decimal",
+            "setup": "missing",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "12.5",
+              "س"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: مبلغ غير صالح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_bad_amount_overflow",
+            "setup": "missing",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "9223372036854775808",
+              "س"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: مبلغ غير صالح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_bad_amount_huge",
+            "setup": "missing",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "999999999999999999999999",
+              "س"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: مبلغ غير صالح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_empty_desc_add",
+            "setup": "missing",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "10",
+              ""
+            ],
+            "rc": 2,
+            "stdout": "خطأ: وصف فارغ\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_bad_id_alpha",
+            "setup": "missing",
+            "args_after_ledger": [
+              "احذف",
+              "abc"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: معرف غير صالح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_bad_id_zero",
+            "setup": "missing",
+            "args_after_ledger": [
+              "احذف",
+              "0"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: معرف غير صالح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_bad_id_negative",
+            "setup": "missing",
+            "args_after_ledger": [
+              "احذف",
+              "-1"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: معرف غير صالح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_bad_id_overflow",
+            "setup": "missing",
+            "args_after_ledger": [
+              "احذف",
+              "9223372036854775808"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: معرف غير صالح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_empty_search",
+            "setup": "missing",
+            "args_after_ledger": [
+              "ابحث",
+              ""
+            ],
+            "rc": 2,
+            "stdout": "خطأ: نص البحث فارغ\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_valid_bad_type_edit",
+            "setup": "valid",
+            "args_after_ledger": [
+              "عدّل",
+              "1",
+              "تحويل",
+              "10",
+              "س"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: نوع غير صالح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": "ed7b206491c8c946e7027575194e693bcea63380deea77b9e5b1b8f1951687a3",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_valid_empty_desc_edit",
+            "setup": "valid",
+            "args_after_ledger": [
+              "عدّل",
+              "1",
+              "دخل",
+              "10",
+              ""
+            ],
+            "rc": 2,
+            "stdout": "خطأ: وصف فارغ\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": "ed7b206491c8c946e7027575194e693bcea63380deea77b9e5b1b8f1951687a3",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "usage_valid_bad_amount_edit",
+            "setup": "valid",
+            "args_after_ledger": [
+              "عدّل",
+              "1",
+              "دخل",
+              "0",
+              "س"
+            ],
+            "rc": 2,
+            "stdout": "خطأ: مبلغ غير صالح\nالاستخدام: دفتر <المسار> <أمر> [وسائط]\n",
+            "stderr": "",
+            "file_after_sha256": "ed7b206491c8c946e7027575194e693bcea63380deea77b9e5b1b8f1951687a3",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "unwritable_parent",
+            "setup": "missing",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "10",
+              "س"
+            ],
+            "rc": 4,
+            "stdout": "خطأ: تعذر حفظ ملف السجلات\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "path_is_dir_view",
+            "setup": "dir",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 4,
+            "stdout": "خطأ: تعذر قراءة ملف السجلات\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "path_is_dir_add",
+            "setup": "dir",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "10",
+              "س"
+            ],
+            "rc": 4,
+            "stdout": "خطأ: تعذر قراءة ملف السجلات\n",
+            "stderr": "",
+            "file_after_sha256": null,
+            "failures": [],
+            "ok": true
+          }
+        ],
+        "passed": 55,
+        "failed": 0,
+        "ok": true,
+        "failures": [],
+        "documented_gaps": [
+          {
+            "name": "schema_float_amount",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 0,
+            "stdout": "#1 | دخل | 5 | أ\n",
+            "stderr": "",
+            "file_after_sha256": "7a8f9ec3e6cb70197e94255f35be846f0e1f813489341241b1f47b39947fa832",
+            "file_after_content": "[{\"المعرف\":1,\"النوع\":\"دخل\",\"المبلغ\":5.5,\"الوصف\":\"أ\"}]",
+            "unexpected_success": true,
+            "accepted_malformed": true,
+            "crashes": [],
+            "blocking": true,
+            "classification": "stdlib",
+            "detail": "JSON type 2 conflates integer and double; جيسون_احصل_عدد truncates double to integer without an is_integer accessor"
+          },
+          {
+            "name": "schema_float_id",
+            "setup": "write",
+            "args_after_ledger": [
+              "اعرض"
+            ],
+            "rc": 0,
+            "stdout": "#1 | دخل | 5 | أ\n",
+            "stderr": "",
+            "file_after_sha256": "8a551832903256dea5ea8e3a593a2103a078a491d2d941598b76508ddb719e7c",
+            "file_after_content": "[{\"المعرف\":1.0,\"النوع\":\"دخل\",\"المبلغ\":5,\"الوصف\":\"أ\"}]",
+            "unexpected_success": true,
+            "accepted_malformed": true,
+            "crashes": [],
+            "blocking": true,
+            "classification": "stdlib",
+            "detail": "JSON type 2 conflates integer and double; جيسون_احصل_عدد truncates double to integer without an is_integer accessor"
+          },
+          {
+            "name": "schema_float_amount_rewrite",
+            "setup": "write",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "2",
+              "جديد"
+            ],
+            "rc": 0,
+            "stdout": "تمت الإضافة: #2\n",
+            "stderr": "",
+            "file_after_sha256": "8ef92547a72e4c481a36bea99540a421ed1f19a59a81c5f913069415911f099a",
+            "file_after_content": "[{\"المعرف\":1,\"النوع\":\"دخل\",\"المبلغ\":5.5,\"الوصف\":\"أ\"},{\"المعرف\":2,\"النوع\":\"دخل\",\"المبلغ\":2,\"الوصف\":\"جديد\"}]",
+            "unexpected_success": true,
+            "accepted_malformed": true,
+            "crashes": [],
+            "blocking": true,
+            "classification": "stdlib",
+            "detail": "JSON type 2 conflates integer and double; جيسون_احصل_عدد truncates double to integer without an is_integer accessor"
+          },
+          {
+            "name": "application_max_id_add",
+            "setup": "write",
+            "args_after_ledger": [
+              "أضف",
+              "دخل",
+              "2",
+              "نهاية"
+            ],
+            "rc": 0,
+            "stdout": "تمت الإضافة: #-9223372036854775808\n",
+            "stderr": "",
+            "file_after_sha256": "69db97d1bb0658b7e6a53ce5638a5d6d1e717977cf705709840227bfbd6c49bd",
+            "file_after_content": "[{\"المعرف\":9223372036854775807,\"النوع\":\"دخل\",\"المبلغ\":5,\"الوصف\":\"أ\"},{\"المعرف\":-9223372036854775808,\"النوع\":\"دخل\",\"المبلغ\":2,\"الوصف\":\"نهاية\"}]",
+            "unexpected_success": true,
+            "accepted_malformed": false,
+            "crashes": [],
+            "blocking": true,
+            "classification": "application",
+            "detail": "adding one to the maximum signed 64-bit identifier wraps and writes an invalid negative identifier"
+          },
+          {
+            "name": "application_sum_overflow",
+            "setup": "write",
+            "args_after_ledger": [
+              "مجموع"
+            ],
+            "rc": 0,
+            "stdout": "عدد السجلات: 2\nإجمالي الدخل: -9223372036854775808\nإجمالي المصروف: 0\nالرصيد: -9223372036854775808\n",
+            "stderr": "",
+            "file_after_sha256": "c8c659dc91dad387a0404066ec587eacfc143a9a8d0afd48ac2529860ca035b6",
+            "file_after_content": "[{\"المعرف\":1,\"النوع\":\"دخل\",\"المبلغ\":9223372036854775807,\"الوصف\":\"أ\"},{\"المعرف\":2,\"النوع\":\"دخل\",\"المبلغ\":1,\"الوصف\":\"ب\"}]",
+            "unexpected_success": true,
+            "accepted_malformed": false,
+            "crashes": [],
+            "blocking": true,
+            "classification": "application",
+            "detail": "summing valid positive amounts past the signed 64-bit limit wraps instead of reporting overflow"
+          }
+        ]
+      },
+      "encoding": {
+        "steps": [
+          {
+            "name": "add_special_chars",
+            "args_after_path": [
+              "أضف",
+              "دخل",
+              "123",
+              "فاتورة \"ديسمبر\" \\ مهم ☕"
+            ],
+            "rc": 0,
+            "stdout": "تمت الإضافة: #1\n",
+            "stderr": "",
+            "file_content": "[{\"المعرف\":1,\"النوع\":\"دخل\",\"المبلغ\":123,\"الوصف\":\"فاتورة \\\"ديسمبر\\\" \\\\ مهم ☕\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "view_special_chars",
+            "args_after_path": [
+              "اعرض"
+            ],
+            "rc": 0,
+            "stdout": "#1 | دخل | 123 | فاتورة \"ديسمبر\" \\ مهم ☕\n",
+            "stderr": "",
+            "file_content": "[{\"المعرف\":1,\"النوع\":\"دخل\",\"المبلغ\":123,\"الوصف\":\"فاتورة \\\"ديسمبر\\\" \\\\ مهم ☕\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "search_arabic",
+            "args_after_path": [
+              "ابحث",
+              "ديسمبر"
+            ],
+            "rc": 0,
+            "stdout": "#1 | دخل | 123 | فاتورة \"ديسمبر\" \\ مهم ☕\n",
+            "stderr": "",
+            "file_content": "[{\"المعرف\":1,\"النوع\":\"دخل\",\"المبلغ\":123,\"الوصف\":\"فاتورة \\\"ديسمبر\\\" \\\\ مهم ☕\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "edit_special_chars",
+            "args_after_path": [
+              "عدّل",
+              "1",
+              "مصروف",
+              "45",
+              "قهوة ☕ \"خاصة\" \\ مسار"
+            ],
+            "rc": 0,
+            "stdout": "تم تعديل السجل: #1\n",
+            "stderr": "",
+            "file_content": "[{\"المعرف\":1,\"النوع\":\"مصروف\",\"المبلغ\":45,\"الوصف\":\"قهوة ☕ \\\"خاصة\\\" \\\\ مسار\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "view_after_edit",
+            "args_after_path": [
+              "اعرض"
+            ],
+            "rc": 0,
+            "stdout": "#1 | مصروف | 45 | قهوة ☕ \"خاصة\" \\ مسار\n",
+            "stderr": "",
+            "file_content": "[{\"المعرف\":1,\"النوع\":\"مصروف\",\"المبلغ\":45,\"الوصف\":\"قهوة ☕ \\\"خاصة\\\" \\\\ مسار\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "search_after_edit",
+            "args_after_path": [
+              "ابحث",
+              "خاصة"
+            ],
+            "rc": 0,
+            "stdout": "#1 | مصروف | 45 | قهوة ☕ \"خاصة\" \\ مسار\n",
+            "stderr": "",
+            "file_content": "[{\"المعرف\":1,\"النوع\":\"مصروف\",\"المبلغ\":45,\"الوصف\":\"قهوة ☕ \\\"خاصة\\\" \\\\ مسار\"}]",
+            "failures": [],
+            "ok": true
+          },
+          {
+            "name": "search_emoji",
+            "args_after_path": [
+              "ابحث",
+              "☕"
+            ],
+            "rc": 0,
+            "stdout": "#1 | مصروف | 45 | قهوة ☕ \"خاصة\" \\ مسار\n",
+            "stderr": "",
+            "file_content": "[{\"المعرف\":1,\"النوع\":\"مصروف\",\"المبلغ\":45,\"الوصف\":\"قهوة ☕ \\\"خاصة\\\" \\\\ مسار\"}]",
+            "failures": [],
+            "ok": true
+          }
+        ],
+        "passed": 7,
+        "failed": 0,
+        "ok": true,
+        "failures": []
+      }
+    }
+  },
+  "parity": {
+    "scenario": {
+      "equal": true,
+      "diffs": [],
+      "count": 17
+    },
+    "errors": {
+      "equal": true,
+      "diffs": [],
+      "count": 55
+    },
+    "encoding": {
+      "equal": true,
+      "diffs": [],
+      "count": 7
+    },
+    "documented_gaps": {
+      "equal": true,
+      "diffs": [],
+      "count": 5
+    },
+    "all_equal": true
+  },
+  "notes": [
+    "direct translation rc is nonzero because the compiler auto-runs output.exe with no arguments; our CLI correctly returns 2 (usage error), and the compiler maps that to rc 1.",
+    "pkg_build also compiles but returns nonzero for the same auto-run reason; translation success is judged by the success marker and output.exe presence, then output.exe is driven directly.",
+    "error messages are printed to stdout because a public portable stderr API was not available in the measured stdlib."
+  ]
+}

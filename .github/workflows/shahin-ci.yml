@@ -1,141 +1,329 @@
-﻿name: Shahin CI
+name: Shahin CI
+
+# This workflow runs on windows-latest only. The Linux path is unverified.
+# A green Windows job is not proof that Linux works.
+#
+# GitHub only reads workflows from .github/workflows at the repository root.
+# Do not copy this file into wtd/.github/workflows: that copy never runs.
 
 on:
+  workflow_dispatch:
   push:
-    branches: [main]
-    paths:
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "build.rs"
-      - "setup_env.ps1"
-      - ".github/workflows/shahin-ci.yml"
-      - "src/**"
-      - "compiler/**"
-      - "tests/**"
-      - "crt_stub/**"
-      - "dummy_libs/**"
-      - "link_wrapper/**"
-      - "tools/**"
-      - "examples/**"
-      - "fuzz/**"
-      - "spec/**"
   pull_request:
-    branches: [main]
-    paths:
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "build.rs"
-      - "setup_env.ps1"
-      - ".github/workflows/shahin-ci.yml"
-      - "src/**"
-      - "compiler/**"
-      - "tests/**"
-      - "crt_stub/**"
-      - "dummy_libs/**"
-      - "link_wrapper/**"
-      - "tools/**"
-      - "examples/**"
-      - "fuzz/**"
-      - "spec/**"
-
-permissions:
-  contents: read
+  schedule:
+    - cron: '0 3 * * *'
 
 concurrency:
-  group: shahin-ci-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+defaults:
+  run:
+    working-directory: wtd
+    shell: bash
+
 jobs:
-  compiler-quality:
-    runs-on: windows-latest
-    timeout-minutes: 120
+  guard-nested-workflows:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ github.workspace }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+      - name: Reject nested workflow files
+        run: bash .github/scripts/check-nested-workflows.sh
 
-      - name: Install LLVM 18.1.8 full toolchain
-        shell: pwsh
+  guard-self-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ github.workspace }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Create a nested workflow file
         run: |
-          $version = "18.1.8"
-          $archiveName = "clang+llvm-$version-x86_64-pc-windows-msvc.tar.xz"
-          $archive = Join-Path $env:RUNNER_TEMP $archiveName
-          $uri = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$version/$archiveName"
-          Invoke-WebRequest -Uri $uri -OutFile $archive
-          tar -xf $archive -C $env:RUNNER_TEMP
-          $prefix = Join-Path $env:RUNNER_TEMP "clang+llvm-$version-x86_64-pc-windows-msvc"
-          foreach ($tool in @("llc.exe", "clang.exe", "lld-link.exe", "llvm-mc.exe", "llvm-lib.exe")) {
-            if (!(Test-Path (Join-Path $prefix "bin\$tool"))) {
-              throw "Required LLVM tool missing: $tool"
-            }
-          }
-          if (!(Test-Path (Join-Path $prefix "lib"))) {
-            throw "LLVM library directory missing: $prefix"
-          }
-          "SHAHIN_LLVM_PREFIX=$prefix" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          set -euo pipefail
+          mkdir -p wtd/.github/workflows
+          echo 'name: nested-self-test' > wtd/.github/workflows/nested-self-test.yml
 
-      - name: Install w64devkit GCC runtime toolchain
-        shell: pwsh
+      - name: Guard must reject the nested file
         run: |
-          $version = "2.12.1"
-          $archive = Join-Path $env:RUNNER_TEMP "w64devkit-x64-$version.7z.exe"
-          $uri = "https://github.com/skeeto/w64devkit/releases/download/v$version/w64devkit-x64-$version.7z.exe"
-          Invoke-WebRequest -Uri $uri -OutFile $archive
-          $expected = "4b83a2d99084cd47a63d7845cfcf6cb21423a2b941ef59f7b17d152d82e3333a"
-          $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actual -ne $expected) {
-            throw "w64devkit SHA-256 mismatch: $actual"
-          }
-          $sevenZip = Get-Command 7z.exe -ErrorAction SilentlyContinue
-          if (!$sevenZip) {
-            $candidate = Join-Path $env:ProgramFiles "7-Zip\7z.exe"
-            if (Test-Path $candidate) {
-              $sevenZipPath = $candidate
-            } else {
-              throw "7-Zip extractor not found on the Windows runner"
-            }
-          } else {
-            $sevenZipPath = $sevenZip.Source
-          }
-          $extractRoot = Join-Path $env:RUNNER_TEMP "w64devkit-extracted"
-          New-Item -ItemType Directory -Force -Path $extractRoot | Out-Null
-          & $sevenZipPath x $archive "-o$extractRoot" -y
-          if ($LASTEXITCODE -ne 0) {
-            throw "w64devkit extraction failed with exit code $LASTEXITCODE"
-          }
-          $candidates = @($extractRoot) + @(Get-ChildItem -LiteralPath $extractRoot -Directory -Recurse -Depth 3 | ForEach-Object { $_.FullName })
-          $w64Root = $candidates | Where-Object { Test-Path (Join-Path $_ "bin\gcc.exe") } | Select-Object -First 1
-          if (!$w64Root) {
-            throw "Extracted w64devkit does not contain bin/gcc.exe"
-          }
-          "SHAHIN_W64DEVKIT=$w64Root" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          (Join-Path $w64Root "bin") | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          & (Join-Path $w64Root "bin\gcc.exe") --version | Select-Object -First 1
+          set +e
+          bash .github/scripts/check-nested-workflows.sh
+          status=$?
+          if [ "$status" -eq 1 ]; then
+            echo "Guard correctly rejected the nested workflow."
+            exit 0
+          fi
+          echo "Guard did not reject the nested workflow (exit $status)." >&2
+          exit 1
 
-      - name: Compile all targets
-        run: cargo check --locked --all-targets
+  compiler-quality:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Shahin toolchain
+        uses: ./.github/actions/setup-shahin
+        with:
+          working-directory: wtd
+
+      - name: Run fast certification
+        run: |
+          set -o pipefail
+          test -f ./setup_env.sh
+          source ./setup_env.sh
+          set -euo pipefail
+          cargo xtask certify --fast 2>&1 | tee certify-fast.log
 
       - name: Run the complete test suite
-        run: cargo test --locked --all --no-fail-fast
-
-      - name: Run ownership and security master gate
-        if: ${{ !cancelled() }}
-        run: cargo test --locked --test ownership_security_master --no-fail-fast
-
-      - name: Reject Unicode replacement characters in language sources
-        if: ${{ !cancelled() }}
-        shell: pwsh
         run: |
-          $files = Get-ChildItem -Path compiler,tests,src -Recurse -File -Include "*.sha","*.wtd","*.shahin"
-          $bad = @()
-          foreach ($file in $files) {
-            if (Select-String -LiteralPath $file.FullName -SimpleMatch ([string][char]0xFFFD) -Quiet) {
-              $bad += $file.FullName
-            }
-          }
-          if ($bad.Count -gt 0) {
-            $bad | ForEach-Object { Write-Error "Replacement character found in $_" }
+          set -o pipefail
+          source ./setup_env.sh
+          set -euo pipefail
+          mapfile -t integration_tests < <(cargo metadata --format-version 1 --no-deps 2>/dev/null | python -c "import json,sys; d=json.load(sys.stdin); e2e={'p2_real_programs_e2e','p3_http_concurrency_fmt_e2e','p3_net_sync_e2e','e2e_execution_sweep','ownership_gate_e2e_halt'}; sys.stdout.buffer.write(('\n'.join(t['name'] for p in d['packages'] if p['name']=='shahin' for t in p['targets'] if t['kind']==['test'] and t['name'] not in e2e)+'\n').encode())")
+          test_args=(--lib --bins)
+          for t in "${integration_tests[@]}"; do test_args+=(--test "$t"); done
+          cargo test "${test_args[@]}" --no-fail-fast -- --skip fuzz_ten_million_programs_no_ice 2>&1 | tee test-all.log
+
+      - name: Run evidence drift gate
+        run: |
+          set -o pipefail
+          source ./setup_env.sh
+          set -euo pipefail
+          cargo test --test evidence_drift_accepted 2>&1 | tee evidence-drift.log
+
+      - name: Run ownership adversarial fuzz harness
+        run: |
+          set -o pipefail
+          source ./setup_env.sh
+          set -euo pipefail
+          cargo test --test ownership_adversarial_fuzz_p0_2 2>&1 | tee ownership-adversarial-fuzz.log
+
+      - name: Run ownership/security master gate
+        run: |
+          set -o pipefail
+          source ./setup_env.sh
+          set -euo pipefail
+          cargo test --test ownership_security_master --no-fail-fast 2>&1 | tee ownership-security-master.log
+
+      - name: Reject accidental source corruption
+        run: |
+          if grep -RIn --include='*.sha' --include='*.wtd' --include='*.shahin' \
+            -E '(^|[^[:alnum:]_])\?{2,}' compiler tests src/stdlib; then
+            echo 'Found replacement characters in language source.'
             exit 1
-          }
+          fi
+
+      - name: Upload failed test logs and artifacts
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: shahin-ci-failed-logs-compiler-quality
+          path: |
+            wtd/*.log
+            wtd/target/e2e-sweep/record_*.txt
+            wtd/target/e2e-sweep/tmp/*/log.txt
+            wtd/target/diag_output4.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+  e2e-targets:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - p2_real_programs_e2e
+          - p3_http_concurrency_fmt_e2e
+          - p3_net_sync_e2e
+          - e2e_execution_sweep
+          - ownership_gate_e2e_halt
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Shahin toolchain
+        uses: ./.github/actions/setup-shahin
+        with:
+          working-directory: wtd
+
+      - name: Run e2e target
+        run: |
+          set -o pipefail
+          source ./setup_env.sh
+          set -euo pipefail
+          cargo test --test ${{ matrix.target }} --no-fail-fast 2>&1 | tee ${{ matrix.target }}.log
+
+      - name: Upload failed test logs and artifacts
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: shahin-ci-failed-logs-e2e-${{ matrix.target }}
+          path: |
+            wtd/*.log
+            wtd/target/e2e-sweep/record_*.txt
+            wtd/target/e2e-sweep/tmp/*/log.txt
+            wtd/target/diag_output4.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+  million-fuzz:
+    if: github.event_name == 'schedule'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Shahin toolchain
+        uses: ./.github/actions/setup-shahin
+        with:
+          working-directory: wtd
+
+      - name: Run million-program fuzz test
+        run: |
+          set -o pipefail
+          source ./setup_env.sh
+          set -euo pipefail
+          cargo test --test quality_million_fuzz --no-fail-fast 2>&1 | tee quality-million-fuzz.log
+
+      - name: Upload failed test logs and artifacts
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: shahin-ci-failed-logs-million-fuzz
+          path: |
+            wtd/*.log
+            wtd/target/e2e-sweep/record_*.txt
+            wtd/target/e2e-sweep/tmp/*/log.txt
+            wtd/target/diag_output4.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+  linux-posix:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@1.100.1
+
+      - name: Install POSIX toolchain dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends             build-essential clang llvm python3 python3-dev python-is-python3
+          gcc --version
+          clang --version
+          llc --version
+
+      - name: Cache cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            wtd/target
+          key: ${{ runner.os }}-shahin-posix-cargo-${{ hashFiles('wtd/Cargo.lock') }}
+
+      - name: Run full debug test chain (POSIX)
+        working-directory: wtd
+        run: |
+          set -o pipefail
+          cargo test --bins --no-fail-fast 2>&1 | tee linux-debug.log
+
+      - name: Run full release test chain (POSIX)
+        working-directory: wtd
+        run: |
+          set -o pipefail
+          cargo test --release --bins --no-fail-fast 2>&1 | tee linux-release.log
+
+      - name: Upload failed test logs and artifacts
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: shahin-ci-failed-logs-linux-posix
+          path: |
+            wtd/*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  release-certify:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Require production signing key
+        env:
+          SHAHIN_CERT_KEY: ${{ secrets.SHAHIN_CERT_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SHAHIN_CERT_KEY}" ]; then
+            echo 'SHAHIN_CERT_KEY secret is empty; cannot produce a production-signed release.' >&2
+            exit 1
+          fi
+          echo 'Production signing key present (value not printed).'
+
+      - name: Setup Shahin toolchain
+        uses: ./.github/actions/setup-shahin
+        with:
+          working-directory: wtd
+
+      - name: Run production certification
+        env:
+          SHAHIN_CERT_KEY: ${{ secrets.SHAHIN_CERT_KEY }}
+        run: |
+          set -o pipefail
+          test -f ./setup_env.sh
+          source ./setup_env.sh
+          set -euo pipefail
+          SHAHIN_CERT_KEY="${SHAHIN_CERT_KEY}" cargo xtask certify --release 2>&1 | tee certify-release.log
+
+      - name: Verify signature is not unsigned
+        run: |
+          set -euo pipefail
+          sig=$(cat certs/CERTIFICATE.sig)
+          echo "Signature: ${sig}"
+          case "${sig}" in
+            hmac_sha256:unsigned*) echo 'ERROR: release is unsigned.' >&2; exit 1 ;;
+          esac
+
+      - name: Upload certificate artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: shahin-release-certificate
+          path: |
+            wtd/certs/CERTIFICATE.json
+            wtd/certs/CERTIFICATE.toml
+            wtd/certs/CERTIFICATE.md
+            wtd/certs/CERTIFICATE.sig
+          retention-days: 30
+
+  actionlint:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ github.workspace }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Download actionlint 1.7.12
+        run: |
+          set -euo pipefail
+          curl -fL -o actionlint.tar.gz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tar.gz' | sha256sum -c -
+          tar -xf actionlint.tar.gz
+
+      - name: Run actionlint
+        run: |
+          set -euo pipefail
+          ./actionlint .github/workflows/*.yml

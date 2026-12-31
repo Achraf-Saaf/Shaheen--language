@@ -1,0 +1,15 @@
+// NLL/lexical-scope probe: shared borrow is confined to an if branch,
+// then a mutable borrow is created after the branch exits.
+دالة main() -> عدد {
+    هيكل شخص { الاسم: نص }
+    متغير س = شخص { الاسم: "أحمد" }
+    متغير قبل = 0
+    اذا (صحيح) {
+        متغير ر = &س
+        قبل = 1
+        اطبع(ر.الاسم)
+    }
+    متغير م = &متحرك س
+    اطبع(م.الاسم)
+    ارجع قبل
+}

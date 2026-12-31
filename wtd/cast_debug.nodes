@@ -1,0 +1,5 @@
+target=NodeId(1) node_kind=Some(Pointer(TypeId(9)))
+  node NodeId(2) -> TypeId(14) Some(Pointer(TypeId(13)))
+  node NodeId(3) -> TypeId(14) Some(Pointer(TypeId(13)))
+  node NodeId(0) -> TypeId(13) Some(Pointer(TypeId(9)))
+  node NodeId(1) -> TypeId(13) Some(Pointer(TypeId(9)))

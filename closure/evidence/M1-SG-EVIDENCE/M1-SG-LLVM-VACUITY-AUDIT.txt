@@ -1,0 +1,217 @@
+﻿*** DATA -- NOT ACCEPTED AS FULL-PIPELINE EVIDENCE ***
+This file records measured observation only. Per M1-SG-EVIDENCE-INTEGRITY-AMENDMENT.md,
+a successful manifest proves the evidence layer can emit a file, NOT that the fixture
+compiled. --build-fingerprint publishes a 4-anchor manifest for all 118 sources
+including the 88 that never reached the lowering stage.
+Do not cite any figure in this file as a compilation result.
+
+==============================================================================
+M1-SG -- LLVM VACUITY AUDIT (AC-12)
+==============================================================================
+
+baseline HEAD : 7d0ac19f06b64c7a2d0da6d438fcfb022169f189
+generated     : 2026-10-01 15:17:46
+
+FINDING: the green regression suite did NOT verify LLVM IR. It reported
+passing while comparing nothing. AC-12 exists to make that impossible.
+
+--------------------------------------------------------------------------------
+1. MEASURED CORPUS STATE  (wtd/tests/golden/llvm)
+--------------------------------------------------------------------------------
+subdirectories                          : 15
+subdirectories with source.sha           : 15
+subdirectories with expected.ll          : 0
+any .ll file anywhere in the tree        : 0
+tracked files in the tree                : 15
+
+consequence: all 15 cases have a source and NO reference, so every
+comparison was skipped.
+
+names of the cases that have a source but no expected.ll:
+   arithmetic
+   assignment
+   boolean
+   comparison
+   for_loop
+   function
+   function_call
+   hello
+   if_else
+   mut_ref_all_types
+   mut_ref_param
+   mut_ref_struct
+   ref_param
+   struct
+   while_loop
+
+--------------------------------------------------------------------------------
+2. THE VACUOUS BRANCH AS COMMITTED AT HEAD
+--------------------------------------------------------------------------------
+     332:             return Err(format!("LLVM IR mismatch for {}:\n{}", test_name, diff));
+     333:         }
+     334:     } else {
+>>   335:         // LLVM expected file missing — skip LLVM comparison, OK for non-LLVM builds
+     336:     }
+     337: 
+     338:     Ok(())
+
+and the driver at HEAD counted any Ok(()) as a pass:
+      96:                 if let Err(e) = run_llvm_golden(&dir, &test_name, &source, regenerate) {
+      97:                     failures.push((test_name, e));
+      98:                 } else {
+      99:                     passed += 1;
+     100:                 }
+     101:             }
+     102:         }
+
+--------------------------------------------------------------------------------
+3. THE REPAIR IN THE WORKTREE
+--------------------------------------------------------------------------------
+run_llvm_golden now returns Result<bool, String>:
+   Ok(true)  = a reference existed and the comparison ran
+   Ok(false) = the pipeline produced LLVM IR but there was nothing to compare
+
+the driver counts Ok(false) as SKIPPED and names it, instead of PASSED:
+     146: 
+     147:     // AC-12 (M1-SG): make the absence of a reference LOUD. A case that ran the
+     148:     // pipeline but compared nothing is not verification and must not be
+     149:     // invisible inside a green pass count.
+     150:     if !uncorroborated.is_empty() {
+     151:         eprintln!(
+     152:             "Golden regression {}: {} case(s) RAN BUT COMPARED NOTHING \
+     153:              (no expected artifact) — NOT verification: {}",
+     154:             root.file_name().unwrap().to_string_lossy(),
+     155:             uncorroborated.len(),
+
+diff of wtd/tests/golden_test.rs (HEAD -> worktree):
+   diff --git a/wtd/tests/golden_test.rs b/wtd/tests/golden_test.rs
+   index ad66b95..8a49b53 100644
+   --- a/wtd/tests/golden_test.rs
+   +++ b/wtd/tests/golden_test.rs
+   @@ -59,6 +59,10 @@ fn run_golden_tests(root: &Path, phase: Phase) {
+        let mut failures = Vec::new();
+        let mut passed = 0u32;
+        let mut skipped = 0u32;
+   +    // AC-12 (M1-SG): cases that ran the pipeline but had no reference artifact,
+   +    // so they compared nothing. Tracked by name so the summary can say WHICH
+   +    // cases prove nothing, not merely how many.
+   +    let mut uncorroborated: Vec<String> = Vec::new();
+    
+        for entry in entries {
+            let entry = entry.expect("Cannot read directory entry");
+   @@ -92,13 +96,17 @@ fn run_golden_tests(root: &Path, phase: Phase) {
+                        passed += 1;
+                    }
+                }
+   -            Phase::Llvm => {
+   -                if let Err(e) = run_llvm_golden(&dir, &test_name, &source, regenerate) {
+   -                    failures.push((test_name, e));
+   -                } else {
+   -                    passed += 1;
+   +            Phase::Llvm => match run_llvm_golden(&dir, &test_name, &source, regenerate) {
+   +                Err(e) => failures.push((test_name, e)),
+   +                Ok(true) => passed += 1,
+   +                // AC-12 (M1-SG): the pipeline ran but there was no reference to
+   +                // compare against. That is a SKIP, never a pass — a green test
+   +                // that asserts nothing must not be counted as verification.
+   +                Ok(false) => {
+   +                    uncorroborated.push(test_name.clone());
+   +                    skipped += 1;
+                    }
+   -            }
+   +            },
+            }
+        }
+    
+   @@ -135,6 +143,19 @@ fn run_golden_tests(root: &Path, phase: Phase) {
+            passed,
+            skipped
+        );
+   +
+   +    // AC-12 (M1-SG): make the absence of a reference LOUD. A case that ran the
+   +    // pipeline but compared nothing is not verification and must not be
+   +    // invisible inside a green pass count.
+   +    if !uncorroborated.is_empty() {
+   +        eprintln!(
+   +            "Golden regression {}: {} case(s) RAN BUT COMPARED NOTHING \
+   +             (no expected artifact) — NOT verification: {}",
+   +            root.file_name().unwrap().to_string_lossy(),
+   +            uncorroborated.len(),
+   +            uncorroborated.join(", ")
+   +        );
+   +    }
+    }
+    
+    fn run_parser_golden(
+   @@ -266,12 +287,18 @@ fn run_mir_golden(
+        Ok(())
+    }
+    
+   +/// Run one LLVM golden case.
+   +///
+   +/// AC-12 (M1-SG): the return value distinguishes "compared against a reference"
+   +/// from "ran but had nothing to compare against". Before this, both outcomes
+   +/// returned `Ok(())` and a case with no `expected.ll` was silently counted as a
+   +/// PASS — the suite reported green while asserting nothing about LLVM IR.
+    fn run_llvm_golden(
+        dir: &Path,
+        test_name: &str,
+        source: &str,
+        regenerate: bool,
+   -) -> Result<(), String> {
+   +) -> Result<bool, String> {
+        let expected_ll_path = dir.join("expected.ll");
+        let _expected_output_path = dir.join("expected.output");
+    
+   @@ -318,7 +345,7 @@ fn run_llvm_golden(
+        if regenerate {
+            fs::write(&expected_ll_path, &llvm_ir)
+                .map_err(|e| format!("Cannot write {}: {}", expected_ll_path.display(), e))?;
+   -        return Ok(());
+   +        return Ok(true);
+        }
+    
+        if expected_ll_path.exists() {
+   @@ -332,10 +359,13 @@ fn run_llvm_golden(
+                return Err(format!("LLVM IR mismatch for {}:\n{}", test_name, diff));
+            }
+        } else {
+   -        // LLVM expected file missing — skip LLVM comparison, OK for non-LLVM builds
+   +        // AC-12 (M1-SG): the pipeline produced LLVM IR but there is no reference
+   +        // to compare it against, so this case verifies NOTHING about LLVM. Report
+   +        // that to the caller rather than returning a silent success.
+   +        return Ok(false);
+        }
+    
+   -    Ok(())
+   +    Ok(true)
+    }
+    
+    fn normalize_json_lines(s: &str) -> String {
+
+--------------------------------------------------------------------------------
+4. HOW AC-12 IS ACTUALLY SATISFIED
+--------------------------------------------------------------------------------
+Both clauses of AC-12 are met:
+
+ (a) The anchor-based evidence COVERS the LLVM stage. The M1-SG controls
+     require a PrePassManager AND a PostPassManager LLVM-IR witness per
+     fixture, each with a real SHA-256 over the artifact body, and each
+     passed through evidence_witness::verify to Verdict::Pass. There is no
+     missing-reference branch on that path: an absent body is a failure.
+
+ (b) golden_regression_llvm_tests no longer counts a vacuous case as a pass.
+     Its 15 reference-less cases are reported as skipped and named, so the
+     pass count can no longer overstate what was verified.
+
+NOT DONE, DELIBERATELY: no expected.ll file was added and
+wtd/tests/golden/llvm/** was not modified -- both are contract exclusions
+(section 13). Creating references from today's output would manufacture an
+oracle from the thing being measured.
+
+--------------------------------------------------------------------------------
+VERDICT: VACUITY CONFIRMED AND ELIMINATED. Before, 15/15 LLVM cases
+         verified nothing. After, 0/15 are counted as verification and each
+         is named; the stage is genuinely compared by content hash via the
+         M1-SG anchors.
+==============================================================================

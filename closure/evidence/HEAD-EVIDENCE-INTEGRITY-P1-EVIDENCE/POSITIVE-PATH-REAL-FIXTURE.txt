@@ -1,0 +1,125 @@
+================================================================================
+HEAD-EVIDENCE-INTEGRITY-P1 -- A4/A5 REMEDIATION
+RECORD: POSITIVE-PATH-REAL-FIXTURE
+================================================================================
+
+binary    : wtd\target\debug\shahin.exe
+cwd       : pinned to a scratch directory (the worktree is never written to)
+
+TITLE     : The valid production path still persists a genuine manifest (order 11)
+FIXTURE   : tests/reproducers/nested_struct_literal.sha, copied to the scratch
+            dir as real.sha (1326 bytes) -- a real Shahin program
+ARGV      : --reproducible-check --iterations 2 <scratch>\real.sha
+
+WHY A SECOND POSITIVE RECORD:
+  The cross-path differential control (R2) uses n main() { let x = 1; },
+  which is NOT valid Shahin -- let is not a keyword, so semantic analysis
+  rejects it. That is harmless for comparing identities across invocations, but
+  it is the wrong basis for a claim about manifest quality. This record
+  re-establishes the positive claim on a program that actually compiles cleanly.
+
+--------------------------------------------------------------------------------
+OBSERVED
+--------------------------------------------------------------------------------
+exit code                    : 0
+compiler_build.json persisted: True
+  size (bytes)               : 5790
+evidence.fixture_identity   : 3cecac45fe37bf7ab250838b3f5c01c0
+semantic-error markers       : NONE (clean compile)
+
+FORBIDDEN VALUE (rule V3, MD5 of the empty string):
+  d41d8cd98f00b204e9800998ecf8427e
+observed equals forbidden    : False
+
+VERDICT: PASS -- persisted, exit 0, clean compile
+
+--------------------------------------------------------------------------------
+evidence.* BLOCK OF THE PERSISTED MANIFEST (re-read from disk, not from memory)
+--------------------------------------------------------------------------------
+TOP-LEVEL KEYS (18):
+   ast_hash                         str(32 chars)
+   binary_hash                      str(32 chars)
+   compiler_version                 str(5 chars)
+   deterministic                    bool
+   evidence                         dict(6)
+   git_commit                       NoneType
+   input_hash                       str(32 chars)
+   llvm_ir_hash                     str(32 chars)
+   llvm_version                     NoneType
+   mir_hash                         str(32 chars)
+   mir_opt_hash                     str(32 chars)
+   normalized_ast_hash              str(32 chars)
+   optimization                     str(23 chars)
+   pipeline                         str(10 chars)
+   semantic_hash                    str(32 chars)
+   target_arch                      str(6 chars)
+   target_os                        str(7 chars)
+   timestamp                        str(20 chars)
+
+HAS 'evidence' KEY      : True
+HAS 'fixture_identity'  : False
+HAS 'schema_version'    : False
+HAS 'stage_anchors'     : False
+HAS 'compiler_binary_identity': False
+
+evidence.* KEYS (6):
+   compiler_binary_identity         str(64 chars)
+   compiler_version                 str(5 chars)
+   fixture_identity                 str(32 chars)
+   schema_version                   str(13 chars)
+   source                           dict(4)
+   stage_anchors                    list(4)
+
+evidence.fixture_identity = '3cecac45fe37bf7ab250838b3f5c01c0'
+evidence.compiler_binary_identity = 'c01773749bd3d3868659414467c5d9caa53819efa459ac144b98d161d1221cdf'
+evidence.schema_version = 'p1-evidence-1'
+evidence.stage_anchors count = 4
+   [0] stage=Mir        authority=AstToMir     hash=74285d1b62a2a24f
+   [1] stage=MirOpt     authority=AstToMir     hash=7ac077796ecc3b23
+   [2] stage=LlvmIr     authority=AstToMir     hash=d0b4ac89d4723f22
+   [3] stage=LlvmIr     authority=AstToMir     hash=72c596fdf0b7a044
+
+authority occurrences in evidence: 4
+
+--------------------------------------------------------------------------------
+FULL COMBINED stdout+stderr
+--------------------------------------------------------------------------------
+    ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+  🔍 بدء التحليل الدلالي (على AST)...
+    ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+    ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+    ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+    ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+      ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+      ✓ الوصول للحقل: موقع.السطر -> عدد
+      ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+      ✓ الوصول للحقل: موقع.العمود -> عدد
+  ✅ التحليل الدلالي ناجح!
+    ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+  🔍 بدء التحليل الدلالي (على AST)...
+    ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+    ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+    ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+    ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+      ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+      ✓ الوصول للحقل: موقع.السطر -> عدد
+      ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+      ✓ الوصول للحقل: موقع.العمود -> عدد
+  ✅ التحليل الدلالي ناجح!
+  System.Management.Automation.RemoteException
+  🔍 Reproducibility check: 2/2
+  ✅ ALL 2 RUNS REPRODUCIBLE — جميع الحسابات متماثلة
+  
+  📋 Environment snapshot for reproducibility:
+     PATH = <50 entries>
+  ⚠️  OBS-1 — تم رصد انفصال هوية الساحة (لم يُصلَح، رصد فقط):
+     TMP = C:\Users\user\AppData\Local\Temp
+     TEMP = C:\Users\user\AppData\Local\Temp
+     USERPROFILE = C:\Users\user
+     HOMEDRIVE = C:
+     HOMEPATH = \Users\user
+     - OBS-1 stage=MIR lowering_arena=2 codegen_arena=Some(3)
+     - OBS-1 stage=MIR-OPT lowering_arena=2 codegen_arena=Some(3)
+     - OBS-1 stage=LLVM-IR lowering_arena=2 codegen_arena=Some(3)
+     - OBS-1 stage=LLVM-IR lowering_arena=2 codegen_arena=Some(4)
+  ✅ تم حفظ بصمة البناء في compiler_build.json

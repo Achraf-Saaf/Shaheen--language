@@ -1,0 +1,166 @@
+{
+  "schema": 1,
+  "slice": "p2-s1-collections-2026-12-19",
+  "comment": "P2/S1: collections controls. Mutations target collection Copy derivation (forced true/false in both Arena and Legacy authorities), the collection Generic Drop derivation, and the primitive Str/Number Copy predicates. Each mutation is killed by at least three registered controls; restores must be byte-identical.",
+  "mutations": [
+    {
+      "name": "p2s1-arena-str-copy-false-to-true",
+      "file": "src/semantic_arena.rs",
+      "find": "            ArenaTypeKind::Str => TypeProperties {\r\n                is_copy: false,\r\n                is_move: true,\r\n                is_drop: true,",
+      "replace": "            ArenaTypeKind::Str => TypeProperties {\r\n                is_copy: true,\r\n                is_move: true,\r\n                is_drop: true,",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s1_collections_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s1_arena_uam_str_use_after_move_emits_code",
+        "p2_s1_arena_uam_collection_use_after_move_emits_code",
+        "p2_s1_arena_uam_vector_use_after_move_emits_code",
+        "p2_s1_arena_uam_queue_use_after_move_emits_code",
+        "p2_s1_arena_uam_queue_and_alias_names_resolve_as_collections"
+      ],
+      "note": "Makes Str Copy in the arena predicate; Str-element collections derive Copy and the arena UAM controls stop reporting the move."
+    },
+    {
+      "name": "p2s1-arena-number-copy-true-to-false",
+      "file": "src/semantic_arena.rs",
+      "find": "            ArenaTypeKind::Number\r\n            | ArenaTypeKind::Int32\r\n            | ArenaTypeKind::Int64\r\n            | ArenaTypeKind::Float\r\n            | ArenaTypeKind::Float32\r\n            | ArenaTypeKind::Float64\r\n            | ArenaTypeKind::Boolean\r\n            | ArenaTypeKind::Char\r\n            | ArenaTypeKind::Byte => TypeProperties {\r\n                is_copy: true,",
+      "replace": "            ArenaTypeKind::Number\r\n            | ArenaTypeKind::Int32\r\n            | ArenaTypeKind::Int64\r\n            | ArenaTypeKind::Float\r\n            | ArenaTypeKind::Float32\r\n            | ArenaTypeKind::Float64\r\n            | ArenaTypeKind::Boolean\r\n            | ArenaTypeKind::Char\r\n            | ArenaTypeKind::Byte => TypeProperties {\r\n                is_copy: false,",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s1_collections_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s1_arena_uam_copy_number_reuse_no_move",
+        "p2_s1_arena_uam_copy_vector_reuse_no_move",
+        "p2_s1_arena_uam_copy_queue_reuse_no_move",
+        "p2_s1_arena_uam_copy_map_reuse_no_move",
+        "p2_s1_arena_uam_copy_nested_reuse_no_move"
+      ],
+      "note": "Makes primitive elements (including Number) non-Copy in the arena predicate; Copy collections derive Move and their reuse controls fail."
+    },
+    {
+      "name": "p2s1-arena-collection-copy-forced-true",
+      "file": "src/semantic_arena.rs",
+      "find": "                let is_copy = is_collection && !args.is_empty() && args.iter().all(|&arg| {\r\n                    match self.types.get(arg.0) {\r\n                        Some(ArenaTypeKind::Unknown) | Some(ArenaTypeKind::TypeVar(_)) | None => {\r\n                            false\r\n                        }\r\n                        Some(_) => self.type_prop_map.is_copy(arg.0),\r\n                    }\r\n                });",
+      "replace": "                let is_copy = true;",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s1_collections_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s1_arena_uam_collection_use_after_move_emits_code",
+        "p2_s1_arena_uam_vector_use_after_move_emits_code",
+        "p2_s1_arena_uam_queue_use_after_move_emits_code",
+        "p2_s1_arena_uam_queue_and_alias_names_resolve_as_collections"
+      ],
+      "note": "Forces collection Copy derivation to unconditional true; Move collections stop being marked moved in the arena ownership walk."
+    },
+    {
+      "name": "p2s1-arena-collection-copy-forced-false",
+      "file": "src/semantic_arena.rs",
+      "find": "                let is_copy = is_collection && !args.is_empty() && args.iter().all(|&arg| {\r\n                    match self.types.get(arg.0) {\r\n                        Some(ArenaTypeKind::Unknown) | Some(ArenaTypeKind::TypeVar(_)) | None => {\r\n                            false\r\n                        }\r\n                        Some(_) => self.type_prop_map.is_copy(arg.0),\r\n                    }\r\n                });",
+      "replace": "                let is_copy = false;",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s1_collections_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s1_arena_uam_copy_vector_reuse_no_move",
+        "p2_s1_arena_uam_copy_queue_reuse_no_move",
+        "p2_s1_arena_uam_copy_map_reuse_no_move",
+        "p2_s1_arena_uam_copy_nested_reuse_no_move"
+      ],
+      "note": "Forces collection Copy derivation to unconditional false; Copy collections report a false use-after-move."
+    },
+    {
+      "name": "p2s1-arena-collection-drop-true-to-false",
+      "file": "src/semantic_arena.rs",
+      "find": "                let is_drop = self.kind_needs_drop(kind, 0);\r\n                TypeProperties {\r\n                    is_copy,\r\n                    is_move: true,\r\n                    is_drop,\r\n                    is_zero_sized: false,\r\n                    is_trivial: !is_drop,\r\n                }\r\n            }\r\n            // All other types (Array, Function, etc.) are move-only",
+      "replace": "                let is_drop = false;\r\n                TypeProperties {\r\n                    is_copy,\r\n                    is_move: true,\r\n                    is_drop,\r\n                    is_zero_sized: false,\r\n                    is_trivial: !is_drop,\r\n                }\r\n            }\r\n            // All other types (Array, Function, etc.) are move-only",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s1_collections_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s1_vector_drop_sites",
+        "p2_s1_map_drop_sites",
+        "p2_s1_queue_drop_sites"
+      ],
+      "note": "Removes the collection Generic Drop obligation; collection locals stop emitting Drop sites and the three drop-site controls fail."
+    },
+    {
+      "name": "p2s1-legacy-collection-copy-forced-true",
+      "file": "src/semantic/mod.rs",
+      "find": "            ShahinType::Generic(name, params) => {\r\n                ShahinType::is_builtin_collection_type(name, params.len())\r\n                    && params.iter().all(|param| {\r\n                        let param = self.resolve_type(param.clone());\r\n                        !matches!(param, ShahinType::Unknown | ShahinType::TypeVar(_))\r\n                            && self.is_copy_field_inner(&param, depth + 1)\r\n                    })\r\n            }",
+      "replace": "            ShahinType::Generic(_, _) => true,",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s1_collections_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s1_vector_push_move_second_use_rejected",
+        "p2_s1_map_insert_move_reuse_rejected",
+        "p2_s1_queue_dequeue_move_transfer",
+        "p2_s1_nested_collection_copy_move_derived",
+        "p2_s1_collection_push_move_vector_reuse_rejected",
+        "p2_s1_collection_push_move_vector_reuse_rejected_2",
+        "p2_s1_collection_push_move_vector_reuse_rejected_3"
+      ],
+      "note": "Forces the legacy Copy authority to treat every Generic collection as Copy; Move collection reuse controls are accepted and fail."
+    },
+    {
+      "name": "p2s1-legacy-collection-copy-forced-false",
+      "file": "src/semantic/mod.rs",
+      "find": "            ShahinType::Generic(name, params) => {\r\n                ShahinType::is_builtin_collection_type(name, params.len())\r\n                    && params.iter().all(|param| {\r\n                        let param = self.resolve_type(param.clone());\r\n                        !matches!(param, ShahinType::Unknown | ShahinType::TypeVar(_))\r\n                            && self.is_copy_field_inner(&param, depth + 1)\r\n                    })\r\n            }",
+      "replace": "            ShahinType::Generic(_, _) => false,",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p2_s1_collections_controls",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p2_s1_vector_push_read_accepted",
+        "p2_s1_vector_push_copy_reuse_accepted",
+        "p2_s1_map_insert_lookup_accepted",
+        "p2_s1_queue_enqueue_dequeue_accepted",
+        "p2_s1_nested_collection_copy_move_derived"
+      ],
+      "note": "Forces the legacy Copy authority to treat every Generic collection as Move; Copy collection reuse controls are rejected and fail."
+    }
+  ]
+}

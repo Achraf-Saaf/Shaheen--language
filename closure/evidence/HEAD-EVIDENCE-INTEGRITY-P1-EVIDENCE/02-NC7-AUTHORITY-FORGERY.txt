@@ -1,0 +1,22 @@
+==============================================================================
+P1 CONTROL RECORD : NC-7 - AUTHORITY FORGERY (DECISIVE GATE)
+==============================================================================
+captured : 2026-10-01
+worktree : A:\wtd.worktrees\p1_exec  (detached, clean at start)
+HEAD     : 7d0ac19f06b64c7a2d0da6d438fcfb022169f189
+TREE     : 85ea4dc27eb15c824a8ca1b4329916087672bb1b
+fixture  : tests/reproducers/nested_struct_literal.sha
+source   : verbatim extraction from 00-p1_control_ledger.log (observed, not retyped)
+
+All values below are OBSERVED. Transcribed verbatim from the run, not retyped.
+
+  [pre-forge control] honest ast_to_mir manifest vs its own body
+    actual = Pass { observed: AstToMir, stage: MirOpt, hash: "7ac077796ecc3b23543b536fb54b41ad49fc2e57c1b9219e6da72e7c077c139d" }
+    -> the later rejection cannot be blamed on an unrelated defect.
+
+CONTROL      : NC-7
+  purpose    : a self-consistent manifest lying about its lowering authority must be rejected
+  mutation   : anchor.authority := ArenaToMir on every anchor; all content digests, stage, binary identity, source identity, arena identity and pass-manager state left truthful
+  expected   : RejectAuthorityForgery { claimed: ArenaToMir, observed: AstToMir }
+  actual     : RejectAuthorityForgery { claimed: ArenaToMir, observed: AstToMir }
+  class      : RejectAuthorityForgery (re-derivation observed the true authority; forged manifest still passed validate() = structural validation is therefore insufficient on its own, which is the point of the gate)

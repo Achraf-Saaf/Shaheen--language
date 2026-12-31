@@ -1,0 +1,28 @@
+// Regression test: nested struct literals must NOT inherit the enclosing
+// function's return type as their own struct type.
+//
+// Before the fix, `موقع {...}` inside `نطاق_جديد` (which returns `نطاق`) was
+// lowered as `struct_construct("نطاق", {...})`. Field lookup for السطر/العمود
+// then failed against نطاق's fields, producing broken IR:
+//   store i64 %7, i32* %8   (type mismatch)  ->  runtime crash (0xc0000005)
+//
+// After the fix, the inner literal is resolved via direct arena lookup of the
+// concrete struct name `موقع` (Strategy 2a in ast_to_mir::lower_struct_literal).
+//
+// Expected: program returns 1 + 4 = 5.
+
+هيكل موقع { السطر: عدد, العمود: عدد }
+
+هيكل نطاق { البداية: موقع, النهاية: موقع }
+
+دالة نطاق_جديد(سطر_ب: عدد, عمود_ب: عدد, سطر_ن: عدد, عمود_ن: عدد) -> نطاق {
+    رجع نطاق {
+        البداية: موقع { السطر: سطر_ب, العمود: عمود_ب },
+        النهاية: موقع { السطر: سطر_ن, العمود: عمود_ن },
+    }
+}
+
+دالة الرئيسية() -> عدد {
+    متغير ن = نطاق_جديد(1, 2, 3, 4)
+    رجع ن.البداية.السطر + ن.النهاية.العمود
+}

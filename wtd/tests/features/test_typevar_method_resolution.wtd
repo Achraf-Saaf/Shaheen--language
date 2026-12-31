@@ -1,0 +1,17 @@
+// I4.2 Acceptance Test: TypeVar method resolution through trait bounds
+// Verifies that x.method() resolves when x: T and T has a trait bound defining method.
+// Expects exit code 0
+
+صفة قابل_للطباعة {
+    دالة اطبع()
+}
+
+// Generic function: T has bound Printable, so T.اطبع() should resolve
+دالة عرض_النوع<ت: قابل_للطباعة>(قيمة: ت) -> فارغ {
+    قيمة.اطبع()
+}
+
+دالة الرئيسي() {
+    عرض_النوع(42)
+    ارجع 0
+}

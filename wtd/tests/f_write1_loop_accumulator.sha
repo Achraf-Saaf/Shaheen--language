@@ -1,0 +1,21 @@
+// F-WRITE1 witness (must be ACCEPTED and RUN).
+//
+// The accumulator is passed to a call by Copy — a borrow, so this frame keeps
+// the value — and the normal-return edge then REINITIALIZES it. The destruction
+// site for the old representation has to precede that store. Anchoring the
+// place-then-write site on the block's `StorageDead` alone inserted the drop
+// AFTER the store and destroyed the value that the next iteration (and the
+// final print) reads: measured on compiler/combined.sha's `اقرا_نص` as
+// "استخدام بعد حذف" in the block that moves the accumulator into the result.
+//
+// Expected output: أ / أ+ / أ++ / أ+++.
+دالة رئيسية() {
+    متغير تراكم = "أ"
+    متغير ع = 0
+    طالما (ع < 3) {
+        أطبع_نص(تراكم)
+        تراكم = ربط_نصوص(تراكم, "+")
+        ع = ع + 1
+    }
+    أطبع_نص(تراكم)
+}

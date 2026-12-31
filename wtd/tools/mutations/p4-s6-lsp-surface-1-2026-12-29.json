@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "slice": "p4-s6-lsp-surface-1-2026-12-29",
+  "comment": "P4/S6: prepareRename end-to-end. Three planned mutations from docs/compiler/AO-P4-S6-LSP-SURFACE-1-PREREG-01.md section 2. node-runner entries execute node --experimental-strip-types --test scripts/<file> with cwd=shahin_ide; cargo entries run the named test target.",
+  "mutations": [
+    {
+      "name": "p4s6-prepare-provider-not-advertised",
+      "file": "src/lsp_server.rs",
+      "find": "                    prepare_provider: Some(true),",
+      "replace": "                    prepare_provider: Some(false), // mutation: prepareRename hidden from clients",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "-j",
+        "2",
+        "--test",
+        "p4_s6_prepare_rename_controls"
+      ],
+      "killer_tests": [
+        "p4s6_capability_advertises_prepare_provider"
+      ],
+      "note": "Capability no longer advertises prepareProvider -> strict clients never call prepareRename -> control 1 fails."
+    },
+    {
+      "name": "p4s6-transport-wrong-method",
+      "file": "shahin_ide/src-tauri/src/lsp_client.rs",
+      "find": "            \"textDocument/prepareRename\",",
+      "replace": "            \"textDocument/rename\", // mutation: wrong method — sends a rename request instead of prepare",
+      "occurrences": 1,
+      "runner": "cargo",
+      "cwd": ".",
+      "cargo": [
+        "test",
+        "--manifest-path",
+        "shahin_ide/src-tauri/Cargo.toml",
+        "--test",
+        "lsp_transport",
+        "p4s6_prepare_rename"
+      ],
+      "killer_tests": [
+        "p4s6_prepare_rename_routes_and_returns_payload"
+      ],
+      "note": "Client calls textDocument/rename (missing newName -> server error payload, not a range/null) -> control 5 fails."
+    },
+    {
+      "name": "p4s6-frontend-skips-prepare",
+      "file": "shahin_ide/src/shahinLsp.ts",
+      "find": "    // P4/S6: server-side prepareRename is the authority on whether this\n    // position is renameable — checked BEFORE prompting (fail-closed:\n    // null result or request error both abort with zero prompts/requests).\n    let prefill = word.text;\n    try {\n      const prep = await binding.session.request<\n        { range?: LspRange } | LspRange | null\n      >(\"lsp_prepare_rename\", { uri, position });\n      const prepRange =\n        prep != null && typeof prep === \"object\" && \"range\" in prep\n          ? (prep as { range?: LspRange }).range\n          : (prep as LspRange | null);\n      if (prep == null || prepRange == null || prepRange.start == null) {\n        binding.notify?.(\"لا يمكن إعادة تسمية هذا الرمز.\");\n        return;\n      }\n      const span = lspRangeToCm(view.state.doc, prepRange);\n      view.dispatch({\n        selection: { anchor: span.from, head: span.to },\n        scrollIntoView: true,\n      });\n      const sliced = view.state.doc.sliceString(span.from, span.to);\n      if (sliced) prefill = sliced;\n    } catch (e) {\n      binding.notify?.(`فشل فحص إعادة التسمية: ${String(e)}`);\n      return;\n    }",
+      "replace": "    const prefill = word.text; // mutation: prepareRename pre-check removed entirely",
+      "occurrences": 1,
+      "runner": "node",
+      "cwd": "shahin_ide",
+      "node": [
+        "--experimental-strip-types",
+        "--test",
+        "scripts/lsp-nav.test.mjs"
+      ],
+      "killer_tests": [
+        "nav_rename_prepare_null_aborts_before_prompt"
+      ],
+      "note": "Null prepare result no longer aborts -> promptRename fires and lsp_rename is sent for unrenameable positions -> control 6 fails."
+    }
+  ]
+}

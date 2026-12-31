@@ -1,0 +1,62 @@
+﻿NOTE: the two probe files (p1_probe.rs, p1_mutation_probe.rs) were temporary
+      and have been deleted; their measurements are transcribed below.
+
+A. IN-PLACE MUTATION BY PassManager  (probe: p1_mutation_probe.rs)
+   Purpose: determine whether mir_functions is mutated in place by the six
+            passes, which decides whether determinism.rs's historical
+            llvm_ir_hash is a PRE- or POST-optimizer artifact.
+   Method : build MIR, hash it, run the six passes through PassContext
+            (&mut mir_functions), hash again. run_count read from the manager.
+
+     PROBE run_count          = 6
+     PROBE pre_hash           = 09054ed6536659a83d583719dec056c8
+     PROBE post_hash          = fd099f23ac80d944cd28bd86e8d4bd23
+     PROBE IN_PLACE_MUTATION  = true
+
+   CONCLUSION: mutates in place. So at HEAD, determinism.rs hashed MIR *before*
+   the passes (mir_hash, line 77) and generated LLVM IR from the SAME vector
+   *after* the passes (line 104) — publishing two optimizer states under
+   undifferentiated field names. This is defect D-3, now measured rather than
+   inferred. Confirmed structurally at pass_manager/context.rs:35
+   (PassContext holds &'a mut Vec<MirFunction>) and manager.rs:79 (run_pass
+   takes &mut PassContext).
+
+B. AUTHORITY SEPARABILITY OF THE TWO LOWERINGS  (probe: p1_probe.rs)
+   Fixture: tests/reproducers/nested_struct_literal.sha
+   Question: can a hash-based attribution distinguish ast_to_mir from
+              ArenaToMir, or would module-name cosmetics make them equal?
+
+     both pipelines: parser_ok, semantic_valid, 2 MIR functions, LLVM emitted
+
+     MIR   old   4479 B  825cb331b63b9ef39e14be9058665f20
+     MIR   arena 4456 B  22e119adc19f5a34a6b31b0f4621b62d
+           => 23-byte REAL divergence, not cosmetic
+
+     LLVM raw  old 5765 B / arena 5769 B
+           => gap fully explained by the module name stamp
+
+     LLVM after neutralizing the module name (both witnesses forced to one
+     constant module):
+           old   5757 B  02501bcf4c0de6642bfaa0bf2304e26d
+           arena 5757 B  b207528401d6b0ae36d82eb21d74585c
+           => IDENTICAL LENGTH, DIFFERENT BYTES
+     differing region: lines 112-157, substantive SSA operand numbering
+           old   uses %5 / %6
+           arena uses %4 / %5
+
+   CONCLUSION: hash-based attribution is NON-VACUOUS and survives
+   module-name neutralization. This is why the witnesses share one constant
+   module name (p1_witness_module) — otherwise the divergence would be
+   cosmetic and the control would prove nothing.
+
+   HONEST LIMIT: this establishes DISTINGUISHABILITY, not that the difference
+   is semantically material. No claim of semantic equivalence or inequivalence
+   is made. Deciding materiality would require repairing ArenaToMir semantics,
+   which order §Scope explicitly forbids.
+
+C. SHA-256 SELF-TEST  (evidence_provenance::sha256_selftest)
+   Known-answer vectors are checked at runtime; the manifest cannot be built on
+   a broken digest. Used instead of the codebase's MD5 because issuing MD5
+   identity digests inside an evidence-integrity track would be self-
+   undermining. Verified in p1_evidence_controls (all artifact hashes are
+   SHA-256 hex, 64 chars).

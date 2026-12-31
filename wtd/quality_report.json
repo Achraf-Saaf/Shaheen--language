@@ -1,0 +1,3295 @@
+{
+  "quality_score": 83.0,
+  "total_warnings": 5,
+  "total_deprecated": 19,
+  "total_dead_code": 60,
+  "total_todos": 8,
+  "total_unwrap": 233,
+  "total_expect": 20,
+  "total_panic": 51,
+  "total_unsafe": 12,
+  "file_count": 123,
+  "line_count": 80436,
+  "details": {
+    "warnings": [
+      {
+        "file": "src\\panic_audit.rs",
+        "line": 244,
+        "category": "Unreachable",
+        "severity": "Medium",
+        "description": "// unreachable!()",
+        "suggestion": "Verify this code path is truly unreachable"
+      },
+      {
+        "file": "src\\panic_audit.rs",
+        "line": 245,
+        "category": "Unreachable",
+        "severity": "Medium",
+        "description": "if trimmed.contains(\"unreachable!(\") {",
+        "suggestion": "Verify this code path is truly unreachable"
+      },
+      {
+        "file": "src\\polonius.rs",
+        "line": 768,
+        "category": "Unreachable",
+        "severity": "Medium",
+        "description": "_ => unreachable!(),",
+        "suggestion": "Verify this code path is truly unreachable"
+      },
+      {
+        "file": "src\\quality_report.rs",
+        "line": 162,
+        "category": "Unreachable",
+        "severity": "Medium",
+        "description": "// unreachable!(), todo!(), unimplemented!()",
+        "suggestion": "Verify this code path is truly unreachable"
+      },
+      {
+        "file": "src\\quality_report.rs",
+        "line": 163,
+        "category": "Unreachable",
+        "severity": "Medium",
+        "description": "if trimmed.contains(\"unreachable!(\") {",
+        "suggestion": "Verify this code path is truly unreachable"
+      }
+    ],
+    "deprecated": [
+      {
+        "file": "src\\ast_to_mir.rs",
+        "line": 302,
+        "category": "Deprecated",
+        "severity": "Medium",
+        "description": "self.resolve_type_from_identifier(&field.field_type),",
+        "suggestion": "Replace with SemanticArena::type_of(node_id)"
+      },
+      {
+        "file": "src\\ast_to_mir.rs",
+        "line": 343,
+        "category": "Deprecated",
+        "severity": "Medium",
+        "description": "let ret_ty = self.resolve_type_from_identifier(return_type);",
+        "suggestion": "Replace with SemanticArena::type_of(node_id)"
+      },
+      {
+        "file": "src\\ast_to_mir.rs",
+        "line": 441,
+        "category": "Deprecated",
+        "severity": "Medium",
+        "description": ".map(|ty| self.resolve_type_from_identifier(ty))",
+        "suggestion": "Replace with SemanticArena::type_of(node_id)"
+      },
+      {
+        "file": "src\\ast_to_mir.rs",
+        "line": 652,
+        "category": "Deprecated",
+        "severity": "Medium",
+        "description": "let raw_return_type = self.resolve_type_from_identifier(ret_type);",
+        "suggestion": "Replace with SemanticArena::type_of(node_id)"
+      },
+      {
+        "file": "src\\ast_to_mir.rs",
+        "line": 757,
+        "category": "Deprecated",
+        "severity": "Medium",
+        "description": "self.resolve_type_from_identifier(ty_id)",
+        "suggestion": "Replace with SemanticArena::type_of(node_id)"
+      },
+      {
+        "file": "src\\ast_to_mir.rs",
+        "line": 769,
+        "category": "Deprecated",
+        "severity": "Medium",
+        "description": "Some(ret) => self.resolve_type_from_identifier(ret),",
+        "suggestion": "Replace with SemanticArena::type_of(node_id)"
+      },
+      {
+        "file": "src\\ast_to_mir.rs",
+        "line": 879,
+        "category": "Deprecated",
+        "severity": "Medium",
+        "description": "let ty = self.resolve_type_from_identifier(ty_id);",
+        "suggestion": "Replace with SemanticArena::type_of(node_id)"
+      },
+      {
+        "file": "src\\ast_to_mir.rs",
+        "line": 897,
+        "category": "Deprecated",
+        "severity": "Medium",
+        "description": "let return_type = self.resolve_type_from_identifier(ret);",
+        "suggestion": "Replace with SemanticArena::type_of(node_id)"
+      },
+      {
+        "file": "src\\ast_to_mir.rs",
+        "line": 1006,
+        "category": "Deprecated",
+        "severity": "Medium",
+        "description": "let ty = self.resolve_type_from_identifier(ty_id);",
+        "suggestion": "Replace with SemanticArena::type_of(node_id)"
+      },
+      {
+        "file": "src\\ast_to_mir.rs",
+        "line": 1024,
+        "category": "Deprecated",
+        "severity": "Medium",
+        "description": "let return_type = self.resolve_type_from_identifier(ret);",
+        "suggestion": "Replace with SemanticArena::type_of(node_id)"
+      },
+      {
+        "file": "src\\ast_to_mir.rs",
+        "line": 1072,
+        "category": "Deprecated",
+        "severity": "Medium",
+        "description": "fn resolve_type_from_identifier(&self, ident: &Identifier) -> ShahinType {",
+        "suggestion": "Replace with SemanticArena::type_of(node_id)"
+      },
+      {
+        "file": "src\\ast_to_mir.rs",
+        "line": 1119,
+        "category": "Deprecated",
+        "severity": "Medium",
+        "description": "params.push(self.resolve_type_from_identifier(&param_ident));",
+        "suggestion": "Replace with SemanticArena::type_of(node_id)"
+      },
+      {
+        "file": "src\\ast_to_mir.rs",
+        "line": 1132,
+        "category": "Deprecated",
+        "severity": "Medium",
+        "description": "params.push(self.resolve_type_from_identifier(&param_ident));",
+        "suggestion": "Replace with SemanticArena::type_of(node_id)"
+      },
+      {
+        "file": "src\\ast_to_mir.rs",
+        "line": 1141,
+        "category": "Deprecated",
+        "severity": "Medium",
+        "description": "let base_type = self.resolve_type_from_identifier(&base_ident);",
+        "suggestion": "Replace with SemanticArena::type_of(node_id)"
+      },
+      {
+        "file": "src\\ast_to_mir.rs",
+        "line": 1196,
+        "category": "Deprecated",
+        "severity": "Medium",
+        "description": "let inner_type = self.resolve_type_from_identifier(&inner_ident);",
+        "suggestion": "Replace with SemanticArena::type_of(node_id)"
+      },
+      {
+        "file": "src\\ast_to_mir.rs",
+        "line": 1201,
+        "category": "Deprecated",
+        "severity": "Medium",
+        "description": "let inner_type = self.resolve_type_from_identifier(&inner_ident);",
+        "suggestion": "Replace with SemanticArena::type_of(node_id)"
+      },
+      {
+        "file": "src\\ast_to_mir.rs",
+        "line": 1661,
+        "category": "Deprecated",
+        "severity": "Medium",
+        "description": "self.resolve_type_from_identifier(ret_id)",
+        "suggestion": "Replace with SemanticArena::type_of(node_id)"
+      },
+      {
+        "file": "src\\ast_to_mir.rs",
+        "line": 1691,
+        "category": "Deprecated",
+        "severity": "Medium",
+        "description": "self.resolve_type_from_identifier(ty_id)",
+        "suggestion": "Replace with SemanticArena::type_of(node_id)"
+      },
+      {
+        "file": "src\\quality_report.rs",
+        "line": 137,
+        "category": "Deprecated",
+        "severity": "Medium",
+        "description": "if trimmed.contains(\"resolve_type_from_identifier\") && !trimmed.starts_with(\"//\") {",
+        "suggestion": "Replace with SemanticArena::type_of(node_id)"
+      }
+    ],
+    "dead_code": [
+      {
+        "file": "src\\analysis.rs",
+        "line": 139,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\arena_to_mir.rs",
+        "line": 170,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\arena_to_mir.rs",
+        "line": 239,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)] // Legacy: replaced by semantic lookup in arena pipeline",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\ast_to_mir.rs",
+        "line": 280,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\borrow_check.rs",
+        "line": 155,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\borrow_check.rs",
+        "line": 829,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\dead_code_audit.rs",
+        "line": 38,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "if code.contains(\"#[allow(dead_code)]\") || code.contains(\"#[warn(unused)]\") {",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\dead_code_audit.rs",
+        "line": 39,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "return (\"Reserved\".into(), \"Remove annotation — either delete code or add #[allow(dead_code)] with justification comment\".into());",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\dead_code_audit.rs",
+        "line": 95,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "// #[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\dead_code_audit.rs",
+        "line": 96,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "if trimmed.contains(\"#[allow(dead_code)]\") || trimmed.contains(\"#[warn(unused)]\") {",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\dead_code_audit.rs",
+        "line": 116,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "if i > 0 && lines[i-1].trim() == \"#[allow(dead_code)]\" {",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\integration_tests.rs",
+        "line": 181,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\integration_tests.rs",
+        "line": 215,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\integration_tests.rs",
+        "line": 248,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\integration_tests.rs",
+        "line": 268,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\integration_tests.rs",
+        "line": 300,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\integration_tests.rs",
+        "line": 325,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\integration_tests.rs",
+        "line": 362,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\integration_tests.rs",
+        "line": 386,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\lib.rs",
+        "line": 2344,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\lib.rs",
+        "line": 2359,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\metrics\\json.rs",
+        "line": 3,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\metrics\\json.rs",
+        "line": 24,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\mir_to_ir.rs",
+        "line": 2723,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\mir_to_ir.rs",
+        "line": 2733,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)] // Legacy: replaced by local type inference in MIR passes",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\nll.rs",
+        "line": 384,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\nll.rs",
+        "line": 421,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\parallel.rs",
+        "line": 133,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\parser.rs",
+        "line": 65,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\parser.rs",
+        "line": 77,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\parser.rs",
+        "line": 196,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\parser.rs",
+        "line": 204,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\parser.rs",
+        "line": 1514,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\polonius.rs",
+        "line": 2205,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\qamar\\memory.rs",
+        "line": 54,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\qamar\\memory.rs",
+        "line": 105,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\qamar\\memory.rs",
+        "line": 133,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\qamar\\memory.rs",
+        "line": 157,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\qamar\\memory.rs",
+        "line": 175,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\qamar\\memory.rs",
+        "line": 181,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\qamar\\memory.rs",
+        "line": 214,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\qamar\\safety.rs",
+        "line": 14,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\qamar\\safety.rs",
+        "line": 21,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\qamar\\safety.rs",
+        "line": 29,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\qamar\\safety.rs",
+        "line": 103,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\quality_report.rs",
+        "line": 149,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "// #[allow(dead_code)] or #[warn(unused)] markers",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\quality_report.rs",
+        "line": 150,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "if trimmed.contains(\"#[allow(dead_code)]\") || trimmed.contains(\"#[warn(unused)]\") {",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\region_inference.rs",
+        "line": 495,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\region_inference.rs",
+        "line": 504,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\region_inference.rs",
+        "line": 513,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\semantic.rs",
+        "line": 605,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\semantic.rs",
+        "line": 677,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\semantic.rs",
+        "line": 700,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\semantic.rs",
+        "line": 807,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\semantic.rs",
+        "line": 821,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\semantic.rs",
+        "line": 830,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\semantic.rs",
+        "line": 2203,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\semantic.rs",
+        "line": 2217,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\semantic_arena.rs",
+        "line": 144,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      },
+      {
+        "file": "src\\semantic_arena.rs",
+        "line": 375,
+        "category": "DeadCode",
+        "severity": "Low",
+        "description": "#[allow(dead_code)]",
+        "suggestion": "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+      }
+    ],
+    "todos": [
+      {
+        "file": "src\\arena_to_mir.rs",
+        "line": 185,
+        "category": "TODO",
+        "severity": "Low",
+        "description": "// TODO(C1):",
+        "suggestion": "Convert to technical debt ticket with owner and deadline"
+      },
+      {
+        "file": "src\\arena_to_mir.rs",
+        "line": 1311,
+        "category": "TODO",
+        "severity": "Low",
+        "description": "struct_type: String::new(), // TODO: Extract from semantic type",
+        "suggestion": "Convert to technical debt ticket with owner and deadline"
+      },
+      {
+        "file": "src\\health_dashboard.rs",
+        "line": 93,
+        "category": "FIXME",
+        "severity": "Low",
+        "description": "<div class=\"card\"><h3>TODO/FIXME</h3><div class=\"value warn\">{tt}</div></div>",
+        "suggestion": "Convert to technical debt ticket with owner and deadline"
+      },
+      {
+        "file": "src\\quality_report.rs",
+        "line": 122,
+        "category": "FIXME",
+        "severity": "Low",
+        "description": "// TODO / FIXME / HACK",
+        "suggestion": "Convert to technical debt ticket with owner and deadline"
+      },
+      {
+        "file": "src\\quality_report.rs",
+        "line": 123,
+        "category": "FIXME",
+        "severity": "Low",
+        "description": "if (trimmed.contains(\"TODO\") || trimmed.contains(\"FIXME\") || trimmed.contains(\"HACK\")) && !trimmed.starts_with(\"///\") {",
+        "suggestion": "Convert to technical debt ticket with owner and deadline"
+      },
+      {
+        "file": "src\\quality_report.rs",
+        "line": 125,
+        "category": "FIXME",
+        "severity": "Low",
+        "description": "let cat = if trimmed.contains(\"FIXME\") { \"FIXME\" } else if trimmed.contains(\"HACK\") { \"HACK\" } else { \"TODO\" };",
+        "suggestion": "Convert to technical debt ticket with owner and deadline"
+      },
+      {
+        "file": "src\\quality_report.rs",
+        "line": 174,
+        "category": "TodoMacro",
+        "severity": "High",
+        "description": "if trimmed.contains(\"todo!(\") && !trimmed.starts_with(\"//\") {",
+        "suggestion": "Implement the missing functionality"
+      },
+      {
+        "file": "src\\quality_report.rs",
+        "line": 185,
+        "category": "Unimplemented",
+        "severity": "High",
+        "description": "if trimmed.contains(\"unimplemented!(\") && !trimmed.starts_with(\"//\") {",
+        "suggestion": "Implement the missing functionality"
+      }
+    ],
+    "unwrap_calls": [
+      {
+        "file": "src\\advanced_ownership.rs",
+        "line": 923,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\advanced_ownership.rs",
+        "line": 942,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\advanced_ownership.rs",
+        "line": 976,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\arena_to_mir.rs",
+        "line": 876,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let b = mir.blocks.get_mut(block).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\arena_to_mir.rs",
+        "line": 882,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let b = mir.blocks.get_mut(block).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\arena_to_mir.rs",
+        "line": 910,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let b = mir.blocks.get_mut(block).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\arena_to_mir.rs",
+        "line": 915,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let b = mir.blocks.get_mut(block).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\arena_to_mir.rs",
+        "line": 934,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let b = mir.blocks.get_mut(cond_block).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\arena_to_mir.rs",
+        "line": 958,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let b = mir.blocks.get_mut(inc_block).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\arena_to_mir.rs",
+        "line": 965,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let b = mir.blocks.get_mut(inc_block).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\arena_to_mir.rs",
+        "line": 970,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let b = mir.blocks.get_mut(inc_block).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\arena_to_mir.rs",
+        "line": 1046,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let b = mir.blocks.get_mut(block).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\arena_to_mir.rs",
+        "line": 1051,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let b = mir.blocks.get_mut(block).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\arena_to_mir.rs",
+        "line": 1155,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let b = mir.blocks.get_mut(block).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\arena_to_mir.rs",
+        "line": 1170,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let b = mir.blocks.get_mut(block).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\arena_to_mir.rs",
+        "line": 1181,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let b = mir.blocks.get_mut(block).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\arena_to_mir.rs",
+        "line": 1196,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let b = mir.blocks.get_mut(block).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\arena_to_mir.rs",
+        "line": 1526,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let b = mir.blocks.get_mut(cur).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\arena_to_mir.rs",
+        "line": 1535,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let b = mir.blocks.get_mut(cur).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\arena_to_mir.rs",
+        "line": 1545,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let b = mir.blocks.get_mut(cur).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\arena_to_mir.rs",
+        "line": 1559,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let b = mir.blocks.get_mut(block).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\arena_to_mir.rs",
+        "line": 1570,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let b = mir.blocks.get_mut(cur).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\arena_to_mir.rs",
+        "line": 1630,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let b = mir.blocks.get_mut(block).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\arena_to_mir.rs",
+        "line": 1641,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let b = mir.blocks.get_mut(cur).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\arena_to_mir.rs",
+        "line": 1880,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let struct_tid = struct_tid.unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ast_to_mir.rs",
+        "line": 2051,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "value.as_any().downcast_ref::<StructLiteral>().unwrap(),",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ast_to_mir.rs",
+        "line": 2391,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let args_start = ret_type_name.find('<').unwrap() + 1;",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ast_to_mir.rs",
+        "line": 2392,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let args_end = ret_type_name.rfind('>').unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ast_to_mir.rs",
+        "line": 4878,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let src_id = src_local_id.unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ast_to_mir.rs",
+        "line": 5373,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let args_start = ret_type_name.find('<').unwrap() + 1;",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ast_to_mir.rs",
+        "line": 5374,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let args_end = ret_type_name.rfind('>').unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ast_to_mir.rs",
+        "line": 5424,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let args_start = ret_type_name.find('<').unwrap() + 1;",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ast_to_mir.rs",
+        "line": 5425,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let args_end = ret_type_name.rfind('>').unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\bin\\check_ast_to_mir_chars.rs",
+        "line": 2,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let content = std::fs::read_to_string(\"src/ast_to_mir.rs\").unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\bin\\check_sha_chars.rs",
+        "line": 2,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let content = std::fs::read_to_string(\"compiler/combined.sha\").unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\certification.rs",
+        "line": 926,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "self.reports.last().unwrap()",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\compiler_session.rs",
+        "line": 259,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let file = sm.get_file(id).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\convert.rs",
+        "line": 30,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let value = convert_expr(s.value.as_ref().unwrap().as_ref(), arena, pool, spans);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\convert.rs",
+        "line": 33,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let expression = convert_expr(s.expression.as_ref().unwrap().as_ref(), arena, pool, spans);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\convert.rs",
+        "line": 385,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let val = arena.get(value.unwrap());",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\convert.rs",
+        "line": 458,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let mut files: Vec<_> = fs::read_dir(&test_dir).unwrap()",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\convert.rs",
+        "line": 469,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let source = fs::read_to_string(&path).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\convert.rs",
+        "line": 476,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "eprintln!(\"SKIP {} (parser errors)\", path.file_name().unwrap().to_string_lossy());",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\convert.rs",
+        "line": 495,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "eprintln!(\"FAIL {} (converter panicked)\", path.file_name().unwrap().to_string_lossy());",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\def_use.rs",
+        "line": 545,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert_eq!(last.unwrap().1, 2); // statement index 2",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\diagnostic_collector.rs",
+        "line": 34,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let mut file_sources = self.file_sources.lock().unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\diagnostic_collector.rs",
+        "line": 35,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let mut file_names = self.file_names.lock().unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\diagnostic_collector.rs",
+        "line": 36,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let mut next_file_id = self.next_file_id.lock().unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\diagnostic_collector.rs",
+        "line": 125,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let file_sources = self.file_sources.lock().unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\diagnostic_collector.rs",
+        "line": 131,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let file_names = self.file_names.lock().unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\diagnostic_collector.rs",
+        "line": 137,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let file_names = self.file_names.lock().unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\effect\\callgraph.rs",
+        "line": 117,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let main_node = graph.get(\"main\").unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\effect\\callgraph.rs",
+        "line": 121,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let foo_node = graph.get(\"foo\").unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\effect_system.rs",
+        "line": 106,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert_eq!(reg.get(name).unwrap().effect, Effect::Pure);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\effect_system.rs",
+        "line": 108,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert_eq!(reg.get(name).unwrap().effect, Effect::IO);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\fuzzer.rs",
+        "line": 357,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "std::io::Write::flush(&mut std::io::stdout()).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\incremental.rs",
+        "line": 42,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap()",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\incremental.rs",
+        "line": 369,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap()",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\incremental.rs",
+        "line": 471,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "fs::write(&temp_file, \"test content\").unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\incremental.rs",
+        "line": 472,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let hash = FileHash::compute(&temp_file).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\incremental.rs",
+        "line": 474,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "fs::remove_file(&temp_file).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\lexer.rs",
+        "line": 563,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "result.push(char::from_u32((Self::arabic_digit_to_value(c) as u32) + 0x30).unwrap());",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\lsp_server.rs",
+        "line": 34,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "*self.client_capabilities.lock().unwrap() = Some(params.capabilities.clone());",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\lsp_server.rs",
+        "line": 105,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "self.documents.lock().unwrap().insert(uri.clone(), text.clone());",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\lsp_server.rs",
+        "line": 116,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "self.documents.lock().unwrap().insert(uri.clone(), change.text.clone());",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\lsp_server.rs",
+        "line": 126,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "self.documents.lock().unwrap().remove(&uri);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\lsp_server.rs",
+        "line": 127,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "self.diagnostics.lock().unwrap().remove(&uri);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\lsp_server.rs",
+        "line": 139,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let text = self.documents.lock().unwrap().get(&uri).cloned();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\lsp_server.rs",
+        "line": 155,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let text = self.documents.lock().unwrap().get(&uri).cloned();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\lsp_server.rs",
+        "line": 183,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let text = self.documents.lock().unwrap().get(&uri).cloned();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\lsp_server.rs",
+        "line": 202,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let text = self.documents.lock().unwrap().get(&uri).cloned();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\lsp_server.rs",
+        "line": 224,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let diagnostics = self.diagnostics.lock().unwrap().get(&uri).cloned();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\lsp_server.rs",
+        "line": 253,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let text = self.documents.lock().unwrap().get(&uri).cloned();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\lsp_server.rs",
+        "line": 268,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let text = self.documents.lock().unwrap().get(&uri).cloned();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\lsp_server.rs",
+        "line": 272,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "self.diagnostics.lock().unwrap().insert(uri.clone(), diagnostics.clone());",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\lsp_server.rs",
+        "line": 794,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert_eq!(server.documents.lock().unwrap().len(), 0);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\main.rs",
+        "line": 472,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "renderer.render().unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\main.rs",
+        "line": 784,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "renderer.render().unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\main.rs",
+        "line": 822,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "renderer.render().unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\mir.rs",
+        "line": 1198,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let root = move_data.get_path(root_id).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\mir.rs",
+        "line": 1201,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let field = move_data.get_path(field_id).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\mir.rs",
+        "line": 1211,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let path = move_data.get_path(path_id).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\mir.rs",
+        "line": 1216,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let path = move_data.get_path(path_id).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\mir.rs",
+        "line": 1228,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let path = move_data.get_path(path_id).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\mir_canonicalize.rs",
+        "line": 125,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let target_idx = mir.blocks.iter().position(|b| b.id == *target_id).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\mir_canonicalize.rs",
+        "line": 129,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let pred_idx = mir.blocks.iter().position(|b| b.id == *pred_id).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\mir_cfg.rs",
+        "line": 158,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "new_idom = Some(Self::intersect(p, new_idom.unwrap(), &idom));",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\move_tracking.rs",
+        "line": 629,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let path = data.find_path(&Place::local_only(0)).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\move_tracking.rs",
+        "line": 667,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let struct_path = data.find_path(&Place::local_only(0)).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\move_tracking.rs",
+        "line": 705,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let moved_path = data.find_path(&Place::local_only(0)).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\move_tracking.rs",
+        "line": 729,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let field_path = data.get_path(field_id).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\move_tracking.rs",
+        "line": 787,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let path = data.find_path(&Place::local_only(0)).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\move_tracking.rs",
+        "line": 809,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let f1_id = data.find_path(&f1).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\move_tracking.rs",
+        "line": 810,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let f2_id = data.find_path(&f2).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 3868,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "system.move_variable(0, 1, Span::new(1, 1)).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 3888,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4007,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4034,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4092,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let lifetime_a = system.validate_lifetime(\"'a\").unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4093,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let lifetime_b = system.validate_lifetime(\"'b\").unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4094,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let lifetime_c = system.validate_lifetime(\"'c\").unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4135,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4152,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let lifetime_a = system.validate_lifetime(\"'a\").unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4153,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let lifetime_b = system.validate_lifetime(\"'b\").unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4176,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4184,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4245,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4254,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4286,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4313,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4347,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4355,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4367,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "system.move_variable(0, 2, Span::new(1, 5)).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4388,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4415,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4420,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4437,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4442,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4467,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4488,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4520,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "system.move_variable(0, 1, Span::new(1, 5)).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4538,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4574,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4615,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(result.unwrap().is_some());",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4627,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(result.unwrap().is_none());",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4649,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4667,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "system.move_variable(0, 1, Span::new(1, 5)).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4679,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4682,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4711,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4726,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4731,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4781,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let info = system.rc_manager().get_info(0).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4863,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "system.move_variable(0, 1, Span::new(1, 5)).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4940,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4964,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "system.move_variable(0, 1, Span::new(1, 5)).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 4989,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "system.clone_rc_variable(0, 1).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 5028,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "system.move_variable(0, 1, Span::new(1, 5)).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 5261,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 5289,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\package_manager.rs",
+        "line": 492,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": ".unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\package_manager.rs",
+        "line": 494,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let deps = pm.list_dependencies().unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\panic_audit.rs",
+        "line": 41,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "if code.contains(\".lock().unwrap()\") || code.contains(\"lock().unwrap()\") {",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\panic_audit.rs",
+        "line": 45,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "if code.contains(\"get_mut(\") && code.contains(\".unwrap()\") {",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\panic_audit.rs",
+        "line": 85,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "if code.contains(\"pop().unwrap()\") {",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\panic_audit.rs",
+        "line": 200,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "if trimmed.contains(\".unwrap()\") {",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\parallel.rs",
+        "line": 110,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "self.sender.send(Message::NewJob(job)).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\parallel.rs",
+        "line": 121,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "self.sender.send(Message::Terminate).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\parallel.rs",
+        "line": 126,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "thread.join().unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\parallel.rs",
+        "line": 141,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let message = receiver.recv().unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\parallel.rs",
+        "line": 204,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "results.lock().unwrap().insert(task.id, result);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\parallel.rs",
+        "line": 226,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let results = self.results.lock().unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\parallel.rs",
+        "line": 231,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let results = self.results.lock().unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\parallel.rs",
+        "line": 236,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "self.results.lock().unwrap().clear();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\parser.rs",
+        "line": 955,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let struct_type = left_exp.as_ref().unwrap().as_any().downcast_ref::<Identifier>().unwrap().clone();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\parser.rs",
+        "line": 2211,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let pattern = pattern.unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\pass_manager\\dataflow.rs",
+        "line": 84,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let new_out = analysis.transfer(block, in_facts.get(&block).unwrap(), mir);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\pass_manager\\dataflow.rs",
+        "line": 144,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let new_in = analysis.transfer(block, out_facts.get(&block).unwrap(), mir);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\pass_manager\\manager.rs",
+        "line": 202,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let cfg = self.analyses.get_cfg(i).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\qamar\\ffi_safe.rs",
+        "line": 90,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let c = CString::new(s).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\quality_report.rs",
+        "line": 62,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "if trimmed.contains(\".unwrap()\") && !trimmed.starts_with(\"//\") && !trimmed.starts_with(\"///\") {",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\region_inference.rs",
+        "line": 406,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let w = state.stack.pop().unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 682,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "old_value: if old.llvm_ir.is_some() { format!(\"{} chars\", old.llvm_ir.as_ref().unwrap().len()) } else { \"None\".to_string() },",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 683,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "new_value: if new.llvm_ir.is_some() { format!(\"{} chars\", new.llvm_ir.as_ref().unwrap().len()) } else { \"None\".to_string() },",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 789,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched, \"Parser should match\");",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 790,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched, \"Declarations should match\");",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 791,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Semantic\").unwrap().matched, \"Semantic should match\");",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 793,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "r.sections.iter().find(|s| s.label == \"AST\").unwrap().old_value,",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 794,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "r.sections.iter().find(|s| s.label == \"AST\").unwrap().new_value,",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 795,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "r.sections.iter().find(|s| s.label == \"MIR\").unwrap().old_value,",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 796,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "r.sections.iter().find(|s| s.label == \"MIR\").unwrap().new_value,",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 803,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 804,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 805,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Semantic\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 811,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 812,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 813,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Semantic\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 819,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 820,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 821,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Semantic\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 827,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 828,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 829,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Semantic\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 835,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 836,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 837,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Semantic\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 843,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 844,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 850,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 851,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 857,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 858,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 864,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 865,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 866,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Semantic\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 872,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 873,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 874,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Semantic\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 892,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 893,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 899,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 900,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 906,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 907,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 908,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Semantic\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 914,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 915,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 921,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 922,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 923,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Semantic\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 929,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 930,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\regression_harness.rs",
+        "line": 931,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "assert!(r.sections.iter().find(|s| s.label == \"Semantic\").unwrap().matched);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\semantic.rs",
+        "line": 2021,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let fields = self.structs.get(&normalized).unwrap().clone();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\semantic.rs",
+        "line": 2025,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let variants = self.enums.get(&normalized).unwrap().clone();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\semantic.rs",
+        "line": 2136,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "self.scopes.last_mut().unwrap()",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\semantic.rs",
+        "line": 2146,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let parent = Box::new(self.scopes.last().unwrap().clone());",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\semantic.rs",
+        "line": 2596,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "self.traits.get(\"قابل_للطباعة\").cloned().unwrap()",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\semantic.rs",
+        "line": 4122,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "if !self.scopes.last().unwrap().contains_immediate(var_name) {",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\semantic.rs",
+        "line": 4150,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let fields = self.structs.get(&normalized).unwrap().clone();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\semantic.rs",
+        "line": 4157,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let variants = self.enums.get(&normalized).unwrap().clone();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\semantic.rs",
+        "line": 4443,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "if !self.scopes.last().unwrap().contains_immediate(var_name) {",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\semantic.rs",
+        "line": 5512,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let mut analyzer = self.closure_capture_analyzer.take().unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\semantic.rs",
+        "line": 6502,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "scope.define(\"x\".to_string(), ShahinType::Number).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\semantic.rs",
+        "line": 6510,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "parent.define(\"x\".to_string(), ShahinType::Number).unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\semantic_arena.rs",
+        "line": 284,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "unsafe { (*self.pool.unwrap()).get(sym) }",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\semantic_arena.rs",
+        "line": 689,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let name_str = unsafe { (*self.pool.unwrap()).get(name) };",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\source_manager.rs",
+        "line": 404,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "source.find('\\n').unwrap() as u32 + 1,",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\source_manager.rs",
+        "line": 443,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let second_line = BytePos::from_u32(source.find('\\n').unwrap() as u32 + 1);",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\source_manager.rs",
+        "line": 504,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "source.find('\\n').unwrap() as u32 + 1,",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\source_manager.rs",
+        "line": 507,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "source.find('\\n').unwrap() as u32 + 1 + source[second_line_start.0 as usize..].find('\\n').unwrap() as u32,",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\ssa.rs",
+        "line": 101,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "first_pred = new_idom.unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      },
+      {
+        "file": "src\\type_context.rs",
+        "line": 254,
+        "category": "Unwrap",
+        "severity": "High",
+        "description": "let id2 = ctx.lookup_by_name(\"Point\").unwrap();",
+        "suggestion": "Handle error explicitly or replace with ? operator"
+      }
+    ],
+    "expect_calls": [
+      {
+        "file": "src\\lib.rs",
+        "line": 857,
+        "category": "Expect",
+        "severity": "Medium",
+        "description": "}).expect(\"نقل غلاق غلاق closure\");",
+        "suggestion": "Replace with proper error handling or contextual expect message"
+      },
+      {
+        "file": "src\\panic_audit.rs",
+        "line": 42,
+        "category": "Expect",
+        "severity": "Medium",
+        "description": "return (\"Internal invariant\".into(), \"Use .lock().expect(\\\"lock poisoned: ...\\\") with context\".into());",
+        "suggestion": "Replace with proper error handling or contextual expect message"
+      },
+      {
+        "file": "src\\panic_audit.rs",
+        "line": 46,
+        "category": "Expect",
+        "severity": "Medium",
+        "description": "return (\"Internal invariant\".into(), \"Use .expect() with block index context\".into());",
+        "suggestion": "Replace with proper error handling or contextual expect message"
+      },
+      {
+        "file": "src\\panic_audit.rs",
+        "line": 215,
+        "category": "Expect",
+        "severity": "Medium",
+        "description": "if trimmed.contains(\".expect(\") {",
+        "suggestion": "Replace with proper error handling or contextual expect message"
+      },
+      {
+        "file": "src\\qamar\\ffi_safe.rs",
+        "line": 68,
+        "category": "Expect",
+        "severity": "Medium",
+        "description": "std::ffi::CString::new($s).expect(&format!(\"Invalid string for FFI: {}\", $s))",
+        "suggestion": "Replace with proper error handling or contextual expect message"
+      },
+      {
+        "file": "src\\quality_report.rs",
+        "line": 75,
+        "category": "Expect",
+        "severity": "Medium",
+        "description": "if trimmed.contains(\".expect(\") && !trimmed.starts_with(\"//\") && !trimmed.starts_with(\"///\") {",
+        "suggestion": "Replace with proper error handling or contextual expect message"
+      },
+      {
+        "file": "src\\quality_report.rs",
+        "line": 294,
+        "category": "Expect",
+        "severity": "Medium",
+        "description": "let json = serde_json::to_string_pretty(&report).expect(\"Should serialize to JSON\");",
+        "suggestion": "Replace with proper error handling or contextual expect message"
+      },
+      {
+        "file": "src\\quality_report.rs",
+        "line": 298,
+        "category": "Expect",
+        "severity": "Medium",
+        "description": "let _deserialized: QualityReport = serde_json::from_str(&json).expect(\"Should deserialize from JSON\");",
+        "suggestion": "Replace with proper error handling or contextual expect message"
+      },
+      {
+        "file": "src\\semantic_arena.rs",
+        "line": 1458,
+        "category": "Expect",
+        "severity": "Medium",
+        "description": "let s_id = sa.symbol_decls.keys().next().expect(\"Expected a symbol\");",
+        "suggestion": "Replace with proper error handling or contextual expect message"
+      },
+      {
+        "file": "src\\semantic_arena.rs",
+        "line": 1459,
+        "category": "Expect",
+        "severity": "Medium",
+        "description": "let decls = sa.symbol_decls.get(s_id).expect(\"Expected declarations\");",
+        "suggestion": "Replace with proper error handling or contextual expect message"
+      },
+      {
+        "file": "src\\source_manager.rs",
+        "line": 378,
+        "category": "Expect",
+        "severity": "Medium",
+        "description": "let file = sm.get(id).expect(\"should find file\");",
+        "suggestion": "Replace with proper error handling or contextual expect message"
+      },
+      {
+        "file": "src\\source_manager.rs",
+        "line": 392,
+        "category": "Expect",
+        "severity": "Medium",
+        "description": "let lc = sm.line_col(span).expect(\"should compute line/col\");",
+        "suggestion": "Replace with proper error handling or contextual expect message"
+      },
+      {
+        "file": "src\\source_manager.rs",
+        "line": 407,
+        "category": "Expect",
+        "severity": "Medium",
+        "description": "let lc = sm.line_col(span).expect(\"should compute line/col\");",
+        "suggestion": "Replace with proper error handling or contextual expect message"
+      },
+      {
+        "file": "src\\source_manager.rs",
+        "line": 422,
+        "category": "Expect",
+        "severity": "Medium",
+        "description": "let lc = sm.line_col(span).expect(\"should compute line/col\");",
+        "suggestion": "Replace with proper error handling or contextual expect message"
+      },
+      {
+        "file": "src\\source_manager.rs",
+        "line": 433,
+        "category": "Expect",
+        "severity": "Medium",
+        "description": "let snippet = sm.snippet(span).expect(\"should extract snippet\");",
+        "suggestion": "Replace with proper error handling or contextual expect message"
+      },
+      {
+        "file": "src\\source_manager.rs",
+        "line": 445,
+        "category": "Expect",
+        "severity": "Medium",
+        "description": "let text = sm.line_text(span).expect(\"should get line text\");",
+        "suggestion": "Replace with proper error handling or contextual expect message"
+      },
+      {
+        "file": "src\\source_manager.rs",
+        "line": 491,
+        "category": "Expect",
+        "severity": "Medium",
+        "description": "let out = sm.display(span).expect(\"display should work\");",
+        "suggestion": "Replace with proper error handling or contextual expect message"
+      },
+      {
+        "file": "src\\source_manager.rs",
+        "line": 510,
+        "category": "Expect",
+        "severity": "Medium",
+        "description": "let out = sm.display(span).expect(\"display should work\");",
+        "suggestion": "Replace with proper error handling or contextual expect message"
+      },
+      {
+        "file": "src\\span_validation.rs",
+        "line": 422,
+        "category": "Expect",
+        "severity": "Medium",
+        "description": ".expect(\"UTF offset calculation should succeed\");",
+        "suggestion": "Replace with proper error handling or contextual expect message"
+      },
+      {
+        "file": "src\\span_validation.rs",
+        "line": 437,
+        "category": "Expect",
+        "severity": "Medium",
+        "description": ".expect(\"Line/column calculation should succeed\");",
+        "suggestion": "Replace with proper error handling or contextual expect message"
+      }
+    ],
+    "panic_calls": [
+      {
+        "file": "src\\convert.rs",
+        "line": 156,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "panic!(\"Unknown statement type in converter\");",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\convert.rs",
+        "line": 329,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "panic!(\"Unknown expression type in converter\");",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\convert.rs",
+        "line": 366,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "} else { panic!(\"Expected NumberLiteral\"); }",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\convert.rs",
+        "line": 367,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "} else { panic!(\"Expected LetStatement\"); }",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\convert.rs",
+        "line": 368,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "} else { panic!(\"Expected Program\"); }",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\convert.rs",
+        "line": 388,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "} else { panic!(\"Expected NumberLiteral\"); }",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\convert.rs",
+        "line": 389,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "} else { panic!(\"Expected ReturnStatement\"); }",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\convert.rs",
+        "line": 390,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "} else { panic!(\"Expected BlockStatement\"); }",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\convert.rs",
+        "line": 391,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "} else { panic!(\"Expected FunctionDeclaration\"); }",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\convert.rs",
+        "line": 392,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "} else { panic!(\"Expected Program\"); }",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\convert.rs",
+        "line": 407,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "if let Node::NumberLiteral { value: lv, .. } = l { assert_eq!(*lv, 1); } else { panic!(); }",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\convert.rs",
+        "line": 408,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "if let Node::NumberLiteral { value: rv, .. } = r { assert_eq!(*rv, 2); } else { panic!(); }",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\convert.rs",
+        "line": 409,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "} else { panic!(\"Expected InfixExpression\"); }",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\convert.rs",
+        "line": 410,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "} else { panic!(\"Expected LetStatement\"); }",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\convert.rs",
+        "line": 411,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "} else { panic!(\"Expected Program\"); }",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\convert.rs",
+        "line": 422,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "} else { panic!(\"Expected EnumDeclaration\"); }",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\convert.rs",
+        "line": 423,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "} else { panic!(\"Expected Program\"); }",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\convert.rs",
+        "line": 433,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "} else { panic!(\"Expected Program\"); }",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\convert.rs",
+        "line": 448,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "} else { panic!(\"Expected NumberLiteral\"); }",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\convert.rs",
+        "line": 449,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "} else { panic!(\"Expected LetStatement\"); }",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\convert.rs",
+        "line": 450,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "} else { panic!(\"Expected Program\"); }",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\health_dashboard.rs",
+        "line": 100,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "<div class=\"card\"><h3>panic!()</h3><div class=\"value fail\">{tp}</div></div>",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\lexer_audit.rs",
+        "line": 21,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "_ => panic!(\"Expected identifier, got: {:?}\", tok),",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\lexer_audit.rs",
+        "line": 32,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "_ => panic!(\"Expected identifier, got: {:?}\", tok),",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\lexer_audit.rs",
+        "line": 43,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "_ => panic!(\"Expected identifier, got: {:?}\", tok),",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\lexer_audit.rs",
+        "line": 54,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "_ => panic!(\"Expected identifier, got: {:?}\", tok),",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\lexer_audit.rs",
+        "line": 65,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "_ => panic!(\"Expected identifier, got: {:?}\", tok),",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\lexer_audit.rs",
+        "line": 80,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "_ => panic!(\"Expected identifier, got: {:?}\", tok),",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\lexer_audit.rs",
+        "line": 91,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "_ => panic!(\"Expected string literal, got: {:?}\", tok),",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\lexer_audit.rs",
+        "line": 102,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "_ => panic!(\"Expected string literal, got: {:?}\", tok),",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\lexer_audit.rs",
+        "line": 466,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "panic!(\"Arabic character '{}' should be recognized as identifier or keyword, got: {:?}\", ch, tok);",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\lexer_audit.rs",
+        "line": 512,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "panic!(\"Identifier '{}' should be recognized, got: {:?}\", identifier, tok);",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\lexer_audit.rs",
+        "line": 597,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "panic!(\"Mixed identifier '{}' should be recognized, got: {:?}\", identifier, tok);",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\lexer_audit.rs",
+        "line": 618,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "panic!(\"Identifier with numbers '{}' should be recognized, got: {:?}\", identifier, tok);",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\lexer_audit.rs",
+        "line": 639,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "panic!(\"Identifier with underscores '{}' should be recognized, got: {:?}\", identifier, tok);",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\lexer_audit.rs",
+        "line": 667,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "panic!(\"Integer literal '{}' should be recognized, got: {:?}\", input, tok);",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\lexer_audit.rs",
+        "line": 687,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "panic!(\"Float literal '{}' should be recognized, got: {:?}\", input, tok);",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\lexer_audit.rs",
+        "line": 792,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "panic!(\"String literal '{}' should be recognized, got: {:?}\", input, tok);",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\lexer_audit.rs",
+        "line": 831,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "panic!(\"Unicode string '{}' should be recognized, got: {:?}\", input, tok);",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\normalizer.rs",
+        "line": 366,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "panic!(\"Unsupported statement type in normalizer!\");",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\normalizer.rs",
+        "line": 653,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "panic!(\"Unsupported expression type in normalizer!\");",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\ownership.rs",
+        "line": 5012,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "panic!(\"Expected PartiallyMoved state\");",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\panic_audit.rs",
+        "line": 230,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "if trimmed.contains(\"panic!(\") {",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\parser.rs",
+        "line": 2542,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "panic!(\"parser had errors\");",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\pass_manager\\manager.rs",
+        "line": 55,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": ".unwrap_or_else(|| panic!(\"Pipeline '{}' not found\", name))",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\pass_manager\\manager.rs",
+        "line": 100,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": ".unwrap_or_else(|| panic!(\"Pass '{}' not found\", name));",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\pass_manager\\manager.rs",
+        "line": 121,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": ".unwrap_or_else(|| panic!(\"Pass '{}' not found\", name));",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\phase2.rs",
+        "line": 20,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": ".unwrap_or_else(|_| panic!(\"Could not read file: {}\", input_path));",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\quality_report.rs",
+        "line": 88,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "if trimmed.contains(\"panic!(\") && !trimmed.starts_with(\"//\") && !trimmed.starts_with(\"///\") {",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\semantic_arena.rs",
+        "line": 1477,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "panic!(\"Expected Number type to be assigned\");",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      },
+      {
+        "file": "src\\semantic_arena.rs",
+        "line": 1533,
+        "category": "Panic",
+        "severity": "Critical",
+        "description": "panic!(\"Expected Number type from arithmetic\");",
+        "suggestion": "Convert to Internal Compiler Error (ICE) with formatted message"
+      }
+    ],
+    "unsafe_blocks": [
+      {
+        "file": "src\\arena_to_mir.rs",
+        "line": 149,
+        "category": "Unsafe",
+        "severity": "Critical",
+        "description": "unsafe { &*self.pool }",
+        "suggestion": "Add SAFETY: comment above each unsafe block (Rust policy)"
+      },
+      {
+        "file": "src\\ast_to_mir.rs",
+        "line": 534,
+        "category": "Unsafe",
+        "severity": "Critical",
+        "description": "let tc = unsafe { &*type_context };",
+        "suggestion": "Add SAFETY: comment above each unsafe block (Rust policy)"
+      },
+      {
+        "file": "src\\metrics\\memory.rs",
+        "line": 19,
+        "category": "Unsafe",
+        "severity": "Critical",
+        "description": "unsafe impl<A: GlobalAlloc> GlobalAlloc for TrackingAllocator<A> {",
+        "suggestion": "Add SAFETY: comment above each unsafe block (Rust policy)"
+      },
+      {
+        "file": "src\\metrics\\memory.rs",
+        "line": 20,
+        "category": "Unsafe",
+        "severity": "Critical",
+        "description": "unsafe fn alloc(&self, layout: Layout) -> *mut u8 {",
+        "suggestion": "Add SAFETY: comment above each unsafe block (Rust policy)"
+      },
+      {
+        "file": "src\\metrics\\memory.rs",
+        "line": 28,
+        "category": "Unsafe",
+        "severity": "Critical",
+        "description": "unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {",
+        "suggestion": "Add SAFETY: comment above each unsafe block (Rust policy)"
+      },
+      {
+        "file": "src\\qamar\\ffi_safe.rs",
+        "line": 42,
+        "category": "Unsafe",
+        "severity": "Critical",
+        "description": "unsafe { CStr::from_ptr(ptr).to_str().ok().map(|s| s.to_string()) }",
+        "suggestion": "Add SAFETY: comment above each unsafe block (Rust policy)"
+      },
+      {
+        "file": "src\\quality_report.rs",
+        "line": 108,
+        "category": "Unsafe",
+        "severity": "Critical",
+        "description": "|| trimmed.contains(\" unsafe {\");",
+        "suggestion": "Add SAFETY: comment above each unsafe block (Rust policy)"
+      },
+      {
+        "file": "src\\semantic_arena.rs",
+        "line": 284,
+        "category": "Unsafe",
+        "severity": "Critical",
+        "description": "unsafe { (*self.pool.unwrap()).get(sym) }",
+        "suggestion": "Add SAFETY: comment above each unsafe block (Rust policy)"
+      },
+      {
+        "file": "src\\semantic_arena.rs",
+        "line": 689,
+        "category": "Unsafe",
+        "severity": "Critical",
+        "description": "let name_str = unsafe { (*self.pool.unwrap()).get(name) };",
+        "suggestion": "Add SAFETY: comment above each unsafe block (Rust policy)"
+      },
+      {
+        "file": "src\\semantic_arena.rs",
+        "line": 1216,
+        "category": "Unsafe",
+        "severity": "Critical",
+        "description": "let struct_type = self.resolve_named_type(name, self.pool.map(|p| unsafe { &*p }));",
+        "suggestion": "Add SAFETY: comment above each unsafe block (Rust policy)"
+      },
+      {
+        "file": "src\\semantic_arena.rs",
+        "line": 1281,
+        "category": "Unsafe",
+        "severity": "Critical",
+        "description": "let pool_ref = self.pool.map(|p| unsafe { &*p });",
+        "suggestion": "Add SAFETY: comment above each unsafe block (Rust policy)"
+      },
+      {
+        "file": "src\\unsafe_audit.rs",
+        "line": 135,
+        "category": "Unsafe",
+        "severity": "Critical",
+        "description": "|| trimmed.contains(\" unsafe {\");",
+        "suggestion": "Add SAFETY: comment above each unsafe block (Rust policy)"
+      }
+    ]
+  }
+}

@@ -1,0 +1,26 @@
+// F-PROJ-DEF1 witness (must be ACCEPTED and RUN).
+//
+// `س.ب = ن` writes ONE field. The local stays initialized and every surviving
+// field is still live in front of that store, so the whole-local destruction
+// cannot be scheduled between the field read that precedes it and the store.
+// The liveness pass used to treat a projected store as a definition of the
+// whole root: the live range ended at `س.أ`, and the last-use scheduler put a
+// whole-local drop in front of the store and in front of the later `مجموع(س)`
+// (measured on compiler/combined.sha, function `تقدم`).
+//
+// Expected output: 12 (ب becomes 1 + 10, then the whole record is read as 1 + 11).
+هيكل سجل {
+    أ: عدد,
+    ب: عدد
+}
+
+دالة مجموع(س: سجل) -> عدد {
+    أرجع س.أ + س.ب
+}
+
+دالة رئيسية() {
+    متغير س = سجل { أ: 1, ب: 2 }
+    متغير ن = س.أ + 10
+    س.ب = ن
+    أطبع_نص(عدد_إلى_نص(مجموع(س)))
+}

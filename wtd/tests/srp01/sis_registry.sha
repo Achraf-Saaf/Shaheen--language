@@ -1,0 +1,96 @@
+// SRP-01 / SIS — phase D: audit registry, collections of owned records,
+// call-boundary escape and borrow, projected move, loop-carried ownership.
+//
+// Ownership facts this program must prove through the real CLI, the ownership
+// gate, and the executed binary:
+//   1. an array of records holds owned text elements and is read through
+//      dynamic indices inside a `لكل` range loop;
+//   2. a by-value record parameter is a read, and returning its owned field
+//      escapes as a fresh allocation while the caller keeps its own;
+//   3. a shared-borrow parameter may still be read after the call returns;
+//   4. a projected field move leaves the record usable through Copy fields;
+//   5. a body-declared owned local is destroyed on each loop iteration;
+//   6. every text print is a judged read, so no release site is unanchored.
+//
+// Enum arms are written fully qualified (`دور_مستخدم::مدير`); the bare form is
+// covered by tests/match_bare_variant_pattern.rs.
+
+نوع دور_مستخدم { مدير، موظف، قارئ }
+
+هيكل تدوين {
+    رسالة: نص
+    درجة: عدد
+}
+
+هيكل مستخدم {
+    معرف: عدد
+    اسم: نص
+    الدور: دور_مستخدم
+    نشط: منطقي
+}
+
+هيكل سجل_العملية {
+    معرف: عدد
+    المستخدم: عدد
+    الوصف: نص
+    الإجمالي: عدد
+}
+
+دالة وصف_العملية(س: سجل_العملية) -> نص {
+    رجع س.الوصف
+}
+
+دالة ملخص(س: &سجل_العملية) -> نص {
+    رجع س.الوصف
+}
+
+دالة main() -> عدد {
+    متغير تدوينات = [تدوين { رسالة: "افتتاح"، درجة: 1 }, تدوين { رسالة: "إغلاق"، درجة: 2 }]
+    تدوينات[1].درجة = 9
+
+    متغير درجات = 0
+    لكل i من 0 الي 1 {
+        درجات = درجات + تدوينات[i].درجة
+    }
+
+    متغير المستخدم = مستخدم {
+        معرف: 1
+        اسم: "سليم"
+        الدور: دور_مستخدم::قارئ
+        نشط: صحيح
+    }
+
+    متغير مسموح = 0
+    طابق المستخدم.الدور {
+        دور_مستخدم::مدير => { مسموح = 1 }
+        دور_مستخدم::موظف => { مسموح = 2 }
+        دور_مستخدم::قارئ => { مسموح = 3 }
+    }
+
+    متغير العملية = سجل_العملية {
+        معرف: 7
+        المستخدم: المستخدم.معرف
+        الوصف: "شراء"
+        الإجمالي: 21
+    }
+
+    متغير الوصف = وصف_العملية(العملية)
+    متغير الملخص = ملخص(&العملية)
+    متغير الاسم = المستخدم.اسم
+
+    متغير دورات = 0
+    طالما (دورات < 2) {
+        متغير مؤقت = "دورة"
+        دورات = دورات + 1
+    }
+
+    اطبع_عدد(درجات)
+    اطبع_عدد(مسموح)
+    اطبع_نص(الوصف)
+    اطبع_نص(الملخص)
+    اطبع_نص(الاسم)
+    اطبع_عدد(العملية.الإجمالي)
+    اطبع_عدد(دورات)
+
+    ارجع 0
+}

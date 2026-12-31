@@ -1,0 +1,39 @@
+==============================================================================
+P1 CONTROL RECORD : DECISIVE CONTROL SUITE (order 2)
+==============================================================================
+captured : 2026-10-01
+worktree : A:\wtd.worktrees\p1_exec  (detached, clean at start)
+HEAD     : 7d0ac19f06b64c7a2d0da6d438fcfb022169f189
+TREE     : 85ea4dc27eb15c824a8ca1b4329916087672bb1b
+fixture  : tests/reproducers/nested_struct_literal.sha
+source   : verbatim extraction from 00-p1_control_ledger.log (observed, not retyped)
+
+All values below are OBSERVED. Transcribed verbatim from the run, not retyped.
+
+command : cargo test --offline --locked --test p1_evidence_controls --message-format short
+exit    : 0
+compile diagnostics matching ': error' : 0
+
+--- complete test result (verbatim) ---
+
+warning: `shahin` (lib) generated 97 warnings (run `cargo fix --lib -p shahin` to apply 76 suggestions)
+warning: `shahin` (bin "shahin") generated 7 warnings (run `cargo fix --bin "shahin" -p shahin` to apply 5 suggestions)
+warning: `shahin` (bin "xtask") generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.26s
+     Running tests\p1_evidence_controls.rs (target\debug\deps\p1_evidence_controls-735a678685ccbb89.exe)
+running 14 tests
+test n4_three_stages_are_distinguishable ... ok
+test n2_authority_is_derived_not_declared ... ok
+test v5_lowering_entry_points_are_distinct ... ok
+test v4_classification_ignores_any_label ... ok
+test binary_identity_is_streamed_and_memoized ... ok
+test order4_absent_stage_is_explicit_not_substituted ... ok
+test n1_ast_to_mir_artifact_fails_arena_only_authority_check ... ok
+test n6_sentinels_and_missing_binary_identity_refused ... ok
+test n3_vacuous_manifest_is_invalid ... ok
+test nc8_arena_divergence_is_observable_on_head_faithful_paths ... ok
+test order8_pre_and_post_optimizer_llvm_are_separate ... ok
+test n5_wrong_stage_body_is_rejected ... ok
+test nc7_forged_authority_must_be_rejected ... ok
+test positive_control_canonical_production_path_passes ... ok
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.87s

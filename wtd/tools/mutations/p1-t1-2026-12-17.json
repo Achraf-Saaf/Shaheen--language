@@ -1,0 +1,74 @@
+{
+  "schema": 1,
+  "slice": "p1-t1-monomorphization-arity-2026-12-17",
+  "comment": "P1/T1: generic value-arity and monomorphization soundness. Each mutation removes one arity/conflict/instantiation fact; its named controls must fail, and the runner restores the source file byte-for-byte with a verified SHA-256.",
+  "mutations": [
+    {
+      "name": "t1-arena-arity-shortfall-disabled",
+      "file": "src/semantic_arena.rs",
+      "find": "if actual_value_args != declared_value_params {",
+      "replace": "if actual_value_args > declared_value_params {",
+      "occurrences": 1,
+      "cargo": ["test", "--offline", "--test", "p1_t1_generic_arity_controls", "-j", "2"],
+      "killer_tests": [
+        "t1_arena_generic_missing_value_arg_is_e20005_no_instantiation",
+        "t1_generic_zero_args_diagnosed_both_routes",
+        "t1_generic_explicit_value_arity_mismatch_rejected_both",
+        "t1_generic_partial_inference_two_type_params_rejected_both"
+      ],
+      "note": "Restoring the old `>`-only check makes foo(42) on foo<ت>(x: ت, y: ت) pass the Arena arity gate, losing E20005 and the soundness barrier."
+    },
+    {
+      "name": "t1-arena-arity-mismatch-still-instantiates",
+      "file": "src/semantic_arena.rs",
+      "find": "} else if !value_arity_mismatch && !param_map.is_empty() {",
+      "replace": "} else if !param_map.is_empty() {",
+      "occurrences": 1,
+      "cargo": ["test", "--offline", "--test", "p1_t1_generic_arity_controls", "-j", "2"],
+      "killer_tests": [
+        "t1_arena_generic_missing_value_arg_is_e20005_no_instantiation"
+      ],
+      "note": "Dropping the value-arity guard enqueues a specialization even though E20005 was reported; the direct instantiation-request control catches the leak."
+    },
+    {
+      "name": "t1-arena-conflicting-bindings-accepted",
+      "file": "src/semantic_arena.rs",
+      "find": "if previous != ty {",
+      "replace": "if false {",
+      "occurrences": 1,
+      "cargo": ["test", "--offline", "--test", "p1_t1_generic_arity_controls", "-j", "2"],
+      "killer_tests": [
+        "t1_generic_conflicting_call_bindings_rejected_no_specialization"
+      ],
+      "note": "Disabling the duplicate-binding conflict check lets foo(42, \"نص\") pass semantic analysis and enqueue an invalid specialization."
+    },
+    {
+      "name": "t1-arena-turbofish-arity-diagnostic-disabled",
+      "file": "src/semantic_arena.rs",
+      "find": "&& explicit_type_arg_names.len() != expected",
+      "replace": "&& false",
+      "occurrences": 1,
+      "cargo": ["test", "--offline", "--test", "p1_t1_generic_arity_controls", "-j", "2"],
+      "killer_tests": [
+        "t1_generic_turbofish_type_arity_mismatch_rejected_both"
+      ],
+      "note": "Skipping the explicit type-arg arity branch replaces the precise diagnosis with the generic invalid-type path and loses the soundness barrier."
+    },
+    {
+      "name": "t1-legacy-arity-check-disabled",
+      "file": "src/semantic/mod.rs",
+      "find": "if arg_types.len() != params.len() {",
+      "replace": "if false {",
+      "occurrences": 1,
+      "cargo": ["test", "--offline", "--test", "p1_t1_generic_arity_controls", "-j", "2"],
+      "killer_tests": [
+        "t1_legacy_generic_missing_value_arg_is_e20005",
+        "t1_generic_zero_args_diagnosed_both_routes",
+        "t1_generic_overflow_value_args_is_e20005_no_instantiation",
+        "t1_generic_partial_inference_two_type_params_rejected_both",
+        "t1_nongeneric_wrong_arity_rejected_both"
+      ],
+      "note": "Disabling the Legacy value-arity check removes E20005 from the Legacy route for generic and non-generic arity mismatches."
+    }
+  ]
+}

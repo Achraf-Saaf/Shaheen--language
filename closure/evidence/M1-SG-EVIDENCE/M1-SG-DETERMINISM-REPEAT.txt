@@ -1,0 +1,38 @@
+﻿*** DATA -- NOT ACCEPTED AS FULL-PIPELINE EVIDENCE ***
+This file records measured observation only. Per M1-SG-EVIDENCE-INTEGRITY-AMENDMENT.md,
+a successful manifest proves the evidence layer can emit a file, NOT that the fixture
+compiled. --build-fingerprint publishes a 4-anchor manifest for all 118 sources
+including the 88 that never reached the lowering stage.
+Do not cite any figure in this file as a compilation result.
+
+==============================================================================
+M1-SG -- DETERMINISM, REPEAT RUNS (AC-9)
+==============================================================================
+
+baseline HEAD : 7d0ac19f06b64c7a2d0da6d438fcfb022169f189
+baseline tree : 85ea4dc27eb15c824a8ca1b4329916087672bb1b
+generated      : 2026-10-01 16:02:06
+source         : cargo test --test m1_sg_evidence -- --ignored --nocapture --test-threads=1
+               with M1_SG_FULL=1 (all 118 distinct fixtures)
+
+AC-9: repeat runs must be byte-identical. Checked on both layers for three
+
+------------------------------------------------------------------------------
+fixtures spread across the corpus that actually compiles:
+  Layer 1  two --build-fingerprint runs -- every anchor hash, the
+           fixture identity and the binary identity must all agree;
+  Layer 2  two independent Canonical derivations -- stage order, every
+           artifact hash and every artifact byte count must agree.
+
+------------------------------------------------------------------------------
+AC-9: G-001.sha — deterministic (L1 anchors, L1 identity, L2 anchors)
+AC-9: G-025.sha — deterministic (L1 anchors, L1 identity, L2 anchors)
+AC-9: G-140.sha — deterministic (L1 anchors, L1 identity, L2 anchors)
+
+------------------------------------------------------------------------------
+Independent CLI-layer confirmation over ALL 118 distinct fixtures:
+a separate --build-fingerprint sweep of every fixture, recorded in
+M1-SG-IMPLEMENTATION-REPORT.md (118/118 exit 0, manifest persisted,
+4 anchors, 118 distinct non-vacuous identities, 0 EMPTY_MD5).
+
+==============================================================================

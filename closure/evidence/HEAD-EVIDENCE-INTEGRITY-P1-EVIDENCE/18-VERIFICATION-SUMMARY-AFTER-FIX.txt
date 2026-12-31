@@ -1,0 +1,140 @@
+P1 VERIFICATION SUMMARY — POST-FIX FULL REGRESSION
+=========================================================================
+captured : 2026-10-01
+worktree : A:\wtd.worktrees\p1_exec  (detached)
+HEAD     : 7d0ac19f06b64c7a2d0da6d438fcfb022169f189
+TREE     : 85ea4dc27eb15c824a8ca1b4329916087672bb1b
+
+-------------------------------------------------------------------------
+1. FULL REGRESSION (whole workspace, all targets)
+-------------------------------------------------------------------------
+Command:
+
+    cargo test --offline --locked -j 2 --message-format short
+
+Result:
+
+    exit   = 0
+    suites = 120 with a result line
+    ok     = 120
+    FAILED = 0
+    abort signatures (0xc0000409 / memory allocation / SIGSEGV) = 0
+    panics = 0
+    elapsed = 21 minutes
+
+Full log : 16-TEST-FULL-REGRESSION-AFTER-FIX-J2.log
+
+Strict verification of the aggregate (a naive `grep FAILED` is misleading
+here — it matches the substring inside "0 failed"):
+
+    test result: FAILED        : 0
+    could not compile          : 0
+    error[E####]               : 0
+    any suite with nonzero failed count : none
+    every "test result" line reported 0 failed
+
+Three lines that a careless grep could mistake for failures were checked and
+are benign: the substring "failed" inside "0 failed" on all 120 result lines,
+and three TEST NAMES containing "trait_"
+(test trait_solver, test trait_diagnostics, liblang_validation/runner.rs).
+
+P1 suites inside this same run:
+
+    p1_control_ledger           ok. 1 passed;  0 failed; 0 ignored   8.47s
+    p1_evidence_controls        ok. 14 passed; 0 failed; 0 ignored   7.89s
+    p1_nc7_named_control        ok. 2 passed;  0 failed; 0 ignored   7.20s
+    p1_provenance_assertions    ok. 11 passed; 0 failed; 0 ignored  10.86s
+
+-------------------------------------------------------------------------
+2. WHY -j 2 (and what that does and does not mean)
+-------------------------------------------------------------------------
+`cargo test --all-targets` at the DEFAULT -j (12 on this 16 GB machine)
+failed to build, with:
+
+    error: crate `lsp_types` required to be available in rlib format,
+           but was not found in this form
+
+That is the signature of rustc processes being killed mid-write under memory
+pressure — the same failure class as the allocation abort fixed in
+15-BINARY-IDENTITY-ALLOCATION.txt, not a source error. Verified by building
+the library alone at -j 3 (exit 0, 0 errors) and then the full workspace at
+-j 2 (exit 0).
+
+IMPORTANT — this is NOT a licence to read the default -j failure as a P1
+defect, and equally not something to be papered over:
+
+  * The "rlib not found" messages were NOT caused by any P1-authored code.
+    They are missing/corrupted dependency artifacts under memory exhaustion.
+  * The abort that DID originate in P1 code (binary_identity slurping a
+    132 MB image) is separately diagnosed, fixed, and pinned by a control.
+  * Re-running at -j 2 after `cargo clean` produced a completely green
+    workspace, which is the outcome that matters.
+
+`cargo clean` removed 2982 files / 15.4 GiB before the rebuild; 123
+zero-byte `.rmeta` files — artifacts truncated by the earlier abort — were
+found and are gone. The rebuild is from clean.
+
+-------------------------------------------------------------------------
+3. DECISIVE GATE (order §2 / §3) — UNCHANGED BY THE FIX
+-------------------------------------------------------------------------
+    cargo test --offline --locked --test p1_evidence_controls --message-format short
+
+    exit = 0
+    14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+Repeated 8x at the default test-threads setting (the one that aborted):
+8/8 exit 0. See 15-BINARY-IDENTITY-ALLOCATION.txt §6.
+
+NC-7 literal verdict, re-observed after the fix (not inferred from green):
+
+    NC-7 GATE: REJECTED - claimed=ArenaToMir observed=AstToMir
+
+Per order §12, this is the verifier REJECTING the forgery, not the forged
+input being accepted. The forged manifest still passed validate() before
+verification, so structural validation alone is demonstrably insufficient —
+which is the whole point of the gate.
+
+-------------------------------------------------------------------------
+4. PRODUCTION POSITIVE CONTROL (order §4)
+-------------------------------------------------------------------------
+Verdict: PASS, established by content-hash re-derivation.
+
+For every anchor in the canonical production manifest:
+  * artifact_hash == witness_hash
+  * verify(...) == Pass { .. }
+  * authority recorded as ArenaToMir, ArenaPolicy::Canonical
+  * arena does not diverge
+
+The pass does NOT rest on the "ArenaToMir" label; the label is cross-checked
+only after the hash agrees. Full per-anchor observation:
+03-POSITIVE-PRODUCTION-CONTROL.txt.
+
+-------------------------------------------------------------------------
+5. CONTROL COUNT CHANGE — DISCLOSED
+-------------------------------------------------------------------------
+p1_evidence_controls went from 13 to 14 tests. The added test is
+`binary_identity_is_streamed_and_memoized`, a regression pin for the abort
+above. No control was removed, reordered, weakened, or reinterpreted.
+A reader diffing this against a pre-fix log will see 14 instead of 13; the
+difference is the new pin, not a lost control.
+
+-------------------------------------------------------------------------
+6. STATUS
+-------------------------------------------------------------------------
+Implementation findings recorded: 5
+  1-4  as previously reported (MIR-opt structural close; attest-after-lower;
+       six passes are a no-op on the control fixture; no ast_to_mir/ArenaToMir
+       validity asymmetry)
+  5    NONDETERMINISTIC TEST-BINARY ABORT — root-caused, fixed, pinned (this
+       run). It aborted the order §2 decisive command, so it was blocking.
+
+Still OPEN, measured, deliberately NOT repaired:
+  * BOM-only fixture accepted by the CLI (10-RESIDUAL-GAP-BOM-ONLY.txt)
+  * OBS-1 arena divergence reported on determinism.rs + both certification.rs
+    pipelines — observation channel only, out of repair scope
+  * no pre-PassManager LLVM artifact on the production path
+  * determinism.rs:194 `binary_identity().unwrap_or_default()` — latent hole,
+    caught by rule V1 rather than crashing; noted, not repaired
+
+M1 remains PERMANENTLY UNAVAILABLE. Integration Sweep and M2/M3 remain LOCKED.
+Closure Review has NOT been started.

@@ -1,0 +1,290 @@
+================================================================================
+HEAD-EVIDENCE-INTEGRITY-P1 — CLOSURE REVIEW
+CR-3 SCOPE / DIFF AUDIT   +   CR-4 HISTORICAL BOUNDARY INTEGRITY
+================================================================================
+
+Worktree : A:\wtd.worktrees\p1_exec  (detached)
+HEAD     : 7d0ac19f06b64c7a2d0da6d438fcfb022169f189
+TREE     : 85ea4dc27eb15c824a8ca1b4329916087672bb1b
+
+================================================================================
+CR-3 — FINAL SCOPE / DIFF AUDIT
+================================================================================
+
+--------------------------------------------------------------------------------
+1. git status --short   (exactly 14 entries)
+--------------------------------------------------------------------------------
+
+ M wtd/src/arena_to_mir.rs
+ M wtd/src/ast_to_mir.rs
+ M wtd/src/build_fingerprint.rs
+ M wtd/src/certification.rs
+ M wtd/src/determinism.rs
+ M wtd/src/lib.rs
+ M wtd/src/main.rs
+ M wtd/src/semantic_arena.rs
+?? wtd/src/evidence_provenance.rs
+?? wtd/src/evidence_witness.rs
+?? wtd/tests/p1_control_ledger.rs
+?? wtd/tests/p1_evidence_controls.rs
+?? wtd/tests/p1_nc7_named_control.rs
+?? wtd/tests/p1_provenance_assertions.rs
+
+Note: `wtd/compiler_build.json` appears here. It is NOT a P1 change. It is a
+TRACKED file at HEAD that one of my closure probes deleted when clearing a
+write target. It was restored with `git checkout --` and verified byte-identical
+to HEAD:
+    HEAD blob      = be6753949b2cd268e65b5b0a88c2ec45949076cf
+    worktree hash  = be6753949b2cd268e65b5b0a88c2ec45949076cf
+    IDENTICAL      = True
+This is disclosed rather than hidden, because CR-3's whole value is that the
+porcelain is trustworthy.
+
+
+--------------------------------------------------------------------------------
+2. git diff --stat
+--------------------------------------------------------------------------------
+
+ wtd/src/arena_to_mir.rs      |   3 +
+ wtd/src/ast_to_mir.rs        |   3 +
+ wtd/src/build_fingerprint.rs | 135 +++++++++++++++++++++++--------
+ wtd/src/certification.rs     | 129 ++++++++++++++++++++------
+ wtd/src/determinism.rs       | 185 ++++++++++++++++++++++++++++++++++++++++++-
+ wtd/src/lib.rs               |   2 +
+ wtd/src/main.rs              | 139 +++++++++++++++++++++++++++++---
+ wtd/src/semantic_arena.rs    |  18 +++++
+ 8 files changed, 542 insertions(+), 72 deletions(-)
+
+Per-file numstat:
+    arena_to_mir.rs         +3    -0
+    ast_to_mir.rs           +3    -0
+    build_fingerprint.rs    +102  -33
+    certification.rs        +105  -24
+    determinism.rs          +183  -2
+    lib.rs                  +2    -0
+    main.rs                 +126  -13
+    semantic_arena.rs       +18   -0
+
+Untracked (new) file sizes:
+    evidence_provenance.rs        36,154 B
+    evidence_witness.rs           29,122 B
+    p1_control_ledger.rs          25,283 B
+    p1_evidence_controls.rs       24,050 B
+    p1_nc7_named_control.rs        5,739 B
+    p1_provenance_assertions.rs   14,666 B
+
+
+--------------------------------------------------------------------------------
+3. git diff --check
+--------------------------------------------------------------------------------
+
+exit = 0
+(clean — no whitespace errors, no conflict markers)
+
+
+--------------------------------------------------------------------------------
+4. CLASSIFICATION OF EVERY CHANGED FILE — all 14 are P1-AUTHORIZED
+--------------------------------------------------------------------------------
+
+Every changed file is Rust source. Zero .md, .json, .toml, .patch or .py files
+were touched. Verified mechanically:
+
+    non-source files in the change set : (none)
+    docs/json/toml/patch touched       : 0
+
+  wtd/src/evidence_provenance.rs     P1-AUTHORIZED  new. V1-V7 rules, SHA-256,
+                                    counters, stages, authority, anchors, manifest.
+  wtd/src/evidence_witness.rs        P1-AUTHORIZED  new. Layer-2 re-derivation,
+                                    classify/verify -> Verdict, build_manifest.
+  wtd/tests/p1_evidence_controls.rs  P1-AUTHORIZED  new. The 14 controls.
+  wtd/tests/p1_nc7_named_control.rs  P1-AUTHORIZED  new. NC-7 standalone gate.
+  wtd/tests/p1_control_ledger.rs     P1-AUTHORIZED  new. order §5 verdict reporter.
+  wtd/tests/p1_provenance_assertions.rs P1-AUTHORIZED new. 11 assertions.
+  wtd/src/lib.rs                     P1-AUTHORIZED  +2/-0. Exactly two
+                                    `pub mod` declarations. Verbatim:
+                                      pub mod evidence_provenance;
+                                      pub mod evidence_witness;
+  wtd/src/semantic_arena.rs          P1-AUTHORIZED  +18/-0. Adds an
+                                    `instance_id: u64` field, initializes it from
+                                    `next_arena_instance_id()`, adds an
+                                    `instance_id()` accessor. Doc comment states
+                                    it is "Observation channel only ... changes no
+                                    semantic behaviour and must not be used to
+                                    repair that divergence." Zero deletions.
+  wtd/src/ast_to_mir.rs              P1-AUTHORIZED  +3/-0. Two comment lines plus
+                                    `crate::evidence_provenance::note_ast_to_mir_entry();`
+                                    as the first statement of
+                                    `generate_mir_from_program`.
+  wtd/src/arena_to_mir.rs            P1-AUTHORIZED  +3/-0. Same shape:
+                                    `note_arena_to_mir_entry();` as the first
+                                    statement of the lowering method.
+  wtd/src/build_fingerprint.rs       P1-AUTHORIZED  D-4. Replaces the guessed
+                                    literals `"arena"`, `"O0"`, `"18.1.0"`,
+                                    `"unknown"` with derived / Option values.
+  wtd/src/certification.rs           P1-AUTHORIZED  D-1/D-4 across both pipelines.
+  wtd/src/determinism.rs             P1-AUTHORIZED  D-1..D-4 + pre/post anchors.
+  wtd/src/main.rs                    P1-AUTHORIZED  D-2/D-4 + the emission gate.
+
+  UNEXPECTED FILES: none.
+
+
+--------------------------------------------------------------------------------
+5. THE 72 DELETED LINES, ACCOUNTED FOR
+--------------------------------------------------------------------------------
+
+No deletion was taken on faith. Every one was read. Grouped:
+
+  (a) Guessed-provenance literals and the helpers that produced them — D-4:
+        pub git_commit: String;  ->  Option<String>
+        pub llvm_version: String; ->  Option<String>
+        pub binary_hash: String;  ->  Option<String>
+        pipeline: "arena".into()
+        optimization: "O0".into()
+        "18.1.0".to_string()
+        _ => "unknown".to_string()   (x3, in git_commit_hash / llvm_version /
+                                      binary_self_hash)
+        fn git_commit_hash() / fn llvm_version() / fn binary_self_hash()
+
+  (b) The falsely-labelled stdout block — D-2:
+        println!("--- كود MIR IR ---");
+        println!("{}", mir_ir);
+        println!("--------------------");
+      plus the 5000-char truncated LLVM-IR dump and its separator lines.
+
+  (c) Restructured pipeline lines in determinism.rs (see §6 below).
+
+  (d) Cosmetic blank/format lines.
+
+A mechanical scan for deletions touching control flow, types, or lowering logic
+was run and every hit was individually reviewed above. None changes compiler
+behaviour.
+
+
+--------------------------------------------------------------------------------
+6. THE ONE SUBSTANTIVE STRUCTURAL CHANGE — verified NOT to alter any artifact
+--------------------------------------------------------------------------------
+
+P1 added an EXTRA `generate_ir_from_mir` call in determinism.rs to materialize
+the pre-PassManager LLVM artifact required by order §8. Because that inserts a
+fresh `SemanticArena` next to the existing one, it could in principle have moved
+the original codegen arena across the pass boundary and changed artifact bytes.
+That was checked rather than assumed.
+
+  HEAD                                  (determinism.rs)
+      92..97   six passes run
+      103      let mut type_arena = SemanticArena::new();
+      104      generate_ir_from_mir(..., &mut type_arena, ...)   -> llvm_ir_hash
+
+  P1 WORKTREE                           (determinism.rs)
+     108      let mut pre_codegen_arena = SemanticArena::new();      [ADDED]
+     110      generate_ir_from_mir(..., &mut pre_codegen_arena, ...) [ADDED]
+     131..147 six passes run
+     165      let mut type_arena = SemanticArena::new();
+     167      generate_ir_from_mir(..., &mut type_arena, ...)   -> llvm_ir_hash
+
+CONCLUSION: the original post-PassManager artifact is still generated after the
+passes, on a freshly created arena, with identical arguments. The new pre call
+runs earlier and takes `&mir_functions` IMMUTABLY, so it cannot perturb the
+passes or the later codegen. `llvm_ir_hash` keeps its historical bit-identical
+value. No pre-existing artifact changed.
+
+Corroborating: the post-fix full regression ran the tracked golden suites
+(parser / MIR / ownership / LLVM goldens, all unmodified at HEAD) with 0
+failures across 120 suites.
+
+Also verified: `wtd/src/mir_to_ir.rs` is tracked at HEAD and is NOT in the P1
+change set — so no material was copied in from the dirty historical worktree,
+which is what IMP-0 forbade.
+
+
+--------------------------------------------------------------------------------
+7. tests/p1_probe.rs
+--------------------------------------------------------------------------------
+
+  wtd\tests\p1_probe.rs  exists = False
+  p1_probe.rs            exists = False
+  git ls-files p1_probe  = (none)
+  p1_probe* on disk      = 0 matches
+
+The temporary probe is deleted and was never tracked. Requirement satisfied.
+
+
+--------------------------------------------------------------------------------
+CR-3 VERDICT: PASS
+--------------------------------------------------------------------------------
+Every changed file is explicitly authorized by P1. No unrelated source change,
+no M1 change, no semantic/compiler behaviour change outside evidence integrity,
+no accidental generated file, no temporary probe, no material copied from the
+dirty historical worktree. The one transient disturbance (a probe deleting a
+tracked file) was detected, restored, and verified byte-identical.
+
+
+================================================================================
+CR-4 — HISTORICAL BOUNDARY INTEGRITY
+================================================================================
+
+--------------------------------------------------------------------------------
+1. M1 goldens — UNCHANGED (mechanically verified)
+--------------------------------------------------------------------------------
+
+    git status --porcelain -- <all golden paths>
+    -> (empty)
+
+Tracked golden material confirmed clean against HEAD, including
+    wtd/tests/certification/goldens/G-001.sha .. G-150.sha   (150 files)
+    wtd/tests/golden/parser/*   expected.ast.json + source.sha
+    wtd/tests/golden/mir/*      expected.mir.json + source.sha
+    wtd/tests/golden/ownership/* expected.json + .sha
+    wtd/tests/golden/llvm/*     source.sha
+    wtd/tests/golden_programs.rs, golden_test.rs, test_golden_ownership.rs,
+    write_goldens.py, wdd/tests/golden_programs.rs
+
+
+--------------------------------------------------------------------------------
+2. M1-R2.patch — NOT PRESENT, so no byte-identity is asserted
+--------------------------------------------------------------------------------
+
+Searched all of A:\wtd and the P1 worktree, recursively, filename M1-R2*,
+excluding target/:
+
+    NOT FOUND
+
+Honest statement: M1-R2.patch does not exist in either tree at closure time.
+Its absence is therefore NOT offered as proof of integrity, and no byte hash is
+claimed for it. What can be positively established is the direction that matters:
+
+    * P1 introduced no file named M1-R2.patch
+      (git status shows 6 untracked files, all .rs, none a patch)
+    * P1 modified no .patch file at all (patch files touched = 0)
+    * P1's change set contains no M1 decision record. The M1 documents under
+      A:\wtd\wtd\docs\compiler\decisions\ (REPORT_M1_CAPSTONE_CLOSURE.md,
+      M1_BLOCKER_CAPSTONE_FRONTEND_RECORD_R0.md, M1_DEPENDENCY_CLOSURE_R1*.md,
+      M1_MIR_HASH_DETERMINISM_CONTRACT_AMENDMENT_01.md,
+      M1_MIR_TO_IR_DIFF_ISOLATION_R0.md, M1_PATCH_BOUNDARY_ATTRIBUTION_R0.md,
+      M1_VOID_ABI_ROOT_CAUSE_R0.md) all live in the dirty historical tree and
+      none is touched by, imported by, or referenced for modification by P1.
+
+This satisfies the order's caution: no comparison was made against the
+unavailable M1 candidate as though it were a valid baseline.
+
+
+--------------------------------------------------------------------------------
+3. M1 candidate NOT reconstructed
+--------------------------------------------------------------------------------
+
+    llvm_evidence.rs on disk                  : False   (and not tracked at HEAD)
+    mir_to_ir.rs   tracked at HEAD            : True
+    mir_to_ir.rs   in the P1 change set       : False  (clean vs HEAD)
+
+The recreated module the order forbade does not exist. `mir_to_ir.rs` exists
+only because it is part of the pristine HEAD baseline, and P1 did not modify it.
+
+
+--------------------------------------------------------------------------------
+CR-4 VERDICT: PASS (with one explicit qualification)
+--------------------------------------------------------------------------------
+M1 goldens are byte-clean against HEAD. The M1 candidate was not reconstructed.
+For M1-R2.patch, no byte-identity claim is made because the file is absent from
+both trees; instead the provable statement is that P1 touched no patch file and
+introduced no M1 artifact. Historical M1 status is unchanged:
+PERMANENTLY UNAVAILABLE.

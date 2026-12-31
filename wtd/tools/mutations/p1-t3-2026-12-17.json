@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "slice": "p1-t3-composite-equality-2026-12-17",
+  "comment": "P1/T3: composite equality must reject real mismatches, accept identical composite types, and produce a Boolean. Each mutation re-introduces one failure mode; its named controls must fail, and the runner restores src/semantic_arena.rs byte-for-byte with a verified SHA-256.",
+  "mutations": [
+    {
+      "name": "t3-comparison-accept-all",
+      "file": "src/semantic_arena.rs",
+      "find": "                if !lt_unresolved && !rt_unresolved && lt != rt {",
+      "replace": "                if false {",
+      "occurrences": 1,
+      "cargo": ["test", "--offline", "--test", "t3_composite_equality_controls", "-j", "2"],
+      "killer_tests": [
+        "t3_option_mismatched_rejected",
+        "t3_result_cross_constructor_rejected",
+        "t3_struct_mismatched_rejected",
+        "t3_fail_closed_diagnostic_present",
+        "t3_result_payload_mismatch_rejected"
+      ],
+      "note": "Accepting every resolved comparison removes the fail-closed mismatch diagnostic for Option/Result/struct equality."
+    },
+    {
+      "name": "t3-comparison-reject-all-resolved",
+      "file": "src/semantic_arena.rs",
+      "find": "                if !lt_unresolved && !rt_unresolved && lt != rt {",
+      "replace": "                if !lt_unresolved && !rt_unresolved {",
+      "occurrences": 1,
+      "cargo": ["test", "--offline", "--test", "t3_composite_equality_controls", "-j", "2"],
+      "killer_tests": [
+        "t3_option_same_accepted",
+        "t3_result_same_accepted",
+        "t3_struct_same_accepted",
+        "t3_nested_option_result_same_accepted",
+        "t3_comparison_result_is_boolean_in_condition"
+      ],
+      "note": "Dropping the `lt != rt` guard rejects every resolved composite comparison, including identical types."
+    },
+    {
+      "name": "t3-comparison-result-number",
+      "file": "src/semantic_arena.rs",
+      "find": "            \"==\" | \"!=\" | \"<\" | \">\" | \"<=\" | \">=\" => ArenaTypeKind::Boolean,",
+      "replace": "            \"==\" | \"!=\" | \"<\" | \">\" | \"<=\" | \">=\" => ArenaTypeKind::Number,",
+      "occurrences": 1,
+      "cargo": ["test", "--offline", "--test", "t3_composite_equality_controls", "-j", "2"],
+      "killer_tests": [
+        "t3_comparison_result_is_boolean_in_condition"
+      ],
+      "note": "An equality expression must have type Boolean; typing it as Number makes it unusable as an `إذا` condition."
+    }
+  ]
+}

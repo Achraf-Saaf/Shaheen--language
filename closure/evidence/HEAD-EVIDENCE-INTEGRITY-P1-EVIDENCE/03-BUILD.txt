@@ -1,0 +1,26 @@
+﻿COMMAND : cargo build --offline --locked --all-targets
+EXIT    : 0
+--- errors ---
+--- warning count by file ---
+  41  tests\foundation_audit.rs
+  22  src\type_inference\integration_gates.rs
+  18  src\type_inference\constraint_gen.rs
+  18  src\semantic_arena.rs
+  15  tests\test_arena_e2e.rs
+  11  tests\common\diagnostics.rs
+   8  tests\c51_binary_ops.rs
+   7  src\arena_to_mir.rs
+   7  src\type_inference\integration_tests.rs
+   7  src\match_checker.rs
+   7  tests\c36_migration.rs
+   7  src\main.rs
+   6  src\trait_solver\integration_tests.rs
+   6  tests\c4_authoritative.rs
+   5  src\trait_checker.rs
+   5  src\shadow_mode.rs
+   5  src\name_resolution.rs
+   5  src\certification_engine.rs
+   4  tests\e1_inst_and_unicode.rs
+   4  src\lib.rs
+--- warnings in P1-authored files ---
+(none listed above = clean)

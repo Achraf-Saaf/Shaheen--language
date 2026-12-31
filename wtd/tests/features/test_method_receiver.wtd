@@ -1,0 +1,8 @@
+// Test struct method with explicit receiver
+هيكل نقطة {
+    س: عدد
+    
+    دالة المساحة(&ذات) -> عدد {
+        ارجع 10
+    }
+}

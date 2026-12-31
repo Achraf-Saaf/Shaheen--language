@@ -1,0 +1,18 @@
+// SRP-01 minimal witness, shifted half: the SAME mutable borrow of a struct
+// local as `borrow_region_vid_early_local.sha`, but two integer locals are
+// declared first so the struct owns a higher local number. Measured 2026-11-10
+// on the unmodified MIR region bookkeeping: the early half was accepted and
+// this half was rejected with a region-liveness complaint, although the only
+// difference is the numbering of locals. Both halves must be accepted.
+هيكل حساب { معرف: عدد، رصيد: عدد، نشط: منطقي }
+دالة أودع(ح: &متحرك حساب، مبلغ: عدد) {
+    ح.رصيد = ح.رصيد + مبلغ
+}
+دالة main() -> عدد {
+    متغير أ = 1
+    متغير ب = 2
+    متغير ح = حساب { معرف: 1، رصيد: 10، نشط: صحيح }
+    أودع(&متحرك ح، 5)
+    اطبع_عدد(ح.رصيد + أ + ب)
+    ارجع 0
+}

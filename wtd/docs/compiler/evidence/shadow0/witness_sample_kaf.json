@@ -1,0 +1,98 @@
+{
+ "digest": "sha256:56548d385b2ea2ec0cb836731de893087a864db811cfebcde88ab4279896fc28",
+ "fn": "w_x627x62ex62ax628x627x631_drop_x627x644x62ax644x642x627x626x64a",
+ "witness": {
+  "admissible": false,
+  "checks": [
+   {
+    "checker": "witness_shadow@0.1.0/w1a",
+    "checker_digest": "sha256:5c7a3ff967a9f191457b14f62403657d18e28ca5f7d13e1122362d14cc3c3797",
+    "detail_digest": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "result": "PASS"
+   }
+  ],
+  "claim": {
+   "context_digest": "sha256:a64c989e5d7da914aae6af3bc4ebc6415390f990f61fdb19498e38813fc6500f",
+   "context_scope": "PROGRAM",
+   "obligation": "OGA-DROP",
+   "sub_claim": "OGA-DROP/schedule-emission-1to1",
+   "subject": {
+    "function": "w_x627x62ex62ax628x627x631_drop_x627x644x62ax644x642x627x626x64a"
+   }
+  },
+  "inadmissible_reason": "NO_ORACLE_I3",
+  "kind": "W1",
+  "limits": [
+   "static only: no execution was observed",
+   "artifact: shipping MIR after the pass pipeline",
+   "does not prove exactly-once on any path (DBLFREE)",
+   "does not prove the drop executes (B-3)"
+  ],
+  "oracle": {
+   "independence": "I1",
+   "name": "cardinality-crosscheck@0.1.0",
+   "result": "INSUFFICIENT"
+  },
+  "payload": {
+   "function": "w_x627x62ex62ax628x627x631_drop_x627x644x62ax644x642x627x626x64a",
+   "records": [
+    {
+     "id": 0,
+     "location": {
+      "f": {
+       "block": 2,
+       "statement": 1
+      },
+      "k": "Location"
+     },
+     "place": "{\"f\":{\"local\":0,\"projection\":[]},\"k\":\"Local\"}",
+     "retired": "None",
+     "ty": {
+      "a": [
+       17
+      ],
+      "k": "TypeId"
+     }
+    },
+    {
+     "id": 1,
+     "location": {
+      "f": {
+       "block": 2,
+       "statement": 3
+      },
+      "k": "Location"
+     },
+     "place": "{\"f\":{\"local\":2,\"projection\":[]},\"k\":\"Local\"}",
+     "retired": "None",
+     "ty": {
+      "a": [
+       7
+      ],
+      "k": "TypeId"
+     }
+    }
+   ],
+   "sites": [
+    {
+     "block": 2,
+     "id": 0,
+     "place": "{\"f\":{\"local\":0,\"projection\":[]},\"k\":\"Local\"}",
+     "stmt": 1
+    },
+    {
+     "block": 2,
+     "id": 1,
+     "place": "{\"f\":{\"local\":2,\"projection\":[]},\"k\":\"Local\"}",
+     "stmt": 3
+    }
+   ]
+  },
+  "producer": {
+   "build": "sha256:0f66288288b57265c07c5e205191c01e9205c21f1ab6cb9dce044ae6626c411b",
+   "class": "TOOL",
+   "id": "witness_shadow@0.1.0"
+  },
+  "schema": "ao-witness/1"
+ }
+}

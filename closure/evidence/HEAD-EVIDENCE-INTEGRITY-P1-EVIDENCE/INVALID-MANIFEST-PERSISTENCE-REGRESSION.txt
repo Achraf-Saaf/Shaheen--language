@@ -1,0 +1,29 @@
+================================================================================
+HEAD-EVIDENCE-INTEGRITY-P1 -- A4/A5 REMEDIATION
+RECORD: INVALID-MANIFEST-PERSISTENCE-REGRESSION
+================================================================================
+
+binary    : wtd\target\debug\shahin.exe
+cwd       : pinned to a scratch directory (the worktree is never written to)
+
+TITLE     : A defaulted/empty fixture must never yield a persisted manifest (order 8)
+ARGV      : --reproducible-check --iterations 2 C:\Users\user\AppData\Local\Temp\opencode\ev\empty.sha
+
+--------------------------------------------------------------------------------
+OBSERVED
+--------------------------------------------------------------------------------
+exit code                    : 1
+exit code is zero            : False
+compiler_build.json persisted: False
+evidence.fixture_identity   : (no manifest persisted)
+
+FORBIDDEN VALUE (rule V3, MD5 of the empty string):
+  d41d8cd98f00b204e9800998ecf8427e
+observed equals forbidden    : False
+
+VERDICT: REFUSED (non-zero exit, nothing persisted)
+
+--------------------------------------------------------------------------------
+FULL COMBINED stdout+stderr
+--------------------------------------------------------------------------------
+  ❌ المصدر فارغ — لا يمكن إصدار دليل نِسَب (V3: fixture فارغ مرفوض)

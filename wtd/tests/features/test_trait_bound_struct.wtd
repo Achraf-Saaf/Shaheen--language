@@ -1,0 +1,14 @@
+// I3.2 Acceptance Test 4: Generic struct with bound, instantiated with primitive
+// The struct صندوق<ت: قابل_للطباعة> has a bound on ت.
+// When instantiated via the legacy pipeline (which does type inference at construction),
+// the bound is stored in GenericParamInfo and available for checking.
+// Expects exit code 0
+
+هيكل صندوق<ت: قابل_للطباعة> {
+    قيمة: ت
+}
+
+دالة الرئيسي() {
+    متغير ص = صندوق { قيمة: 5 }
+    ارجع 0
+}

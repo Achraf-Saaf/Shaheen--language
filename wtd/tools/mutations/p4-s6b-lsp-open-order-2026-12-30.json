@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "slice": "p4-s6b-lsp-open-order-2026-12-30",
+  "comment": "P4/S6B: per-URI document-op ordering before doc-scoped requests (E2E-found defect). Two planned mutations from docs/compiler/AO-P4-S6B-LSP-OPEN-ORDER-PREREG-01.md section 4. runner=node entries execute node --experimental-strip-types --test scripts/<file> with cwd=shahin_ide.",
+  "mutations": [
+    {
+      "name": "s6b-request-skips-doc-queue",
+      "file": "shahin_ide/src/lspSession.ts",
+      "find": "      const uri = args && typeof args.uri === \"string\" ? args.uri : undefined;\n      const pending = uri ? docOps.get(uri) : undefined;\n      if (pending) await pending;\n      return (await invoke(command, args)) as T;",
+      "replace": "      return (await invoke(command, args)) as T; // mutation: requests skip the per-URI doc-op queue",
+      "occurrences": 1,
+      "runner": "node",
+      "cwd": "shahin_ide",
+      "node": [
+        "--experimental-strip-types",
+        "--test",
+        "scripts/lsp-session.test.mjs"
+      ],
+      "killer_tests": [
+        "session_doc_ops_serialize_before_requests"
+      ],
+      "note": "request() no longer awaits the per-URI chain -> lsp_symbols can overtake lsp_did_open -> ordering control fails."
+    },
+    {
+      "name": "s6b-open-not-enqueued",
+      "file": "shahin_ide/src/lspSession.ts",
+      "find": "    openDocument(path: string, text: string) {\n      return enqueueDocOp(path, async () => {\n        await bound;\n        await awaitReady();\n        await invoke(\"lsp_did_open\", { uri: path, text });\n      });\n    },",
+      "replace": "    async openDocument(path: string, text: string) {\n      await bound;\n      await awaitReady();\n      await invoke(\"lsp_did_open\", { uri: path, text }); // mutation: didOpen bypasses the per-URI queue\n    },",
+      "occurrences": 1,
+      "runner": "node",
+      "cwd": "shahin_ide",
+      "node": [
+        "--experimental-strip-types",
+        "--test",
+        "scripts/lsp-session.test.mjs"
+      ],
+      "killer_tests": [
+        "session_doc_ops_serialize_before_requests"
+      ],
+      "note": "openDocument invokes directly -> it is absent from docOps -> request() cannot await it -> ordering control fails."
+    }
+  ]
+}

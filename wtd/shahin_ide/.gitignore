@@ -1,0 +1,34 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# The three real CLI logs below are test data: src-tauri/src/lib.rs include_str!s
+# them, so ignoring them would make a fresh checkout fail to build the test suite.
+!src-tauri/tests/fixtures/*.log
+
+node_modules
+dist
+dist-ssr
+public/vs/
+.build-temp/
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Tauri externalBin sidecar — produced by scripts/bundle-sidecar.ps1 at
+# build/dev time; never committed (binary artifact, ~5-10 MB).
+src-tauri/binaries/

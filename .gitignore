@@ -1,49 +1,81 @@
-﻿# Rust build output
-/target/
-/**/target/
-
-# Local build outputs
-*.exe
-*.dll
-*.pdb
+# Build artifacts
+output.exe
+output.exe.ll
 *.obj
 *.o
-*.exp
-*.lib
+*.rcgu.o
+*.kilo
+lib.txt
+
+# Scratch / debug dumps (repo root and project root)
+arena_output.txt
+build_errors.txt
+build_errors2.txt
+build_errors3.txt
+build_out.txt
+debug_*.txt
+debug_test.rs
+find_closure.py
+fix_lib.py
+fix_tests.py
+old_ast_to_mir.rs
+old_mir_to_ir.rs
+old_type_context.rs
+old_type_props.rs
+temp.rs
+temp_size.*
+test_compile.*
+test_deref.kilo
+test_issue.rs
+test_type_inference.sha
+
+# Older root-level duplicate of docs/compiler/decisions/TECHNICAL_DEBT.md
+TECHNICAL_DEBT.md
+
+# Legacy docs tree at repo root; project docs live in wtd/docs/
+/docs/
+
+/*.txt
+/*.sha
 *.rmeta
 
-# Logs and generated reports
-*.log
-output/
-output_test/
-build_errors.txt
-debug_*.txt
-stdout*.txt
-stderr*.txt
 
-# Local temporary state
-/.shahin_tmp/
-/.temp/
-/.tmp/
-/tmp/
-/tmp_cli/
+# Snapshot hygiene (HFL-01B decision 5): executables never enter history
+*.exe
+
+# Baseline snapshot scope (HFL-01B قرار 5): transients never enter history
+/team3-temp/
 /test-tmp/
-/.temp_*.wtd
-**/.pytest_cache/
-**/__pycache__/
-*.py[cod]
+/.temp/
+__pycache__/
+*.whl
+shaheen-agent.zip
+# Large local agent runtime (171MB): snapshot-excluded pending owner archival decision (SH-015)
+/shaheen-agent/
+# HFL-01B قرار 5 scope: keep .temp/HFL01 audit trail, exclude scratch cargo trees (SH-015, deletion stays owner decision)
+wtd/.temp/*
+!wtd/.temp/HFL01
+/.fingerprint/
+# Scratch caches excluded from history (SH-015; files stay on disk, deletion remains owner decision)
+npmtmp/
+*.mir
+*.mir.*
+wtd/.tmp/*
+!wtd/.tmp/bak/
+.shahin_tmp/pre_suite65_manifest.csv
+.shahin_tmp/suite2/
+.shahin_tmp/corpus.out
+# Vendored tool binaries stay out of history (SH-015)
+/wtd/7z*
+/wtd/7-*
+wtd/og.diff
+.shahin_tmp/b4_loop_gate.log
 
-# Local editor and operating-system files
-.vscode/
-.idea/
-.DS_Store
-Thumbs.db
-# External native toolchains (never commit vendor binaries)
-/w64devkit*/
-/clang+llvm-*/
+# Vendored toolchains / installers: keep on disk, never in history
+/26100.7705.260126-1049.ge_release_svc_prod3_WindowsSDK/
+/*.vsix
+/clang+llvm-18.1.0-x86_64-pc-windows-msvc/
 
-# Local toolchain overrides
-/.shahin-local.ps1
-
-# Per-run local compiler build scratch directories
-.shahin-build-*/
+# Scratch / generated temp (untracked)
+.shahin_tmp/
+wtd/tmp/

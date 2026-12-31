@@ -1,0 +1,148 @@
+{
+  "schema": 1,
+  "slice": "p3-f4-python-cdylib-2026-12-26",
+  "comment": "P3/F4 deferred Python half: Python embedding through a C-ABI shim DLL linked via the existing F1 C-bound extern path. Seven planned mutations; each killed by its named F4 Python control. Ownership across FFI is programmer-managed (F1 sec. 5 boundary); no production code auto-releases foreign pointers.",
+  "mutations": [
+    {
+      "name": "p3f4py-parser-drops-c-symbol",
+      "file": "src/parser.rs",
+      "find": "            } else {\r\n                c_symbol = Some(sym);\r\n                self.next_token();\r\n            }",
+      "replace": "            } else {\r\n                c_symbol = None;\r\n                let _ = sym;\r\n                self.next_token();\r\n            }",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f4_python_cdylib_controls",
+        "p3_f4_python_scalar_roundtrip_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f4_python_scalar_roundtrip_both_routes"
+      ],
+      "note": "Parser consumes the C symbol string but drops it from ExternStatement."
+    },
+    {
+      "name": "p3f4py-legacy-call-name-not-mapped",
+      "file": "src/ast_to_mir.rs",
+      "find": "                .lookup(name)\r\n                .and_then(|sid| self.semantic.c_symbol_for(sid))",
+      "replace": "                .lookup(name)\r\n                .and_then(|sid| self.semantic.c_symbol_for(sid))\r\n                .filter(|_| false)",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f4_python_cdylib_controls",
+        "p3_f4_python_scalar_roundtrip_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f4_python_scalar_roundtrip_both_routes"
+      ],
+      "note": "Legacy call lowering ignores the C-bound symbol map."
+    },
+    {
+      "name": "p3f4py-arena-call-name-not-mapped",
+      "file": "src/arena_to_mir.rs",
+      "find": "                        } else {\r\n                            let runtime_name = if let Some(cs) = semantic.c_symbol_for(*name) {",
+      "replace": "                        } else {\r\n                            let runtime_name = if let Some(cs) = semantic.c_symbol_for(*name).filter(|_| false) {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f4_python_cdylib_controls",
+        "p3_f4_python_scalar_roundtrip_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f4_python_scalar_roundtrip_both_routes"
+      ],
+      "note": "Arena call lowering ignores the C-bound symbol map."
+    },
+    {
+      "name": "p3f4py-no-declare-emitted",
+      "file": "src/mir_to_ir.rs",
+      "find": "            if let Some(cs) = self.type_arena.c_symbol_for(*sym) {\r\n                let c_name = self.type_arena.pool().get(cs).to_string();",
+      "replace": "            if let Some(cs) = self.type_arena.c_symbol_for(*sym).filter(|_| false) {\r\n                let c_name = self.type_arena.pool().get(cs).to_string();",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f4_python_cdylib_controls",
+        "p3_f4_python_scalar_roundtrip_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f4_python_scalar_roundtrip_both_routes"
+      ],
+      "note": "IR generator does not emit declare for C-bound externs."
+    },
+    {
+      "name": "p3f4py-link-libs-dropped",
+      "file": "src/qamar/compile.rs",
+      "find": "    for dir in link_dirs {\r\n        link_cmd.arg(\"-L\").arg(dir);\r\n    }\r\n    for lib in link_libs {",
+      "replace": "    for dir in &link_dirs[..0] {\r\n        link_cmd.arg(\"-L\").arg(dir);\r\n    }\r\n    for lib in &link_libs[..0] {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f4_python_cdylib_controls",
+        "p3_f4_python_scalar_roundtrip_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f4_python_scalar_roundtrip_both_routes",
+        "p3_f4_python_missing_symbol_fails_at_link_both_routes"
+      ],
+      "note": "Compile driver ignores user --link-lib/--link-dir arguments."
+    },
+    {
+      "name": "p3f4py-unsafe-boundary-bypassed-legacy",
+      "file": "src/semantic/mod.rs",
+      "find": "        if self.extern_functions.contains(&func_name) && self.unsafe_depth == 0 {",
+      "replace": "        if self.extern_functions.contains(&func_name) && false {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f4_python_cdylib_controls",
+        "p3_f4_python_unsafe_boundary_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f4_python_unsafe_boundary_both_routes"
+      ],
+      "note": "Legacy semantic analyzer no longer enforces the unsafe boundary for extern calls."
+    },
+    {
+      "name": "p3f4py-unsafe-boundary-bypassed-arena",
+      "file": "src/semantic_arena.rs",
+      "find": "            ArenaTypeKind::UnsafeFunction(params, ret_tid) => {\r\n                if self.unsafe_depth == 0 {\r\n                    self.error(\r\n                        \"Calling an extern function requires an explicit unsafe block\".to_string(),",
+      "replace": "            ArenaTypeKind::UnsafeFunction(params, ret_tid) => {\r\n                if false {\r\n                    self.error(\r\n                        \"Calling an extern function requires an explicit unsafe block\".to_string(),",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "p3_f4_python_cdylib_controls",
+        "p3_f4_python_unsafe_boundary_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "p3_f4_python_unsafe_boundary_both_routes"
+      ],
+      "note": "Arena semantic analyzer no longer enforces the unsafe boundary for extern calls."
+    }
+  ]
+}

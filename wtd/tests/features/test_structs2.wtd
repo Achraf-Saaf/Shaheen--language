@@ -1,0 +1,11 @@
+// Test struct support - access both fields
+هيكل نقطة {
+    س: عدد
+    ص: عدد
+}
+
+دالة الرئيسية() {
+    متغير p = نقطة { س: 10, ص: 20 }
+    اطبع(p.س)  // Should print 10
+    اطبع(p.ص)  // Should print 20
+}

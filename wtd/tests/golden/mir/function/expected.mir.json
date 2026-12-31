@@ -1,0 +1,20 @@
+[
+  {
+    "name": "w_x62cx645x639",
+    "entry": 0,
+    "param_count": 2,
+    "locals": [
+      "0": {"ty": 0},
+      "1": {"ty": 0},
+      "2": {"ty": 0}
+    ],
+    "blocks": [
+      {
+        "id": 0,
+        "instructions": ["Assign(2, binop(Add, copy(0), copy(1)))", "StorageDead(2)"],
+        "terminator": Return(Some(copy(2)))
+      }
+    ],
+    "is_entry": false
+  }
+]

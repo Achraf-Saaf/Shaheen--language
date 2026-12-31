@@ -1,0 +1,26 @@
+{
+  "production_unwrap": 173,
+  "production_expect": 17,
+  "production_panic": 9,
+  "structured_ice": 21,
+  "remaining": 178,
+  "total": 199,
+  "classification": {
+    "Tests": 45,
+    "CLI": 8,
+    "Parser": 23,
+    "Semantic": 67,
+    "MIR": 34,
+    "LLVM": 12,
+    "Invariants": 15,
+    "Arena": 18,
+    "Other": 5
+  },
+  "actions": {
+    "LeaveAsIs": 60,
+    "ReplaceWithError": 8,
+    "ReplaceWithICE": 20,
+    "ReplaceWithDiagnostic": 111
+  },
+  "last_updated": "2026-07-19T00:00:00Z"
+}

@@ -1,0 +1,42 @@
+== b1a_mir\debt002_type_mismatch_sha_A.mir
+   functions: 2
+   fn w_x62ax64ax627x631_x62cx62fx64ax62f: blocks=7 drop_stmts=2 drop_records=2
+   fn w_x631x626x64ax633x64a: blocks=4 drop_stmts=4 drop_records=4
+     w_x62a stmt b5   s04 Drop( Local { local: 0, projection: [], }, 0, )
+     w_x62a stmt b5   s05 Drop( Local { local: 0, projection: [], }, 1, )
+     w_x62a rec b-2     MirDropRecord { id: 0, place: Local { local: 0, projection: [], }, ty: TypeId( 13, ), location: Location { block: 5, statement: 4, }, terminal: false,
+     w_x62a rec b-2     MirDropRecord { id: 1, place: Local { local: 0, projection: [], }, ty: TypeId( 13, ), location: Location { block: 5, statement: 5, }, terminal: false,
+     w_x631 stmt b2   s01 Drop( Local { local: 0, projection: [ Field( 0, ), ], }, 0, )
+     w_x631 stmt b2   s02 Drop( Local { local: 0, projection: [ Field( 1, ), ], }, 1, )
+     w_x631 stmt b2   s03 Drop( Local { local: 0, projection: [ Field( 2, ), ], }, 2, )
+     w_x631 stmt b2   s04 Drop( Local { local: 0, projection: [ Field( 3, ), ], }, 3, )
+     w_x631 rec b-2     MirDropRecord { id: 0, place: Local { local: 0, projection: [ Field( 0, ), ], }, ty: TypeId( 13, ), location: Location { block: 2, statement: 1, }, te
+     w_x631 rec b-2     MirDropRecord { id: 1, place: Local { local: 0, projection: [ Field( 1, ), ], }, ty: TypeId( 13, ), location: Location { block: 2, statement: 2, }, te
+     w_x631 rec b-2     MirDropRecord { id: 2, place: Local { local: 0, projection: [ Field( 2, ), ], }, ty: TypeId( 13, ), location: Location { block: 2, statement: 3, }, te
+     w_x631 rec b-2     MirDropRecord { id: 3, place: Local { local: 0, projection: [ Field( 3, ), ], }, ty: TypeId( 13, ), location: Location { block: 2, statement: 4, }, te
+== b1a_mir\debt002_type_mismatch_sha_B.mir
+   functions: 2
+   fn w_x62ax64ax627x631_x62cx62fx64ax62f: blocks=7 drop_stmts=2 drop_records=2
+   fn w_x631x626x64ax633x64a: blocks=4 drop_stmts=1 drop_records=1
+     w_x62a stmt b5   s04 Drop( Local { local: 0, projection: [], }, 0, )
+     w_x62a stmt b5   s05 Drop( Local { local: 0, projection: [], }, 1, )
+     w_x62a rec b-2     MirDropRecord { id: 0, place: Local { local: 0, projection: [], }, ty: TypeId( 13, ), location: Location { block: 5, statement: 4, }, terminal: false,
+     w_x62a rec b-2     MirDropRecord { id: 1, place: Local { local: 0, projection: [], }, ty: TypeId( 13, ), location: Location { block: 5, statement: 5, }, terminal: false,
+     w_x631 stmt b2   s01 Drop( Local { local: 0, projection: [], }, 0, )
+     w_x631 rec b-2     MirDropRecord { id: 0, place: Local { local: 0, projection: [], }, ty: TypeId( 13, ), location: Location { block: 2, statement: 1, }, terminal: false,
+== location-aligned comparison
+   A drops=12  B drops=6
+   ONLY-IN-A: 8
+     w_x631 b-2     MirDropRecord { id: 0, place: Local { local: 0, projection: [ Field( 0, ), ], }, ty: TypeId( 13, ), location: Location { block: 2, statement: 1, }, terminal: false, fact:
+     w_x631 b-2     MirDropRecord { id: 3, place: Local { local: 0, projection: [ Field( 3, ), ], }, ty: TypeId( 13, ), location: Location { block: 2, statement: 4, }, terminal: false, fact:
+     w_x631 b-2     MirDropRecord { id: 2, place: Local { local: 0, projection: [ Field( 2, ), ], }, ty: TypeId( 13, ), location: Location { block: 2, statement: 3, }, terminal: false, fact:
+     w_x631 b-2     MirDropRecord { id: 1, place: Local { local: 0, projection: [ Field( 1, ), ], }, ty: TypeId( 13, ), location: Location { block: 2, statement: 2, }, terminal: false, fact:
+     w_x631 b2   s01 Drop( Local { local: 0, projection: [ Field( 0, ), ], }, 0, )
+     w_x631 b2   s02 Drop( Local { local: 0, projection: [ Field( 1, ), ], }, 1, )
+     w_x631 b2   s03 Drop( Local { local: 0, projection: [ Field( 2, ), ], }, 2, )
+     w_x631 b2   s04 Drop( Local { local: 0, projection: [ Field( 3, ), ], }, 3, )
+   ONLY-IN-B: 2
+     w_x631 b-2     MirDropRecord { id: 0, place: Local { local: 0, projection: [], }, ty: TypeId( 13, ), location: Location { block: 2, statement: 1, }, terminal: false, fact: None, retired
+     w_x631 b2   s01 Drop( Local { local: 0, projection: [], }, 0, )
+   blocks(A-only)=[]
+   blocks(B-only)=[]

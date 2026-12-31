@@ -1,0 +1,30 @@
+﻿*** DATA -- NOT ACCEPTED AS FULL-PIPELINE EVIDENCE ***
+This file records measured observation only. Per M1-SG-EVIDENCE-INTEGRITY-AMENDMENT.md,
+a successful manifest proves the evidence layer can emit a file, NOT that the fixture
+compiled. --build-fingerprint publishes a 4-anchor manifest for all 118 sources
+including the 88 that never reached the lowering stage.
+Do not cite any figure in this file as a compilation result.
+
+==============================================================================
+M1-SG -- RUN OUTCOME
+==============================================================================
+
+baseline HEAD : 7d0ac19f06b64c7a2d0da6d438fcfb022169f189
+baseline tree : 85ea4dc27eb15c824a8ca1b4329916087672bb1b
+generated      : 2026-10-01 16:02:06
+source         : cargo test --test m1_sg_evidence -- --ignored --nocapture --test-threads=1
+               with M1_SG_FULL=1 (all 118 distinct fixtures)
+
+Verbatim test harness outcome for the M1-SG evidence run.
+
+------------------------------------------------------------------------------
+------------------------------------------------------------------------------
+running 6 tests
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1246.20s
+
+------------------------------------------------------------------------------
+Ignored tests are #[ignore]d by design: this is an evidence run, not a
+per-commit gate, so the 121-suite regression baseline is untouched.
+AC-11 non-regression is proven separately in M1-SG-FULL-REGRESSION.txt.
+
+==============================================================================

@@ -1,0 +1,7 @@
+﻿COMMAND : cargo test --offline --locked --test p1_nc7_named_control -- --nocapture
+EXIT    : 0
+
+NC-7 GATE: REJECTED ÔÇö claimed=ArenaToMir observed=AstToMir
+test nc7_gate_forged_authority_is_rejected ... ok
+test nc7_gate_is_not_satisfied_by_a_merely_invalid_manifest ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.77s

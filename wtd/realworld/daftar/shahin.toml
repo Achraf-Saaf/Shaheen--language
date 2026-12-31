@@ -1,0 +1,8 @@
+[package]
+name = "دفتر"
+version = "0.1.0"
+description = "دفتر حسابات وملاحظات عربي عبر الطرفية"
+
+[shahin]
+edition = "2026"
+binary = { name = "daftar", path = "src/main.sha" }

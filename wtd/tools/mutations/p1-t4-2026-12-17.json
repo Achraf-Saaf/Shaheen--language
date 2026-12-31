@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "slice": "p1-t4-unicode-fold-2026-12-17",
+  "comment": "P1/T4: the single lexer fold point must keep folding letter variants while preserving harakat and folding Arabic-Indic digits. Each mutation re-introduces one missing fold; its named control must fail, and the runner restores src/lexer.rs byte-for-byte with a verified SHA-256.",
+  "mutations": [
+    {
+      "name": "t4-hamza-fold-off",
+      "file": "src/lexer.rs",
+      "find": "            'أ' | 'إ' | 'آ' => 'ا',",
+      "replace": "            'أ' | 'إ' | 'آ' => 'أ',",
+      "occurrences": 1,
+      "cargo": ["test", "--offline", "--test", "arabic_fold_roundtrip", "-j", "2"],
+      "killer_tests": [
+        "fold_hamza_forms_to_plain_alef",
+        "keyword_recognition_happens_after_folding"
+      ],
+      "note": "Hamza forms must collapse to plain alef before the keyword table is consulted; mapping them to a single hamza spelling breaks identifier identity and keyword recognition."
+    },
+    {
+      "name": "t4-taa-marbuta-fold-off",
+      "file": "src/lexer.rs",
+      "find": "            'ة' => 'ه',",
+      "replace": "            'ة' => 'ة',",
+      "occurrences": 1,
+      "cargo": ["test", "--offline", "--test", "arabic_fold_roundtrip", "-j", "2"],
+      "killer_tests": [
+        "fold_taa_marbuta_to_haa",
+        "variant_function_declaration_uses_folded_name",
+        "variant_spelling_is_pipeline_equivalent_to_canonical"
+      ],
+      "note": "Taa marbuta and haa are the same identifier in the fold contract; leaving taa marbuta unfolded splits declaration and reference identities."
+    },
+    {
+      "name": "t4-alef-maqsura-fold-off",
+      "file": "src/lexer.rs",
+      "find": "            'ى' => 'ي',",
+      "replace": "            'ى' => 'ى',",
+      "occurrences": 1,
+      "cargo": ["test", "--offline", "--test", "arabic_fold_roundtrip", "-j", "2"],
+      "killer_tests": [
+        "fold_alef_maqsura_to_yaa"
+      ],
+      "note": "Alef maqsura and yaa are the same identifier in the fold contract; leaving alef maqsura unfolded creates a second symbol identity."
+    }
+  ]
+}

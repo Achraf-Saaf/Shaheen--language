@@ -1,0 +1,127 @@
+{
+  "schema": 1,
+  "slice": "b30-consumption-diag-unification-2026-12-29",
+  "comment": "#30: consumption diagnostic unification. Six planned mutations from docs/compiler/AO-B30-CONSUMPTION-DIAG-UNIFICATION-PREREG-01.md section 3; each is killed by its named control.",
+  "mutations": [
+    {
+      "name": "b30-use-after-move-code-kept-kebab",
+      "file": "src/ownership_context.rs",
+      "find": "            Self::UseAfterMove => \"E30003\",\n            Self::UseAfterPartialMove => \"E-USE-AFTER-PARTIAL-MOVE\",",
+      "replace": "            Self::UseAfterMove => \"E-USE-AFTER-MOVE\",\n            Self::UseAfterPartialMove => \"E-USE-AFTER-PARTIAL-MOVE\",",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b30_consumption_diag_unification_controls",
+        "b30_arena_walk_uam_is_e30003",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "b30_arena_walk_uam_is_e30003"
+      ],
+      "note": "Reverts the canonical use-after-move code to the old kebab string; Arena bullet and JSON regress to E-USE-AFTER-MOVE -> control 2 fails."
+    },
+    {
+      "name": "b30-classify-field-message-not-uam",
+      "file": "src/ownership_context.rs",
+      "find": "            || message.contains(\"نقل داخل جسم حلقة\")\n            || message.contains(\"منقول ولا يمكن استخدامه\")\n        {",
+      "replace": "            || message.contains(\"نقل داخل جسم حلقة\")\n        {",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b30_consumption_diag_unification_controls",
+        "b30_field_use_after_partial_move_is_e30003_on_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "b30_field_use_after_partial_move_is_e30003_on_both_routes"
+      ],
+      "note": "Removes the moved-field trigger; the pass message falls back to Other/E-OWNERSHIP on Arena and JSON -> control 4 fails."
+    },
+    {
+      "name": "b30-classify-loop-message-not-uam",
+      "file": "src/ownership_context.rs",
+      "find": "            || message.contains(\"بعد نقله\")\n            || message.contains(\"نقل داخل جسم حلقة\")\n            || message.contains(\"منقول ولا يمكن استخدامه\")",
+      "replace": "            || message.contains(\"بعد نقله\")\n            || message.contains(\"منقول ولا يمكن استخدامه\")",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b30_consumption_diag_unification_controls",
+        "b30_loop_move_is_e30003_on_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "b30_loop_move_is_e30003_on_both_routes"
+      ],
+      "note": "Removes the loop-body-move trigger; the loop message falls back to Other/E-OWNERSHIP on Arena and JSON -> control 5 fails."
+    },
+    {
+      "name": "b30-classify-widens-whole-struct-boundary",
+      "file": "src/ownership_context.rs",
+      "find": "            || message.contains(\"بعد نقله\")\n            || message.contains(\"نقل داخل جسم حلقة\")",
+      "replace": "            || message.contains(\"بعد نقله\")\n            || message.contains(\"بعد نقل حقل منه\")\n            || message.contains(\"نقل داخل جسم حلقة\")",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b30_consumption_diag_unification_controls",
+        "b30_classifier_expansion_and_negative_boundary",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "b30_classifier_expansion_and_negative_boundary"
+      ],
+      "note": "Over-widens the classifier so the whole-struct-after-partial-move message becomes UseAfterMove/E30003 -> negative boundary control 10 fails."
+    },
+    {
+      "name": "b30-message-key-drifted",
+      "file": "src/ownership_context.rs",
+      "find": "            Self::UseAfterMove => \"use-after-move\",",
+      "replace": "            Self::UseAfterMove => \"e-use-after-move\",",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b30_consumption_diag_unification_controls",
+        "b30_identity_table_codes_and_message_keys",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "b30_identity_table_codes_and_message_keys"
+      ],
+      "note": "Drifts the frozen message_key; the identity table control asserts the exact code/message_key pairs -> control 9 fails."
+    },
+    {
+      "name": "b30-display-invents-wording-for-field-and-loop",
+      "file": "src/ownership_context.rs",
+      "find": "        let Some(var) = extract_ownership_variable(&self.message, sym_strs) else {\n            // Keep the engine's own wording rather than inventing a name.\n            return self.message.clone();\n        };",
+      "replace": "        let Some(var) = extract_ownership_variable(&self.message, sym_strs) else {\n            // Keep the engine's own wording rather than inventing a name.\n            return \"لا يمكن استخدام المتغير «؟» بعد نقله (استخدام بعد النقل).\".to_string();\n        };",
+      "occurrences": 1,
+      "cargo": [
+        "test",
+        "--offline",
+        "--test",
+        "b30_consumption_diag_unification_controls",
+        "b30_field_use_after_partial_move_is_e30003_on_both_routes",
+        "-j",
+        "2"
+      ],
+      "killer_tests": [
+        "b30_field_use_after_partial_move_is_e30003_on_both_routes"
+      ],
+      "note": "The extraction-failure fallback invents generic wording instead of preserving the pass's message -> control 4 fails (raw field message lost)."
+    }
+  ]
+}

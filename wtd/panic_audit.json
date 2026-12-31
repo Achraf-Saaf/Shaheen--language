@@ -1,0 +1,2771 @@
+{
+  "total_unwrap": 233,
+  "total_expect": 20,
+  "total_panic": 51,
+  "total_unreachable": 3,
+  "classifications": [
+    {
+      "file": "src\\advanced_ownership.rs",
+      "line": 923,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\advanced_ownership.rs",
+      "line": 942,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\advanced_ownership.rs",
+      "line": 976,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\arena_to_mir.rs",
+      "line": 876,
+      "kind": "unwrap",
+      "code": "let b = mir.blocks.get_mut(block).unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .expect() with block index context"
+    },
+    {
+      "file": "src\\arena_to_mir.rs",
+      "line": 882,
+      "kind": "unwrap",
+      "code": "let b = mir.blocks.get_mut(block).unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .expect() with block index context"
+    },
+    {
+      "file": "src\\arena_to_mir.rs",
+      "line": 910,
+      "kind": "unwrap",
+      "code": "let b = mir.blocks.get_mut(block).unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .expect() with block index context"
+    },
+    {
+      "file": "src\\arena_to_mir.rs",
+      "line": 915,
+      "kind": "unwrap",
+      "code": "let b = mir.blocks.get_mut(block).unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .expect() with block index context"
+    },
+    {
+      "file": "src\\arena_to_mir.rs",
+      "line": 934,
+      "kind": "unwrap",
+      "code": "let b = mir.blocks.get_mut(cond_block).unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .expect() with block index context"
+    },
+    {
+      "file": "src\\arena_to_mir.rs",
+      "line": 958,
+      "kind": "unwrap",
+      "code": "let b = mir.blocks.get_mut(inc_block).unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .expect() with block index context"
+    },
+    {
+      "file": "src\\arena_to_mir.rs",
+      "line": 965,
+      "kind": "unwrap",
+      "code": "let b = mir.blocks.get_mut(inc_block).unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .expect() with block index context"
+    },
+    {
+      "file": "src\\arena_to_mir.rs",
+      "line": 970,
+      "kind": "unwrap",
+      "code": "let b = mir.blocks.get_mut(inc_block).unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .expect() with block index context"
+    },
+    {
+      "file": "src\\arena_to_mir.rs",
+      "line": 1046,
+      "kind": "unwrap",
+      "code": "let b = mir.blocks.get_mut(block).unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .expect() with block index context"
+    },
+    {
+      "file": "src\\arena_to_mir.rs",
+      "line": 1051,
+      "kind": "unwrap",
+      "code": "let b = mir.blocks.get_mut(block).unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .expect() with block index context"
+    },
+    {
+      "file": "src\\arena_to_mir.rs",
+      "line": 1155,
+      "kind": "unwrap",
+      "code": "let b = mir.blocks.get_mut(block).unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .expect() with block index context"
+    },
+    {
+      "file": "src\\arena_to_mir.rs",
+      "line": 1170,
+      "kind": "unwrap",
+      "code": "let b = mir.blocks.get_mut(block).unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .expect() with block index context"
+    },
+    {
+      "file": "src\\arena_to_mir.rs",
+      "line": 1181,
+      "kind": "unwrap",
+      "code": "let b = mir.blocks.get_mut(block).unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .expect() with block index context"
+    },
+    {
+      "file": "src\\arena_to_mir.rs",
+      "line": 1196,
+      "kind": "unwrap",
+      "code": "let b = mir.blocks.get_mut(block).unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .expect() with block index context"
+    },
+    {
+      "file": "src\\arena_to_mir.rs",
+      "line": 1526,
+      "kind": "unwrap",
+      "code": "let b = mir.blocks.get_mut(cur).unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .expect() with block index context"
+    },
+    {
+      "file": "src\\arena_to_mir.rs",
+      "line": 1535,
+      "kind": "unwrap",
+      "code": "let b = mir.blocks.get_mut(cur).unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .expect() with block index context"
+    },
+    {
+      "file": "src\\arena_to_mir.rs",
+      "line": 1545,
+      "kind": "unwrap",
+      "code": "let b = mir.blocks.get_mut(cur).unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .expect() with block index context"
+    },
+    {
+      "file": "src\\arena_to_mir.rs",
+      "line": 1559,
+      "kind": "unwrap",
+      "code": "let b = mir.blocks.get_mut(block).unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .expect() with block index context"
+    },
+    {
+      "file": "src\\arena_to_mir.rs",
+      "line": 1570,
+      "kind": "unwrap",
+      "code": "let b = mir.blocks.get_mut(cur).unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .expect() with block index context"
+    },
+    {
+      "file": "src\\arena_to_mir.rs",
+      "line": 1630,
+      "kind": "unwrap",
+      "code": "let b = mir.blocks.get_mut(block).unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .expect() with block index context"
+    },
+    {
+      "file": "src\\arena_to_mir.rs",
+      "line": 1641,
+      "kind": "unwrap",
+      "code": "let b = mir.blocks.get_mut(cur).unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .expect() with block index context"
+    },
+    {
+      "file": "src\\arena_to_mir.rs",
+      "line": 1880,
+      "kind": "unwrap",
+      "code": "let struct_tid = struct_tid.unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ast_to_mir.rs",
+      "line": 2051,
+      "kind": "unwrap",
+      "code": "value.as_any().downcast_ref::<StructLiteral>().unwrap(),",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ast_to_mir.rs",
+      "line": 2391,
+      "kind": "unwrap",
+      "code": "let args_start = ret_type_name.find('<').unwrap() + 1;",
+      "category": "Unwrap",
+      "classification": "Parser invariant",
+      "suggested_fix": "Expected delimiter should exist — use expect() with context"
+    },
+    {
+      "file": "src\\ast_to_mir.rs",
+      "line": 2392,
+      "kind": "unwrap",
+      "code": "let args_end = ret_type_name.rfind('>').unwrap();",
+      "category": "Unwrap",
+      "classification": "Parser invariant",
+      "suggested_fix": "Expected delimiter should exist — use expect() with context"
+    },
+    {
+      "file": "src\\ast_to_mir.rs",
+      "line": 4878,
+      "kind": "unwrap",
+      "code": "let src_id = src_local_id.unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ast_to_mir.rs",
+      "line": 5373,
+      "kind": "unwrap",
+      "code": "let args_start = ret_type_name.find('<').unwrap() + 1;",
+      "category": "Unwrap",
+      "classification": "Parser invariant",
+      "suggested_fix": "Expected delimiter should exist — use expect() with context"
+    },
+    {
+      "file": "src\\ast_to_mir.rs",
+      "line": 5374,
+      "kind": "unwrap",
+      "code": "let args_end = ret_type_name.rfind('>').unwrap();",
+      "category": "Unwrap",
+      "classification": "Parser invariant",
+      "suggested_fix": "Expected delimiter should exist — use expect() with context"
+    },
+    {
+      "file": "src\\ast_to_mir.rs",
+      "line": 5424,
+      "kind": "unwrap",
+      "code": "let args_start = ret_type_name.find('<').unwrap() + 1;",
+      "category": "Unwrap",
+      "classification": "Parser invariant",
+      "suggested_fix": "Expected delimiter should exist — use expect() with context"
+    },
+    {
+      "file": "src\\ast_to_mir.rs",
+      "line": 5425,
+      "kind": "unwrap",
+      "code": "let args_end = ret_type_name.rfind('>').unwrap();",
+      "category": "Unwrap",
+      "classification": "Parser invariant",
+      "suggested_fix": "Expected delimiter should exist — use expect() with context"
+    },
+    {
+      "file": "src\\bin\\check_ast_to_mir_chars.rs",
+      "line": 2,
+      "kind": "unwrap",
+      "code": "let content = std::fs::read_to_string(\"src/ast_to_mir.rs\").unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\bin\\check_sha_chars.rs",
+      "line": 2,
+      "kind": "unwrap",
+      "code": "let content = std::fs::read_to_string(\"compiler/combined.sha\").unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\certification.rs",
+      "line": 926,
+      "kind": "unwrap",
+      "code": "self.reports.last().unwrap()",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\compiler_session.rs",
+      "line": 259,
+      "kind": "unwrap",
+      "code": "let file = sm.get_file(id).unwrap();",
+      "category": "Unwrap",
+      "classification": "Parser invariant",
+      "suggested_fix": "File ID should exist — use expect() describing the file"
+    },
+    {
+      "file": "src\\convert.rs",
+      "line": 30,
+      "kind": "unwrap",
+      "code": "let value = convert_expr(s.value.as_ref().unwrap().as_ref(), arena, pool, spans);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\convert.rs",
+      "line": 33,
+      "kind": "unwrap",
+      "code": "let expression = convert_expr(s.expression.as_ref().unwrap().as_ref(), arena, pool, spans);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\convert.rs",
+      "line": 156,
+      "kind": "panic!",
+      "code": "panic!(\"Unknown statement type in converter\");",
+      "category": "Panic",
+      "classification": "ICE",
+      "suggested_fix": "This is an Internal Compiler Error — add ICE handler with bug report message"
+    },
+    {
+      "file": "src\\convert.rs",
+      "line": 329,
+      "kind": "panic!",
+      "code": "panic!(\"Unknown expression type in converter\");",
+      "category": "Panic",
+      "classification": "ICE",
+      "suggested_fix": "This is an Internal Compiler Error — add ICE handler with bug report message"
+    },
+    {
+      "file": "src\\convert.rs",
+      "line": 366,
+      "kind": "panic!",
+      "code": "} else { panic!(\"Expected NumberLiteral\"); }",
+      "category": "Panic",
+      "classification": "Parser invariant",
+      "suggested_fix": "Convert to formatted ICE with compiler version and stage"
+    },
+    {
+      "file": "src\\convert.rs",
+      "line": 367,
+      "kind": "panic!",
+      "code": "} else { panic!(\"Expected LetStatement\"); }",
+      "category": "Panic",
+      "classification": "Parser invariant",
+      "suggested_fix": "Convert to formatted ICE with compiler version and stage"
+    },
+    {
+      "file": "src\\convert.rs",
+      "line": 368,
+      "kind": "panic!",
+      "code": "} else { panic!(\"Expected Program\"); }",
+      "category": "Panic",
+      "classification": "Parser invariant",
+      "suggested_fix": "Convert to formatted ICE with compiler version and stage"
+    },
+    {
+      "file": "src\\convert.rs",
+      "line": 385,
+      "kind": "unwrap",
+      "code": "let val = arena.get(value.unwrap());",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\convert.rs",
+      "line": 388,
+      "kind": "panic!",
+      "code": "} else { panic!(\"Expected NumberLiteral\"); }",
+      "category": "Panic",
+      "classification": "Parser invariant",
+      "suggested_fix": "Convert to formatted ICE with compiler version and stage"
+    },
+    {
+      "file": "src\\convert.rs",
+      "line": 389,
+      "kind": "panic!",
+      "code": "} else { panic!(\"Expected ReturnStatement\"); }",
+      "category": "Panic",
+      "classification": "Parser invariant",
+      "suggested_fix": "Convert to formatted ICE with compiler version and stage"
+    },
+    {
+      "file": "src\\convert.rs",
+      "line": 390,
+      "kind": "panic!",
+      "code": "} else { panic!(\"Expected BlockStatement\"); }",
+      "category": "Panic",
+      "classification": "Parser invariant",
+      "suggested_fix": "Convert to formatted ICE with compiler version and stage"
+    },
+    {
+      "file": "src\\convert.rs",
+      "line": 391,
+      "kind": "panic!",
+      "code": "} else { panic!(\"Expected FunctionDeclaration\"); }",
+      "category": "Panic",
+      "classification": "Parser invariant",
+      "suggested_fix": "Convert to formatted ICE with compiler version and stage"
+    },
+    {
+      "file": "src\\convert.rs",
+      "line": 392,
+      "kind": "panic!",
+      "code": "} else { panic!(\"Expected Program\"); }",
+      "category": "Panic",
+      "classification": "Parser invariant",
+      "suggested_fix": "Convert to formatted ICE with compiler version and stage"
+    },
+    {
+      "file": "src\\convert.rs",
+      "line": 407,
+      "kind": "panic!",
+      "code": "if let Node::NumberLiteral { value: lv, .. } = l { assert_eq!(*lv, 1); } else { panic!(); }",
+      "category": "Panic",
+      "classification": "Needs review",
+      "suggested_fix": "Review panic context — convert to ICE with formatted message if in compiler pipeline"
+    },
+    {
+      "file": "src\\convert.rs",
+      "line": 408,
+      "kind": "panic!",
+      "code": "if let Node::NumberLiteral { value: rv, .. } = r { assert_eq!(*rv, 2); } else { panic!(); }",
+      "category": "Panic",
+      "classification": "Needs review",
+      "suggested_fix": "Review panic context — convert to ICE with formatted message if in compiler pipeline"
+    },
+    {
+      "file": "src\\convert.rs",
+      "line": 409,
+      "kind": "panic!",
+      "code": "} else { panic!(\"Expected InfixExpression\"); }",
+      "category": "Panic",
+      "classification": "Parser invariant",
+      "suggested_fix": "Convert to formatted ICE with compiler version and stage"
+    },
+    {
+      "file": "src\\convert.rs",
+      "line": 410,
+      "kind": "panic!",
+      "code": "} else { panic!(\"Expected LetStatement\"); }",
+      "category": "Panic",
+      "classification": "Parser invariant",
+      "suggested_fix": "Convert to formatted ICE with compiler version and stage"
+    },
+    {
+      "file": "src\\convert.rs",
+      "line": 411,
+      "kind": "panic!",
+      "code": "} else { panic!(\"Expected Program\"); }",
+      "category": "Panic",
+      "classification": "Parser invariant",
+      "suggested_fix": "Convert to formatted ICE with compiler version and stage"
+    },
+    {
+      "file": "src\\convert.rs",
+      "line": 422,
+      "kind": "panic!",
+      "code": "} else { panic!(\"Expected EnumDeclaration\"); }",
+      "category": "Panic",
+      "classification": "Parser invariant",
+      "suggested_fix": "Convert to formatted ICE with compiler version and stage"
+    },
+    {
+      "file": "src\\convert.rs",
+      "line": 423,
+      "kind": "panic!",
+      "code": "} else { panic!(\"Expected Program\"); }",
+      "category": "Panic",
+      "classification": "Parser invariant",
+      "suggested_fix": "Convert to formatted ICE with compiler version and stage"
+    },
+    {
+      "file": "src\\convert.rs",
+      "line": 433,
+      "kind": "panic!",
+      "code": "} else { panic!(\"Expected Program\"); }",
+      "category": "Panic",
+      "classification": "Parser invariant",
+      "suggested_fix": "Convert to formatted ICE with compiler version and stage"
+    },
+    {
+      "file": "src\\convert.rs",
+      "line": 448,
+      "kind": "panic!",
+      "code": "} else { panic!(\"Expected NumberLiteral\"); }",
+      "category": "Panic",
+      "classification": "Parser invariant",
+      "suggested_fix": "Convert to formatted ICE with compiler version and stage"
+    },
+    {
+      "file": "src\\convert.rs",
+      "line": 449,
+      "kind": "panic!",
+      "code": "} else { panic!(\"Expected LetStatement\"); }",
+      "category": "Panic",
+      "classification": "Parser invariant",
+      "suggested_fix": "Convert to formatted ICE with compiler version and stage"
+    },
+    {
+      "file": "src\\convert.rs",
+      "line": 450,
+      "kind": "panic!",
+      "code": "} else { panic!(\"Expected Program\"); }",
+      "category": "Panic",
+      "classification": "Parser invariant",
+      "suggested_fix": "Convert to formatted ICE with compiler version and stage"
+    },
+    {
+      "file": "src\\convert.rs",
+      "line": 458,
+      "kind": "unwrap",
+      "code": "let mut files: Vec<_> = fs::read_dir(&test_dir).unwrap()",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\convert.rs",
+      "line": 469,
+      "kind": "unwrap",
+      "code": "let source = fs::read_to_string(&path).unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\convert.rs",
+      "line": 476,
+      "kind": "unwrap",
+      "code": "eprintln!(\"SKIP {} (parser errors)\", path.file_name().unwrap().to_string_lossy());",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\convert.rs",
+      "line": 495,
+      "kind": "unwrap",
+      "code": "eprintln!(\"FAIL {} (converter panicked)\", path.file_name().unwrap().to_string_lossy());",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\def_use.rs",
+      "line": 545,
+      "kind": "unwrap",
+      "code": "assert_eq!(last.unwrap().1, 2); // statement index 2",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\diagnostic_collector.rs",
+      "line": 34,
+      "kind": "unwrap",
+      "code": "let mut file_sources = self.file_sources.lock().unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .lock().expect(\"lock poisoned: ...\") with context"
+    },
+    {
+      "file": "src\\diagnostic_collector.rs",
+      "line": 35,
+      "kind": "unwrap",
+      "code": "let mut file_names = self.file_names.lock().unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .lock().expect(\"lock poisoned: ...\") with context"
+    },
+    {
+      "file": "src\\diagnostic_collector.rs",
+      "line": 36,
+      "kind": "unwrap",
+      "code": "let mut next_file_id = self.next_file_id.lock().unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .lock().expect(\"lock poisoned: ...\") with context"
+    },
+    {
+      "file": "src\\diagnostic_collector.rs",
+      "line": 125,
+      "kind": "unwrap",
+      "code": "let file_sources = self.file_sources.lock().unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .lock().expect(\"lock poisoned: ...\") with context"
+    },
+    {
+      "file": "src\\diagnostic_collector.rs",
+      "line": 131,
+      "kind": "unwrap",
+      "code": "let file_names = self.file_names.lock().unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .lock().expect(\"lock poisoned: ...\") with context"
+    },
+    {
+      "file": "src\\diagnostic_collector.rs",
+      "line": 137,
+      "kind": "unwrap",
+      "code": "let file_names = self.file_names.lock().unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .lock().expect(\"lock poisoned: ...\") with context"
+    },
+    {
+      "file": "src\\effect\\callgraph.rs",
+      "line": 117,
+      "kind": "unwrap",
+      "code": "let main_node = graph.get(\"main\").unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\effect\\callgraph.rs",
+      "line": 121,
+      "kind": "unwrap",
+      "code": "let foo_node = graph.get(\"foo\").unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\effect_system.rs",
+      "line": 106,
+      "kind": "unwrap",
+      "code": "assert_eq!(reg.get(name).unwrap().effect, Effect::Pure);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\effect_system.rs",
+      "line": 108,
+      "kind": "unwrap",
+      "code": "assert_eq!(reg.get(name).unwrap().effect, Effect::IO);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\fuzzer.rs",
+      "line": 357,
+      "kind": "unwrap",
+      "code": "std::io::Write::flush(&mut std::io::stdout()).unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\health_dashboard.rs",
+      "line": 100,
+      "kind": "panic!",
+      "code": "<div class=\"card\"><h3>panic!()</h3><div class=\"value fail\">{tp}</div></div>",
+      "category": "Panic",
+      "classification": "Needs review",
+      "suggested_fix": "Review panic context — convert to ICE with formatted message if in compiler pipeline"
+    },
+    {
+      "file": "src\\incremental.rs",
+      "line": 42,
+      "kind": "unwrap",
+      "code": ".unwrap()",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\incremental.rs",
+      "line": 369,
+      "kind": "unwrap",
+      "code": ".unwrap()",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\incremental.rs",
+      "line": 471,
+      "kind": "unwrap",
+      "code": "fs::write(&temp_file, \"test content\").unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\incremental.rs",
+      "line": 472,
+      "kind": "unwrap",
+      "code": "let hash = FileHash::compute(&temp_file).unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\incremental.rs",
+      "line": 474,
+      "kind": "unwrap",
+      "code": "fs::remove_file(&temp_file).unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\lexer.rs",
+      "line": 563,
+      "kind": "unwrap",
+      "code": "result.push(char::from_u32((Self::arabic_digit_to_value(c) as u32) + 0x30).unwrap());",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\lexer_audit.rs",
+      "line": 21,
+      "kind": "panic!",
+      "code": "_ => panic!(\"Expected identifier, got: {:?}\", tok),",
+      "category": "Panic",
+      "classification": "Parser invariant",
+      "suggested_fix": "Convert to formatted ICE with compiler version and stage"
+    },
+    {
+      "file": "src\\lexer_audit.rs",
+      "line": 32,
+      "kind": "panic!",
+      "code": "_ => panic!(\"Expected identifier, got: {:?}\", tok),",
+      "category": "Panic",
+      "classification": "Parser invariant",
+      "suggested_fix": "Convert to formatted ICE with compiler version and stage"
+    },
+    {
+      "file": "src\\lexer_audit.rs",
+      "line": 43,
+      "kind": "panic!",
+      "code": "_ => panic!(\"Expected identifier, got: {:?}\", tok),",
+      "category": "Panic",
+      "classification": "Parser invariant",
+      "suggested_fix": "Convert to formatted ICE with compiler version and stage"
+    },
+    {
+      "file": "src\\lexer_audit.rs",
+      "line": 54,
+      "kind": "panic!",
+      "code": "_ => panic!(\"Expected identifier, got: {:?}\", tok),",
+      "category": "Panic",
+      "classification": "Parser invariant",
+      "suggested_fix": "Convert to formatted ICE with compiler version and stage"
+    },
+    {
+      "file": "src\\lexer_audit.rs",
+      "line": 65,
+      "kind": "panic!",
+      "code": "_ => panic!(\"Expected identifier, got: {:?}\", tok),",
+      "category": "Panic",
+      "classification": "Parser invariant",
+      "suggested_fix": "Convert to formatted ICE with compiler version and stage"
+    },
+    {
+      "file": "src\\lexer_audit.rs",
+      "line": 80,
+      "kind": "panic!",
+      "code": "_ => panic!(\"Expected identifier, got: {:?}\", tok),",
+      "category": "Panic",
+      "classification": "Parser invariant",
+      "suggested_fix": "Convert to formatted ICE with compiler version and stage"
+    },
+    {
+      "file": "src\\lexer_audit.rs",
+      "line": 91,
+      "kind": "panic!",
+      "code": "_ => panic!(\"Expected string literal, got: {:?}\", tok),",
+      "category": "Panic",
+      "classification": "Parser invariant",
+      "suggested_fix": "Convert to formatted ICE with compiler version and stage"
+    },
+    {
+      "file": "src\\lexer_audit.rs",
+      "line": 102,
+      "kind": "panic!",
+      "code": "_ => panic!(\"Expected string literal, got: {:?}\", tok),",
+      "category": "Panic",
+      "classification": "Parser invariant",
+      "suggested_fix": "Convert to formatted ICE with compiler version and stage"
+    },
+    {
+      "file": "src\\lexer_audit.rs",
+      "line": 466,
+      "kind": "panic!",
+      "code": "panic!(\"Arabic character '{}' should be recognized as identifier or keyword, got: {:?}\", ch, tok);",
+      "category": "Panic",
+      "classification": "Needs review",
+      "suggested_fix": "Review panic context — convert to ICE with formatted message if in compiler pipeline"
+    },
+    {
+      "file": "src\\lexer_audit.rs",
+      "line": 512,
+      "kind": "panic!",
+      "code": "panic!(\"Identifier '{}' should be recognized, got: {:?}\", identifier, tok);",
+      "category": "Panic",
+      "classification": "Needs review",
+      "suggested_fix": "Review panic context — convert to ICE with formatted message if in compiler pipeline"
+    },
+    {
+      "file": "src\\lexer_audit.rs",
+      "line": 597,
+      "kind": "panic!",
+      "code": "panic!(\"Mixed identifier '{}' should be recognized, got: {:?}\", identifier, tok);",
+      "category": "Panic",
+      "classification": "Needs review",
+      "suggested_fix": "Review panic context — convert to ICE with formatted message if in compiler pipeline"
+    },
+    {
+      "file": "src\\lexer_audit.rs",
+      "line": 618,
+      "kind": "panic!",
+      "code": "panic!(\"Identifier with numbers '{}' should be recognized, got: {:?}\", identifier, tok);",
+      "category": "Panic",
+      "classification": "Needs review",
+      "suggested_fix": "Review panic context — convert to ICE with formatted message if in compiler pipeline"
+    },
+    {
+      "file": "src\\lexer_audit.rs",
+      "line": 639,
+      "kind": "panic!",
+      "code": "panic!(\"Identifier with underscores '{}' should be recognized, got: {:?}\", identifier, tok);",
+      "category": "Panic",
+      "classification": "Needs review",
+      "suggested_fix": "Review panic context — convert to ICE with formatted message if in compiler pipeline"
+    },
+    {
+      "file": "src\\lexer_audit.rs",
+      "line": 667,
+      "kind": "panic!",
+      "code": "panic!(\"Integer literal '{}' should be recognized, got: {:?}\", input, tok);",
+      "category": "Panic",
+      "classification": "Needs review",
+      "suggested_fix": "Review panic context — convert to ICE with formatted message if in compiler pipeline"
+    },
+    {
+      "file": "src\\lexer_audit.rs",
+      "line": 687,
+      "kind": "panic!",
+      "code": "panic!(\"Float literal '{}' should be recognized, got: {:?}\", input, tok);",
+      "category": "Panic",
+      "classification": "Needs review",
+      "suggested_fix": "Review panic context — convert to ICE with formatted message if in compiler pipeline"
+    },
+    {
+      "file": "src\\lexer_audit.rs",
+      "line": 792,
+      "kind": "panic!",
+      "code": "panic!(\"String literal '{}' should be recognized, got: {:?}\", input, tok);",
+      "category": "Panic",
+      "classification": "Needs review",
+      "suggested_fix": "Review panic context — convert to ICE with formatted message if in compiler pipeline"
+    },
+    {
+      "file": "src\\lexer_audit.rs",
+      "line": 831,
+      "kind": "panic!",
+      "code": "panic!(\"Unicode string '{}' should be recognized, got: {:?}\", input, tok);",
+      "category": "Panic",
+      "classification": "Needs review",
+      "suggested_fix": "Review panic context — convert to ICE with formatted message if in compiler pipeline"
+    },
+    {
+      "file": "src\\lib.rs",
+      "line": 857,
+      "kind": "expect",
+      "code": "}).expect(\"نقل غلاق غلاق closure\");",
+      "category": "Expect",
+      "classification": "Needs review",
+      "suggested_fix": "Review expect() message and ensure it carries sufficient context"
+    },
+    {
+      "file": "src\\lsp_server.rs",
+      "line": 34,
+      "kind": "unwrap",
+      "code": "*self.client_capabilities.lock().unwrap() = Some(params.capabilities.clone());",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .lock().expect(\"lock poisoned: ...\") with context"
+    },
+    {
+      "file": "src\\lsp_server.rs",
+      "line": 105,
+      "kind": "unwrap",
+      "code": "self.documents.lock().unwrap().insert(uri.clone(), text.clone());",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .lock().expect(\"lock poisoned: ...\") with context"
+    },
+    {
+      "file": "src\\lsp_server.rs",
+      "line": 116,
+      "kind": "unwrap",
+      "code": "self.documents.lock().unwrap().insert(uri.clone(), change.text.clone());",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .lock().expect(\"lock poisoned: ...\") with context"
+    },
+    {
+      "file": "src\\lsp_server.rs",
+      "line": 126,
+      "kind": "unwrap",
+      "code": "self.documents.lock().unwrap().remove(&uri);",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .lock().expect(\"lock poisoned: ...\") with context"
+    },
+    {
+      "file": "src\\lsp_server.rs",
+      "line": 127,
+      "kind": "unwrap",
+      "code": "self.diagnostics.lock().unwrap().remove(&uri);",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .lock().expect(\"lock poisoned: ...\") with context"
+    },
+    {
+      "file": "src\\lsp_server.rs",
+      "line": 139,
+      "kind": "unwrap",
+      "code": "let text = self.documents.lock().unwrap().get(&uri).cloned();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .lock().expect(\"lock poisoned: ...\") with context"
+    },
+    {
+      "file": "src\\lsp_server.rs",
+      "line": 155,
+      "kind": "unwrap",
+      "code": "let text = self.documents.lock().unwrap().get(&uri).cloned();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .lock().expect(\"lock poisoned: ...\") with context"
+    },
+    {
+      "file": "src\\lsp_server.rs",
+      "line": 183,
+      "kind": "unwrap",
+      "code": "let text = self.documents.lock().unwrap().get(&uri).cloned();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .lock().expect(\"lock poisoned: ...\") with context"
+    },
+    {
+      "file": "src\\lsp_server.rs",
+      "line": 202,
+      "kind": "unwrap",
+      "code": "let text = self.documents.lock().unwrap().get(&uri).cloned();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .lock().expect(\"lock poisoned: ...\") with context"
+    },
+    {
+      "file": "src\\lsp_server.rs",
+      "line": 224,
+      "kind": "unwrap",
+      "code": "let diagnostics = self.diagnostics.lock().unwrap().get(&uri).cloned();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .lock().expect(\"lock poisoned: ...\") with context"
+    },
+    {
+      "file": "src\\lsp_server.rs",
+      "line": 253,
+      "kind": "unwrap",
+      "code": "let text = self.documents.lock().unwrap().get(&uri).cloned();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .lock().expect(\"lock poisoned: ...\") with context"
+    },
+    {
+      "file": "src\\lsp_server.rs",
+      "line": 268,
+      "kind": "unwrap",
+      "code": "let text = self.documents.lock().unwrap().get(&uri).cloned();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .lock().expect(\"lock poisoned: ...\") with context"
+    },
+    {
+      "file": "src\\lsp_server.rs",
+      "line": 272,
+      "kind": "unwrap",
+      "code": "self.diagnostics.lock().unwrap().insert(uri.clone(), diagnostics.clone());",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .lock().expect(\"lock poisoned: ...\") with context"
+    },
+    {
+      "file": "src\\lsp_server.rs",
+      "line": 794,
+      "kind": "unwrap",
+      "code": "assert_eq!(server.documents.lock().unwrap().len(), 0);",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .lock().expect(\"lock poisoned: ...\") with context"
+    },
+    {
+      "file": "src\\main.rs",
+      "line": 472,
+      "kind": "unwrap",
+      "code": "renderer.render().unwrap();",
+      "category": "Unwrap",
+      "classification": "CLI only",
+      "suggested_fix": "Replace with proper error message to user"
+    },
+    {
+      "file": "src\\main.rs",
+      "line": 784,
+      "kind": "unwrap",
+      "code": "renderer.render().unwrap();",
+      "category": "Unwrap",
+      "classification": "CLI only",
+      "suggested_fix": "Replace with proper error message to user"
+    },
+    {
+      "file": "src\\main.rs",
+      "line": 822,
+      "kind": "unwrap",
+      "code": "renderer.render().unwrap();",
+      "category": "Unwrap",
+      "classification": "CLI only",
+      "suggested_fix": "Replace with proper error message to user"
+    },
+    {
+      "file": "src\\mir.rs",
+      "line": 1198,
+      "kind": "unwrap",
+      "code": "let root = move_data.get_path(root_id).unwrap();",
+      "category": "Unwrap",
+      "classification": "Semantic invariant",
+      "suggested_fix": "Place path must exist — use expect() describing the place"
+    },
+    {
+      "file": "src\\mir.rs",
+      "line": 1201,
+      "kind": "unwrap",
+      "code": "let field = move_data.get_path(field_id).unwrap();",
+      "category": "Unwrap",
+      "classification": "Semantic invariant",
+      "suggested_fix": "Place path must exist — use expect() describing the place"
+    },
+    {
+      "file": "src\\mir.rs",
+      "line": 1211,
+      "kind": "unwrap",
+      "code": "let path = move_data.get_path(path_id).unwrap();",
+      "category": "Unwrap",
+      "classification": "Semantic invariant",
+      "suggested_fix": "Place path must exist — use expect() describing the place"
+    },
+    {
+      "file": "src\\mir.rs",
+      "line": 1216,
+      "kind": "unwrap",
+      "code": "let path = move_data.get_path(path_id).unwrap();",
+      "category": "Unwrap",
+      "classification": "Semantic invariant",
+      "suggested_fix": "Place path must exist — use expect() describing the place"
+    },
+    {
+      "file": "src\\mir.rs",
+      "line": 1228,
+      "kind": "unwrap",
+      "code": "let path = move_data.get_path(path_id).unwrap();",
+      "category": "Unwrap",
+      "classification": "Semantic invariant",
+      "suggested_fix": "Place path must exist — use expect() describing the place"
+    },
+    {
+      "file": "src\\mir_canonicalize.rs",
+      "line": 125,
+      "kind": "unwrap",
+      "code": "let target_idx = mir.blocks.iter().position(|b| b.id == *target_id).unwrap();",
+      "category": "Unwrap",
+      "classification": "Parser invariant",
+      "suggested_fix": "File ID should exist — use expect() describing the file"
+    },
+    {
+      "file": "src\\mir_canonicalize.rs",
+      "line": 129,
+      "kind": "unwrap",
+      "code": "let pred_idx = mir.blocks.iter().position(|b| b.id == *pred_id).unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\mir_cfg.rs",
+      "line": 158,
+      "kind": "unwrap",
+      "code": "new_idom = Some(Self::intersect(p, new_idom.unwrap(), &idom));",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\move_tracking.rs",
+      "line": 629,
+      "kind": "unwrap",
+      "code": "let path = data.find_path(&Place::local_only(0)).unwrap();",
+      "category": "Unwrap",
+      "classification": "Semantic invariant",
+      "suggested_fix": "Place path must exist — use expect() describing the place"
+    },
+    {
+      "file": "src\\move_tracking.rs",
+      "line": 667,
+      "kind": "unwrap",
+      "code": "let struct_path = data.find_path(&Place::local_only(0)).unwrap();",
+      "category": "Unwrap",
+      "classification": "Semantic invariant",
+      "suggested_fix": "Place path must exist — use expect() describing the place"
+    },
+    {
+      "file": "src\\move_tracking.rs",
+      "line": 705,
+      "kind": "unwrap",
+      "code": "let moved_path = data.find_path(&Place::local_only(0)).unwrap();",
+      "category": "Unwrap",
+      "classification": "Semantic invariant",
+      "suggested_fix": "Place path must exist — use expect() describing the place"
+    },
+    {
+      "file": "src\\move_tracking.rs",
+      "line": 729,
+      "kind": "unwrap",
+      "code": "let field_path = data.get_path(field_id).unwrap();",
+      "category": "Unwrap",
+      "classification": "Semantic invariant",
+      "suggested_fix": "Place path must exist — use expect() describing the place"
+    },
+    {
+      "file": "src\\move_tracking.rs",
+      "line": 787,
+      "kind": "unwrap",
+      "code": "let path = data.find_path(&Place::local_only(0)).unwrap();",
+      "category": "Unwrap",
+      "classification": "Semantic invariant",
+      "suggested_fix": "Place path must exist — use expect() describing the place"
+    },
+    {
+      "file": "src\\move_tracking.rs",
+      "line": 809,
+      "kind": "unwrap",
+      "code": "let f1_id = data.find_path(&f1).unwrap();",
+      "category": "Unwrap",
+      "classification": "Semantic invariant",
+      "suggested_fix": "Place path must exist — use expect() describing the place"
+    },
+    {
+      "file": "src\\move_tracking.rs",
+      "line": 810,
+      "kind": "unwrap",
+      "code": "let f2_id = data.find_path(&f2).unwrap();",
+      "category": "Unwrap",
+      "classification": "Semantic invariant",
+      "suggested_fix": "Place path must exist — use expect() describing the place"
+    },
+    {
+      "file": "src\\normalizer.rs",
+      "line": 366,
+      "kind": "panic!",
+      "code": "panic!(\"Unsupported statement type in normalizer!\");",
+      "category": "Panic",
+      "classification": "ICE",
+      "suggested_fix": "This is an Internal Compiler Error — add ICE handler with bug report message"
+    },
+    {
+      "file": "src\\normalizer.rs",
+      "line": 653,
+      "kind": "panic!",
+      "code": "panic!(\"Unsupported expression type in normalizer!\");",
+      "category": "Panic",
+      "classification": "ICE",
+      "suggested_fix": "This is an Internal Compiler Error — add ICE handler with bug report message"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 3868,
+      "kind": "unwrap",
+      "code": "system.move_variable(0, 1, Span::new(1, 1)).unwrap();",
+      "category": "Unwrap",
+      "classification": "Test only",
+      "suggested_fix": "Move to test utility"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 3888,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4007,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4034,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4092,
+      "kind": "unwrap",
+      "code": "let lifetime_a = system.validate_lifetime(\"'a\").unwrap();",
+      "category": "Unwrap",
+      "classification": "Test only",
+      "suggested_fix": "Move to test utility with proper error handling"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4093,
+      "kind": "unwrap",
+      "code": "let lifetime_b = system.validate_lifetime(\"'b\").unwrap();",
+      "category": "Unwrap",
+      "classification": "Test only",
+      "suggested_fix": "Move to test utility with proper error handling"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4094,
+      "kind": "unwrap",
+      "code": "let lifetime_c = system.validate_lifetime(\"'c\").unwrap();",
+      "category": "Unwrap",
+      "classification": "Test only",
+      "suggested_fix": "Move to test utility with proper error handling"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4135,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4152,
+      "kind": "unwrap",
+      "code": "let lifetime_a = system.validate_lifetime(\"'a\").unwrap();",
+      "category": "Unwrap",
+      "classification": "Test only",
+      "suggested_fix": "Move to test utility with proper error handling"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4153,
+      "kind": "unwrap",
+      "code": "let lifetime_b = system.validate_lifetime(\"'b\").unwrap();",
+      "category": "Unwrap",
+      "classification": "Test only",
+      "suggested_fix": "Move to test utility with proper error handling"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4176,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4184,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4245,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4254,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4286,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4313,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4347,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4355,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4367,
+      "kind": "unwrap",
+      "code": "system.move_variable(0, 2, Span::new(1, 5)).unwrap();",
+      "category": "Unwrap",
+      "classification": "Test only",
+      "suggested_fix": "Move to test utility"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4388,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4415,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4420,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4437,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4442,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4467,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4488,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4520,
+      "kind": "unwrap",
+      "code": "system.move_variable(0, 1, Span::new(1, 5)).unwrap();",
+      "category": "Unwrap",
+      "classification": "Test only",
+      "suggested_fix": "Move to test utility"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4538,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4574,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4615,
+      "kind": "unwrap",
+      "code": "assert!(result.unwrap().is_some());",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4627,
+      "kind": "unwrap",
+      "code": "assert!(result.unwrap().is_none());",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4649,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4667,
+      "kind": "unwrap",
+      "code": "system.move_variable(0, 1, Span::new(1, 5)).unwrap();",
+      "category": "Unwrap",
+      "classification": "Test only",
+      "suggested_fix": "Move to test utility"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4679,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4682,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4711,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4726,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4731,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4781,
+      "kind": "unwrap",
+      "code": "let info = system.rc_manager().get_info(0).unwrap();",
+      "category": "Unwrap",
+      "classification": "Test only",
+      "suggested_fix": "Move to test utility"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4863,
+      "kind": "unwrap",
+      "code": "system.move_variable(0, 1, Span::new(1, 5)).unwrap();",
+      "category": "Unwrap",
+      "classification": "Test only",
+      "suggested_fix": "Move to test utility"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4940,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4964,
+      "kind": "unwrap",
+      "code": "system.move_variable(0, 1, Span::new(1, 5)).unwrap();",
+      "category": "Unwrap",
+      "classification": "Test only",
+      "suggested_fix": "Move to test utility"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 4989,
+      "kind": "unwrap",
+      "code": "system.clone_rc_variable(0, 1).unwrap();",
+      "category": "Unwrap",
+      "classification": "Test only",
+      "suggested_fix": "Move to test utility"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 5012,
+      "kind": "panic!",
+      "code": "panic!(\"Expected PartiallyMoved state\");",
+      "category": "Panic",
+      "classification": "Parser invariant",
+      "suggested_fix": "Convert to formatted ICE with compiler version and stage"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 5028,
+      "kind": "unwrap",
+      "code": "system.move_variable(0, 1, Span::new(1, 5)).unwrap();",
+      "category": "Unwrap",
+      "classification": "Test only",
+      "suggested_fix": "Move to test utility"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 5261,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\ownership.rs",
+      "line": 5289,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\package_manager.rs",
+      "line": 492,
+      "kind": "unwrap",
+      "code": ".unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\package_manager.rs",
+      "line": 494,
+      "kind": "unwrap",
+      "code": "let deps = pm.list_dependencies().unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\panic_audit.rs",
+      "line": 41,
+      "kind": "unwrap",
+      "code": "if code.contains(\".lock().unwrap()\") || code.contains(\"lock().unwrap()\") {",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .lock().expect(\"lock poisoned: ...\") with context"
+    },
+    {
+      "file": "src\\panic_audit.rs",
+      "line": 42,
+      "kind": "expect",
+      "code": "return (\"Internal invariant\".into(), \"Use .lock().expect(\\\"lock poisoned: ...\\\") with context\".into());",
+      "category": "Expect",
+      "classification": "Needs review",
+      "suggested_fix": "Review expect() message and ensure it carries sufficient context"
+    },
+    {
+      "file": "src\\panic_audit.rs",
+      "line": 45,
+      "kind": "unwrap",
+      "code": "if code.contains(\"get_mut(\") && code.contains(\".unwrap()\") {",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .expect() with block index context"
+    },
+    {
+      "file": "src\\panic_audit.rs",
+      "line": 46,
+      "kind": "expect",
+      "code": "return (\"Internal invariant\".into(), \"Use .expect() with block index context\".into());",
+      "category": "Expect",
+      "classification": "Needs review",
+      "suggested_fix": "Review expect() message and ensure it carries sufficient context"
+    },
+    {
+      "file": "src\\panic_audit.rs",
+      "line": 85,
+      "kind": "unwrap",
+      "code": "if code.contains(\"pop().unwrap()\") {",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Stack should not be empty — use expect() with context"
+    },
+    {
+      "file": "src\\panic_audit.rs",
+      "line": 200,
+      "kind": "unwrap",
+      "code": "if trimmed.contains(\".unwrap()\") {",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\panic_audit.rs",
+      "line": 215,
+      "kind": "expect",
+      "code": "if trimmed.contains(\".expect(\") {",
+      "category": "Expect",
+      "classification": "Needs review",
+      "suggested_fix": "Review expect() message and ensure it carries sufficient context"
+    },
+    {
+      "file": "src\\panic_audit.rs",
+      "line": 230,
+      "kind": "panic!",
+      "code": "if trimmed.contains(\"panic!(\") {",
+      "category": "Panic",
+      "classification": "Needs review",
+      "suggested_fix": "Review panic context — convert to ICE with formatted message if in compiler pipeline"
+    },
+    {
+      "file": "src\\panic_audit.rs",
+      "line": 245,
+      "kind": "unreachable!",
+      "code": "if trimmed.contains(\"unreachable!(\") {",
+      "category": "Unreachable",
+      "classification": "Internal invariant",
+      "suggested_fix": "Verify unreachability with a proof comment"
+    },
+    {
+      "file": "src\\parallel.rs",
+      "line": 110,
+      "kind": "unwrap",
+      "code": "self.sender.send(Message::NewJob(job)).unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Channel send should not fail — use expect() with context"
+    },
+    {
+      "file": "src\\parallel.rs",
+      "line": 121,
+      "kind": "unwrap",
+      "code": "self.sender.send(Message::Terminate).unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Channel send should not fail — use expect() with context"
+    },
+    {
+      "file": "src\\parallel.rs",
+      "line": 126,
+      "kind": "unwrap",
+      "code": "thread.join().unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Thread join should not fail — use expect()"
+    },
+    {
+      "file": "src\\parallel.rs",
+      "line": 141,
+      "kind": "unwrap",
+      "code": "let message = receiver.recv().unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Channel receive should not fail — use expect()"
+    },
+    {
+      "file": "src\\parallel.rs",
+      "line": 204,
+      "kind": "unwrap",
+      "code": "results.lock().unwrap().insert(task.id, result);",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .lock().expect(\"lock poisoned: ...\") with context"
+    },
+    {
+      "file": "src\\parallel.rs",
+      "line": 226,
+      "kind": "unwrap",
+      "code": "let results = self.results.lock().unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .lock().expect(\"lock poisoned: ...\") with context"
+    },
+    {
+      "file": "src\\parallel.rs",
+      "line": 231,
+      "kind": "unwrap",
+      "code": "let results = self.results.lock().unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .lock().expect(\"lock poisoned: ...\") with context"
+    },
+    {
+      "file": "src\\parallel.rs",
+      "line": 236,
+      "kind": "unwrap",
+      "code": "self.results.lock().unwrap().clear();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Use .lock().expect(\"lock poisoned: ...\") with context"
+    },
+    {
+      "file": "src\\parser.rs",
+      "line": 955,
+      "kind": "unwrap",
+      "code": "let struct_type = left_exp.as_ref().unwrap().as_any().downcast_ref::<Identifier>().unwrap().clone();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\parser.rs",
+      "line": 2211,
+      "kind": "unwrap",
+      "code": "let pattern = pattern.unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\parser.rs",
+      "line": 2542,
+      "kind": "panic!",
+      "code": "panic!(\"parser had errors\");",
+      "category": "Panic",
+      "classification": "Parser invariant",
+      "suggested_fix": "This is a parser invariant violation — acceptable but should be a structured diagnostic"
+    },
+    {
+      "file": "src\\pass_manager\\dataflow.rs",
+      "line": 84,
+      "kind": "unwrap",
+      "code": "let new_out = analysis.transfer(block, in_facts.get(&block).unwrap(), mir);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\pass_manager\\dataflow.rs",
+      "line": 144,
+      "kind": "unwrap",
+      "code": "let new_in = analysis.transfer(block, out_facts.get(&block).unwrap(), mir);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\pass_manager\\manager.rs",
+      "line": 55,
+      "kind": "panic!",
+      "code": ".unwrap_or_else(|| panic!(\"Pipeline '{}' not found\", name))",
+      "category": "Panic",
+      "classification": "Needs review",
+      "suggested_fix": "Review panic context — convert to ICE with formatted message if in compiler pipeline"
+    },
+    {
+      "file": "src\\pass_manager\\manager.rs",
+      "line": 100,
+      "kind": "panic!",
+      "code": ".unwrap_or_else(|| panic!(\"Pass '{}' not found\", name));",
+      "category": "Panic",
+      "classification": "Needs review",
+      "suggested_fix": "Review panic context — convert to ICE with formatted message if in compiler pipeline"
+    },
+    {
+      "file": "src\\pass_manager\\manager.rs",
+      "line": 121,
+      "kind": "panic!",
+      "code": ".unwrap_or_else(|| panic!(\"Pass '{}' not found\", name));",
+      "category": "Panic",
+      "classification": "Needs review",
+      "suggested_fix": "Review panic context — convert to ICE with formatted message if in compiler pipeline"
+    },
+    {
+      "file": "src\\pass_manager\\manager.rs",
+      "line": 202,
+      "kind": "unwrap",
+      "code": "let cfg = self.analyses.get_cfg(i).unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\phase2.rs",
+      "line": 20,
+      "kind": "panic!",
+      "code": ".unwrap_or_else(|_| panic!(\"Could not read file: {}\", input_path));",
+      "category": "Panic",
+      "classification": "Needs review",
+      "suggested_fix": "Review panic context — convert to ICE with formatted message if in compiler pipeline"
+    },
+    {
+      "file": "src\\polonius.rs",
+      "line": 768,
+      "kind": "unreachable!",
+      "code": "_ => unreachable!(),",
+      "category": "Unreachable",
+      "classification": "Internal invariant",
+      "suggested_fix": "Verify unreachability with a proof comment"
+    },
+    {
+      "file": "src\\qamar\\ffi_safe.rs",
+      "line": 68,
+      "kind": "expect",
+      "code": "std::ffi::CString::new($s).expect(&format!(\"Invalid string for FFI: {}\", $s))",
+      "category": "Expect",
+      "classification": "Needs review",
+      "suggested_fix": "Review expect() message and ensure it carries sufficient context"
+    },
+    {
+      "file": "src\\qamar\\ffi_safe.rs",
+      "line": 90,
+      "kind": "unwrap",
+      "code": "let c = CString::new(s).unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\quality_report.rs",
+      "line": 62,
+      "kind": "unwrap",
+      "code": "if trimmed.contains(\".unwrap()\") && !trimmed.starts_with(\"//\") && !trimmed.starts_with(\"///\") {",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\quality_report.rs",
+      "line": 75,
+      "kind": "expect",
+      "code": "if trimmed.contains(\".expect(\") && !trimmed.starts_with(\"//\") && !trimmed.starts_with(\"///\") {",
+      "category": "Expect",
+      "classification": "Needs review",
+      "suggested_fix": "Review expect() message and ensure it carries sufficient context"
+    },
+    {
+      "file": "src\\quality_report.rs",
+      "line": 88,
+      "kind": "panic!",
+      "code": "if trimmed.contains(\"panic!(\") && !trimmed.starts_with(\"//\") && !trimmed.starts_with(\"///\") {",
+      "category": "Panic",
+      "classification": "Needs review",
+      "suggested_fix": "Review panic context — convert to ICE with formatted message if in compiler pipeline"
+    },
+    {
+      "file": "src\\quality_report.rs",
+      "line": 163,
+      "kind": "unreachable!",
+      "code": "if trimmed.contains(\"unreachable!(\") {",
+      "category": "Unreachable",
+      "classification": "Internal invariant",
+      "suggested_fix": "Verify unreachability with a proof comment"
+    },
+    {
+      "file": "src\\quality_report.rs",
+      "line": 294,
+      "kind": "expect",
+      "code": "let json = serde_json::to_string_pretty(&report).expect(\"Should serialize to JSON\");",
+      "category": "Expect",
+      "classification": "Internal invariant",
+      "suggested_fix": "Serialization should not fail — use expect() with type context"
+    },
+    {
+      "file": "src\\quality_report.rs",
+      "line": 298,
+      "kind": "expect",
+      "code": "let _deserialized: QualityReport = serde_json::from_str(&json).expect(\"Should deserialize from JSON\");",
+      "category": "Expect",
+      "classification": "Internal invariant",
+      "suggested_fix": "Serialization should not fail — use expect() with type context"
+    },
+    {
+      "file": "src\\region_inference.rs",
+      "line": 406,
+      "kind": "unwrap",
+      "code": "let w = state.stack.pop().unwrap();",
+      "category": "Unwrap",
+      "classification": "Internal invariant",
+      "suggested_fix": "Stack should not be empty — use expect() with context"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 682,
+      "kind": "unwrap",
+      "code": "old_value: if old.llvm_ir.is_some() { format!(\"{} chars\", old.llvm_ir.as_ref().unwrap().len()) } else { \"None\".to_string() },",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 683,
+      "kind": "unwrap",
+      "code": "new_value: if new.llvm_ir.is_some() { format!(\"{} chars\", new.llvm_ir.as_ref().unwrap().len()) } else { \"None\".to_string() },",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 789,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched, \"Parser should match\");",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 790,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched, \"Declarations should match\");",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 791,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Semantic\").unwrap().matched, \"Semantic should match\");",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 793,
+      "kind": "unwrap",
+      "code": "r.sections.iter().find(|s| s.label == \"AST\").unwrap().old_value,",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 794,
+      "kind": "unwrap",
+      "code": "r.sections.iter().find(|s| s.label == \"AST\").unwrap().new_value,",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 795,
+      "kind": "unwrap",
+      "code": "r.sections.iter().find(|s| s.label == \"MIR\").unwrap().old_value,",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 796,
+      "kind": "unwrap",
+      "code": "r.sections.iter().find(|s| s.label == \"MIR\").unwrap().new_value,",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 803,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 804,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 805,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Semantic\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 811,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 812,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 813,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Semantic\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 819,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 820,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 821,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Semantic\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 827,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 828,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 829,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Semantic\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 835,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 836,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 837,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Semantic\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 843,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 844,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 850,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 851,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 857,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 858,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 864,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 865,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 866,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Semantic\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 872,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 873,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 874,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Semantic\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 892,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 893,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 899,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 900,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 906,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 907,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 908,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Semantic\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 914,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 915,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 921,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 922,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 923,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Semantic\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 929,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Parser\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 930,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Declarations\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\regression_harness.rs",
+      "line": 931,
+      "kind": "unwrap",
+      "code": "assert!(r.sections.iter().find(|s| s.label == \"Semantic\").unwrap().matched);",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\semantic.rs",
+      "line": 2021,
+      "kind": "unwrap",
+      "code": "let fields = self.structs.get(&normalized).unwrap().clone();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\semantic.rs",
+      "line": 2025,
+      "kind": "unwrap",
+      "code": "let variants = self.enums.get(&normalized).unwrap().clone();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\semantic.rs",
+      "line": 2136,
+      "kind": "unwrap",
+      "code": "self.scopes.last_mut().unwrap()",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\semantic.rs",
+      "line": 2146,
+      "kind": "unwrap",
+      "code": "let parent = Box::new(self.scopes.last().unwrap().clone());",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\semantic.rs",
+      "line": 2596,
+      "kind": "unwrap",
+      "code": "self.traits.get(\"قابل_للطباعة\").cloned().unwrap()",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\semantic.rs",
+      "line": 4122,
+      "kind": "unwrap",
+      "code": "if !self.scopes.last().unwrap().contains_immediate(var_name) {",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\semantic.rs",
+      "line": 4150,
+      "kind": "unwrap",
+      "code": "let fields = self.structs.get(&normalized).unwrap().clone();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\semantic.rs",
+      "line": 4157,
+      "kind": "unwrap",
+      "code": "let variants = self.enums.get(&normalized).unwrap().clone();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\semantic.rs",
+      "line": 4443,
+      "kind": "unwrap",
+      "code": "if !self.scopes.last().unwrap().contains_immediate(var_name) {",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\semantic.rs",
+      "line": 5512,
+      "kind": "unwrap",
+      "code": "let mut analyzer = self.closure_capture_analyzer.take().unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\semantic.rs",
+      "line": 6502,
+      "kind": "unwrap",
+      "code": "scope.define(\"x\".to_string(), ShahinType::Number).unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\semantic.rs",
+      "line": 6510,
+      "kind": "unwrap",
+      "code": "parent.define(\"x\".to_string(), ShahinType::Number).unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\semantic_arena.rs",
+      "line": 284,
+      "kind": "unwrap",
+      "code": "unsafe { (*self.pool.unwrap()).get(sym) }",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\semantic_arena.rs",
+      "line": 689,
+      "kind": "unwrap",
+      "code": "let name_str = unsafe { (*self.pool.unwrap()).get(name) };",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\semantic_arena.rs",
+      "line": 1458,
+      "kind": "expect",
+      "code": "let s_id = sa.symbol_decls.keys().next().expect(\"Expected a symbol\");",
+      "category": "Expect",
+      "classification": "Needs review",
+      "suggested_fix": "Review expect() message and ensure it carries sufficient context"
+    },
+    {
+      "file": "src\\semantic_arena.rs",
+      "line": 1459,
+      "kind": "expect",
+      "code": "let decls = sa.symbol_decls.get(s_id).expect(\"Expected declarations\");",
+      "category": "Expect",
+      "classification": "Needs review",
+      "suggested_fix": "Review expect() message and ensure it carries sufficient context"
+    },
+    {
+      "file": "src\\semantic_arena.rs",
+      "line": 1477,
+      "kind": "panic!",
+      "code": "panic!(\"Expected Number type to be assigned\");",
+      "category": "Panic",
+      "classification": "Parser invariant",
+      "suggested_fix": "Convert to formatted ICE with compiler version and stage"
+    },
+    {
+      "file": "src\\semantic_arena.rs",
+      "line": 1533,
+      "kind": "panic!",
+      "code": "panic!(\"Expected Number type from arithmetic\");",
+      "category": "Panic",
+      "classification": "Parser invariant",
+      "suggested_fix": "Convert to formatted ICE with compiler version and stage"
+    },
+    {
+      "file": "src\\source_manager.rs",
+      "line": 378,
+      "kind": "expect",
+      "code": "let file = sm.get(id).expect(\"should find file\");",
+      "category": "Expect",
+      "classification": "Needs review",
+      "suggested_fix": "Review expect() message and ensure it carries sufficient context"
+    },
+    {
+      "file": "src\\source_manager.rs",
+      "line": 392,
+      "kind": "expect",
+      "code": "let lc = sm.line_col(span).expect(\"should compute line/col\");",
+      "category": "Expect",
+      "classification": "Needs review",
+      "suggested_fix": "Review expect() message and ensure it carries sufficient context"
+    },
+    {
+      "file": "src\\source_manager.rs",
+      "line": 404,
+      "kind": "unwrap",
+      "code": "source.find('\\n').unwrap() as u32 + 1,",
+      "category": "Unwrap",
+      "classification": "Parser invariant",
+      "suggested_fix": "Expected delimiter should exist — use expect() with context"
+    },
+    {
+      "file": "src\\source_manager.rs",
+      "line": 407,
+      "kind": "expect",
+      "code": "let lc = sm.line_col(span).expect(\"should compute line/col\");",
+      "category": "Expect",
+      "classification": "Needs review",
+      "suggested_fix": "Review expect() message and ensure it carries sufficient context"
+    },
+    {
+      "file": "src\\source_manager.rs",
+      "line": 422,
+      "kind": "expect",
+      "code": "let lc = sm.line_col(span).expect(\"should compute line/col\");",
+      "category": "Expect",
+      "classification": "Needs review",
+      "suggested_fix": "Review expect() message and ensure it carries sufficient context"
+    },
+    {
+      "file": "src\\source_manager.rs",
+      "line": 433,
+      "kind": "expect",
+      "code": "let snippet = sm.snippet(span).expect(\"should extract snippet\");",
+      "category": "Expect",
+      "classification": "Needs review",
+      "suggested_fix": "Review expect() message and ensure it carries sufficient context"
+    },
+    {
+      "file": "src\\source_manager.rs",
+      "line": 443,
+      "kind": "unwrap",
+      "code": "let second_line = BytePos::from_u32(source.find('\\n').unwrap() as u32 + 1);",
+      "category": "Unwrap",
+      "classification": "Parser invariant",
+      "suggested_fix": "Expected delimiter should exist — use expect() with context"
+    },
+    {
+      "file": "src\\source_manager.rs",
+      "line": 445,
+      "kind": "expect",
+      "code": "let text = sm.line_text(span).expect(\"should get line text\");",
+      "category": "Expect",
+      "classification": "Needs review",
+      "suggested_fix": "Review expect() message and ensure it carries sufficient context"
+    },
+    {
+      "file": "src\\source_manager.rs",
+      "line": 491,
+      "kind": "expect",
+      "code": "let out = sm.display(span).expect(\"display should work\");",
+      "category": "Expect",
+      "classification": "Needs review",
+      "suggested_fix": "Review expect() message and ensure it carries sufficient context"
+    },
+    {
+      "file": "src\\source_manager.rs",
+      "line": 504,
+      "kind": "unwrap",
+      "code": "source.find('\\n').unwrap() as u32 + 1,",
+      "category": "Unwrap",
+      "classification": "Parser invariant",
+      "suggested_fix": "Expected delimiter should exist — use expect() with context"
+    },
+    {
+      "file": "src\\source_manager.rs",
+      "line": 507,
+      "kind": "unwrap",
+      "code": "source.find('\\n').unwrap() as u32 + 1 + source[second_line_start.0 as usize..].find('\\n').unwrap() as u32,",
+      "category": "Unwrap",
+      "classification": "Parser invariant",
+      "suggested_fix": "Expected delimiter should exist — use expect() with context"
+    },
+    {
+      "file": "src\\source_manager.rs",
+      "line": 510,
+      "kind": "expect",
+      "code": "let out = sm.display(span).expect(\"display should work\");",
+      "category": "Expect",
+      "classification": "Needs review",
+      "suggested_fix": "Review expect() message and ensure it carries sufficient context"
+    },
+    {
+      "file": "src\\span_validation.rs",
+      "line": 422,
+      "kind": "expect",
+      "code": ".expect(\"UTF offset calculation should succeed\");",
+      "category": "Expect",
+      "classification": "Needs review",
+      "suggested_fix": "Review expect() message and ensure it carries sufficient context"
+    },
+    {
+      "file": "src\\span_validation.rs",
+      "line": 437,
+      "kind": "expect",
+      "code": ".expect(\"Line/column calculation should succeed\");",
+      "category": "Expect",
+      "classification": "Needs review",
+      "suggested_fix": "Review expect() message and ensure it carries sufficient context"
+    },
+    {
+      "file": "src\\ssa.rs",
+      "line": 101,
+      "kind": "unwrap",
+      "code": "first_pred = new_idom.unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    },
+    {
+      "file": "src\\type_context.rs",
+      "line": 254,
+      "kind": "unwrap",
+      "code": "let id2 = ctx.lookup_by_name(\"Point\").unwrap();",
+      "category": "Unwrap",
+      "classification": "Needs review",
+      "suggested_fix": "Classify manually — add context or replace with ? operator"
+    }
+  ]
+}

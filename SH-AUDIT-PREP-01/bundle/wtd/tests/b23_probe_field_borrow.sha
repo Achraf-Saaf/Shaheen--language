@@ -1,0 +1,6 @@
+// Probe: golden &حقل.حقل field reference (channel-silent projected borrow)
+هيكل م { حقل: نص }
+دالة foo() {
+    متغير ن = م { حقل: "ق" }
+    متغير ر = &ن.حقل
+}

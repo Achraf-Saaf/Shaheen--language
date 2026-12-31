@@ -1,0 +1,24 @@
+// AO-MIR-BORROW-REGION-01 probe A: a shared reference taken straight as a call
+// argument, then the borrowed place MOVED into another local. The borrow cannot
+// outlive the call — the callee returns a number and stores nothing — so the move
+// is legal and the program must execute. Mirrors compiler/lexer_state.sha
+// (`إذا هل_انتهت_الحالة(&س) { … }` then `متغير س_ج = س`).
+// The struct owns a `نص`, so `متغير ن = ج` is a move and not a copy — that is the
+// operation the borrow check reports a conflict on.
+هيكل سجل {
+    قيمة: عدد,
+    اسم: نص
+}
+
+دالة هل_انتهى(س: &سجل) -> منطقي {
+    أرجع س.قيمة > 10
+}
+
+دالة رئيسية() {
+    متغير ج = سجل { قيمة: 4, اسم: "ج" }
+    إذا هل_انتهى(&ج) {
+        أطبع_نص("انتهى")
+    }
+    متغير ن = ج
+    أطبع_نص(عدد_إلى_نص(ن.قيمة))
+}

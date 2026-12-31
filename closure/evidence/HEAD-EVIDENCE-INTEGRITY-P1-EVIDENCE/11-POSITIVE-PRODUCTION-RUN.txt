@@ -1,0 +1,174 @@
+﻿COMMAND : --build-fingerprint on a real fixture (positive production run)
+EXIT    : 0
+  Ô£ô Ï¬┘àÏ¬ ÏÑÏÂÏº┘üÏ® Ïº┘äÏ│┘àÏºÏ¬ Ïº┘ä┘é┘èÏºÏ│┘èÏ®: Ï¬ÏÁÏ¡┘èÏ¡Ïî ┘åÏ│Ï«Ïî ┘åÏ│Ï«_┘àÏ¿ÏºÏ┤Ï▒Ïî ┘éÏºÏ¿┘ä_┘ä┘äÏÀÏ¿ÏºÏ╣Ï®
+­ƒöì Ï¿Ï»Ïí Ïº┘äÏ¬Ï¡┘ä┘è┘ä Ïº┘äÏ»┘äÏº┘ä┘è (Ï╣┘ä┘ë AST)...
+  Ô£ô Ï¬Ï╣Ï▒┘è┘ü ┘ç┘è┘â┘ä: ┘à┘ê┘éÏ╣ (normalized: ┘à┘ê┘éÏ╣) ┘àÏ╣ Ïº┘äÏ¡┘é┘ê┘ä Ïº┘ä┘àÏ│Ï¬Ï«Ï▒Ï¼Ï®
+  Ô£ô Ï¬Ï╣Ï▒┘è┘ü ┘ç┘è┘â┘ä: ┘åÏÀÏº┘é (normalized: ┘åÏÀÏº┘é) ┘àÏ╣ Ïº┘äÏ¡┘é┘ê┘ä Ïº┘ä┘àÏ│Ï¬Ï«Ï▒Ï¼Ï®
+  Ô£ô Ï¬Ï╣Ï▒┘è┘ü Ï»Ïº┘äÏ® (Ïº┘äÏ¿┘èÏº┘å 3): ┘åÏÀÏº┘é_Ï¼Ï»┘èÏ» : Ï»Ïº┘äÏ®(Ï╣Ï»Ï», Ï╣Ï»Ï», Ï╣Ï»Ï», Ï╣Ï»Ï») -> ┘ç┘è┘â┘ä ┘åÏÀÏº┘é {Ïº┘äÏ¿Ï»Ïº┘è┘ç: ┘ç┘è┘â┘ä ┘à┘ê┘éÏ╣ {Ïº┘äÏ│ÏÀÏ▒: Ï╣Ï»Ï», Ïº┘äÏ╣┘à┘êÏ»: Ï╣Ï»Ï»}, Ïº┘ä┘å┘çÏº┘è┘ç: ┘ç┘è┘â┘ä ┘à┘ê┘éÏ╣ {Ïº┘äÏ│ÏÀÏ▒: Ï╣Ï»Ï», Ïº┘äÏ╣┘à┘êÏ»: Ï╣Ï»Ï»}}
+  Ô£ô Ï¬Ï╣Ï▒┘è┘ü Ï»Ïº┘äÏ® (Ïº┘äÏ¿┘èÏº┘å 4): Ïº┘äÏ▒Ïª┘èÏ│┘è┘ç : Ï»Ïº┘äÏ®() -> Ï╣Ï»Ï»
+    Ô£ô Ïº┘ä┘êÏÁ┘ê┘ä ┘ä┘äÏ¡┘é┘ä: ┘åÏÀÏº┘é.Ïº┘äÏ¿Ï»Ïº┘è┘ç -> ┘ç┘è┘â┘ä ┘à┘ê┘éÏ╣ {Ïº┘äÏ│ÏÀÏ▒: Ï╣Ï»Ï», Ïº┘äÏ╣┘à┘êÏ»: Ï╣Ï»Ï»}
+    Ô£ô Ïº┘ä┘êÏÁ┘ê┘ä ┘ä┘äÏ¡┘é┘ä: ┘à┘ê┘éÏ╣.Ïº┘äÏ│ÏÀÏ▒ -> Ï╣Ï»Ï»
+    Ô£ô Ïº┘ä┘êÏÁ┘ê┘ä ┘ä┘äÏ¡┘é┘ä: ┘åÏÀÏº┘é.Ïº┘ä┘å┘çÏº┘è┘ç -> ┘ç┘è┘â┘ä ┘à┘ê┘éÏ╣ {Ïº┘äÏ│ÏÀÏ▒: Ï╣Ï»Ï», Ïº┘äÏ╣┘à┘êÏ»: Ï╣Ï»Ï»}
+    Ô£ô Ïº┘ä┘êÏÁ┘ê┘ä ┘ä┘äÏ¡┘é┘ä: ┘à┘ê┘éÏ╣.Ïº┘äÏ╣┘à┘êÏ» -> Ï╣Ï»Ï»
+Ô£à Ïº┘äÏ¬Ï¡┘ä┘è┘ä Ïº┘äÏ»┘äÏº┘ä┘è ┘åÏºÏ¼Ï¡!
+{
+  "compiler_version": "0.1.0",
+  "git_commit": "7d0ac19f06b64c7a2d0da6d438fcfb022169f189",
+  "pipeline": "ast_to_mir",
+  "llvm_version": null,
+  "optimization": "passmanager:run_count=6",
+  "target_arch": "x86_64",
+  "target_os": "windows",
+  "deterministic": true,
+  "binary_hash": "2304ff7c99cfd2aa18ac2c58b046625c",
+  "input_hash": "3cecac45fe37bf7ab250838b3f5c01c0",
+  "ast_hash": "92e98106d0ecb96cb027bc9dc4a82068",
+  "normalized_ast_hash": "92e98106d0ecb96cb027bc9dc4a82068",
+  "semantic_hash": "2db93dd3e8be8e76e877d059fb35bad7",
+  "mir_hash": "8d8e14ed437b2eaab1b82cce646fa504",
+  "mir_opt_hash": "292e0945d250db87b38b3554edcdb671",
+  "llvm_ir_hash": "51effc077915cd09dd2a6ff0956a65fb",
+  "evidence": {
+    "schema_version": "p1-evidence-1",
+    "compiler_version": "0.1.0",
+    "compiler_binary_identity": "1320cc1378c0783b2541576de0e7a1e3ef660aa81d66f3ea16aa19e30bbf108d",
+    "fixture_identity": "3cecac45fe37bf7ab250838b3f5c01c0",
+    "source": {
+      "commit": "7d0ac19f06b64c7a2d0da6d438fcfb022169f189",
+      "tree": "85ea4dc27eb15c824a8ca1b4329916087672bb1b",
+      "content_digest": "db681b35847376541b610f63d73ce03395eeffd41a4985db967c347a996093bd",
+      "working_tree_clean": false
+    },
+    "stage_anchors": [
+      {
+        "stage": "Mir",
+        "llvm_optimizer_state": null,
+        "authority": "AstToMir",
+        "lowering_instance_nonce": 1,
+        "lowering_entry_count": 1,
+        "arena": {
+          "lowering_id": 2,
+          "codegen_id": 3
+        },
+        "pass_manager": {
+          "entry_point": "NotInvoked",
+          "run_count": 0,
+          "pipeline_stage": "",
+          "last_pass": "",
+          "llvm_artifacts": []
+        },
+        "artifact_hash": "74285d1b62a2a24f6441f65ae1593765e18c2ee0158f1b0250ddee25d1a7ac49",
+        "artifact_bytes": 4501,
+        "binary_identity": "1320cc1378c0783b2541576de0e7a1e3ef660aa81d66f3ea16aa19e30bbf108d",
+        "source": {
+          "commit": "7d0ac19f06b64c7a2d0da6d438fcfb022169f189",
+          "tree": "85ea4dc27eb15c824a8ca1b4329916087672bb1b",
+          "content_digest": "db681b35847376541b610f63d73ce03395eeffd41a4985db967c347a996093bd",
+          "working_tree_clean": false
+        },
+        "fixture_hash": "db681b35847376541b610f63d73ce03395eeffd41a4985db967c347a996093bd"
+      },
+      {
+        "stage": "MirOpt",
+        "llvm_optimizer_state": null,
+        "authority": "AstToMir",
+        "lowering_instance_nonce": 1,
+        "lowering_entry_count": 1,
+        "arena": {
+          "lowering_id": 2,
+          "codegen_id": 3
+        },
+        "pass_manager": {
+          "entry_point": "RunPass",
+          "run_count": 6,
+          "pipeline_stage": "mir-pipeline",
+          "last_pass": "licm",
+          "llvm_artifacts": [
+            "pre-passmanager",
+            "post-passmanager"
+          ]
+        },
+        "artifact_hash": "7ac077796ecc3b23543b536fb54b41ad49fc2e57c1b9219e6da72e7c077c139d",
+        "artifact_bytes": 4386,
+        "binary_identity": "1320cc1378c0783b2541576de0e7a1e3ef660aa81d66f3ea16aa19e30bbf108d",
+        "source": {
+          "commit": "7d0ac19f06b64c7a2d0da6d438fcfb022169f189",
+          "tree": "85ea4dc27eb15c824a8ca1b4329916087672bb1b",
+          "content_digest": "db681b35847376541b610f63d73ce03395eeffd41a4985db967c347a996093bd",
+          "working_tree_clean": false
+        },
+        "fixture_hash": "db681b35847376541b610f63d73ce03395eeffd41a4985db967c347a996093bd"
+      },
+      {
+        "stage": "LlvmIr",
+        "llvm_optimizer_state": "PrePassManager",
+        "authority": "AstToMir",
+        "lowering_instance_nonce": 1,
+        "lowering_entry_count": 1,
+        "arena": {
+          "lowering_id": 2,
+          "codegen_id": 3
+        },
+        "pass_manager": {
+          "entry_point": "RunPass",
+          "run_count": 6,
+          "pipeline_stage": "mir-pipeline",
+          "last_pass": "licm",
+          "llvm_artifacts": [
+            "pre-passmanager",
+            "post-passmanager"
+          ]
+        },
+        "artifact_hash": "d0b4ac89d4723f2264ea0018ee236bfa642052c399db2fe1c42a2669e95f2338",
+        "artifact_bytes": 5777,
+        "binary_identity": "1320cc1378c0783b2541576de0e7a1e3ef660aa81d66f3ea16aa19e30bbf108d",
+        "source": {
+          "commit": "7d0ac19f06b64c7a2d0da6d438fcfb022169f189",
+          "tree": "85ea4dc27eb15c824a8ca1b4329916087672bb1b",
+          "content_digest": "db681b35847376541b610f63d73ce03395eeffd41a4985db967c347a996093bd",
+          "working_tree_clean": false
+        },
+        "fixture_hash": "db681b35847376541b610f63d73ce03395eeffd41a4985db967c347a996093bd"
+      },
+      {
+        "stage": "LlvmIr",
+        "llvm_optimizer_state": "PostPassManager",
+        "authority": "AstToMir",
+        "lowering_instance_nonce": 1,
+        "lowering_entry_count": 1,
+        "arena": {
+          "lowering_id": 2,
+          "codegen_id": 4
+        },
+        "pass_manager": {
+          "entry_point": "RunPass",
+          "run_count": 6,
+          "pipeline_stage": "mir-pipeline",
+          "last_pass": "licm",
+          "llvm_artifacts": [
+            "pre-passmanager",
+            "post-passmanager"
+          ]
+        },
+        "artifact_hash": "72c596fdf0b7a044b933005ad56b1e401caae4387403b32b234f4e7c7a41c490",
+        "artifact_bytes": 5726,
+        "binary_identity": "1320cc1378c0783b2541576de0e7a1e3ef660aa81d66f3ea16aa19e30bbf108d",
+        "source": {
+          "commit": "7d0ac19f06b64c7a2d0da6d438fcfb022169f189",
+          "tree": "85ea4dc27eb15c824a8ca1b4329916087672bb1b",
+          "content_digest": "db681b35847376541b610f63d73ce03395eeffd41a4985db967c347a996093bd",
+          "working_tree_clean": false
+        },
+        "fixture_hash": "db681b35847376541b610f63d73ce03395eeffd41a4985db967c347a996093bd"
+      }
+    ]
+  },
+  "timestamp": "2026-10-01T10:36:39Z"
+}
+ÔÜá´©Å  OBS-1 ÔÇö Ï¬┘à Ï▒ÏÁÏ» Ïº┘å┘üÏÁÏº┘ä ┘ç┘ê┘èÏ® Ïº┘äÏ│ÏºÏ¡Ï® (┘ä┘à ┘è┘ÅÏÁ┘ä┘ÄÏ¡Ïî Ï▒ÏÁÏ» ┘ü┘éÏÀ):
+   - OBS-1 stage=MIR lowering_arena=2 codegen_arena=Some(3)
+   - OBS-1 stage=MIR-OPT lowering_arena=2 codegen_arena=Some(3)
+   - OBS-1 stage=LLVM-IR lowering_arena=2 codegen_arena=Some(3)
+   - OBS-1 stage=LLVM-IR lowering_arena=2 codegen_arena=Some(4)
+Ô£à Ï¬┘à Ï¡┘üÏ© Ï¿ÏÁ┘àÏ® Ïº┘äÏ¿┘åÏºÏí ┘ü┘è compiler_build.json
+JSON parses cleanly: NO

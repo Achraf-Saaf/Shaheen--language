@@ -1,0 +1,29 @@
+# Shahin build configuration — portable, no machine-specific absolute paths.
+#
+# Required external dependency:
+#   SHAHIN_LLVM_PREFIX = <root of LLVM 18.1 toolchain for x86_64-pc-windows-msvc>
+#   e.g. on Windows PowerShell:  $env:SHAHIN_LLVM_PREFIX = "C:\llvm\clang+llvm-18.1.0-x86_64-pc-windows-msvc"
+#
+# The toolchain root must contain bin/lld-link.exe, bin/llc.exe, bin/clang.exe,
+# bin/llvm-lib.exe, bin/llvm-mc.exe and lib/ (LLVM libraries).
+#
+# Setup (once per shell): run `.\setup_env.ps1` from the workspace root, or
+# manually set SHAHIN_LLVM_PREFIX AND prepend "$env:SHAHIN_LLVM_PREFIX\bin" to
+# $env:PATH. build.rs reads SHAHIN_LLVM_PREFIX directly from the environment,
+# regenerates crt_stub/*.obj and dummy_libs/*.lib from tracked sources, and
+# emits rustc-link-search / rustc-link-arg for lld-link + the stub objects.
+#
+# Note: cargo does NOT expand ${VAR} inside config values; PATH must therefore
+# be prepared by the caller (setup_env.ps1) so the named linker below resolves.
+
+[alias]
+xtask = "run --locked -p xtask --"
+
+# Use lld-link for MSVC target (requires SHAHIN_LLVM_PREFIX)
+[target.x86_64-pc-windows-msvc]
+linker = "lld-link.exe"
+
+# Use MinGW gcc for GNU target (avoids MSVC linker requirement)
+[target.x86_64-pc-windows-gnu]
+linker = "gcc.exe"
+

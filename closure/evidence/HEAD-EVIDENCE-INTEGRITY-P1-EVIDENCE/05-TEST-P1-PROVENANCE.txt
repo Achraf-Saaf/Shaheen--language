@@ -1,0 +1,13 @@
+﻿COMMAND : cargo test --offline --locked --test p1_provenance_assertions
+test certification_pipelines_carry_distinct_authorities ... ok
+test certification_src_fixture_is_rejected_by_both_pipelines ... ok
+test certification_obs1_arena_divergence_is_recorded ... ok
+test determinism_obs1_arena_divergence_is_recorded_not_repaired ... ok
+test determinism_optimizer_is_a_measured_noop_on_this_fixture ... ok
+test determinism_authority_is_ast_to_mir_and_minted_at_the_call ... ok
+test determinism_manifest_validates_with_real_provenance ... ok
+test determinism_llvm_pre_and_post_are_separate_anchors ... ok
+test fingerprint_carries_no_guessed_provenance ... ok
+test fingerprint_embeds_validated_evidence ... ok
+test fingerprint_timestamp_is_real_utc ... ok
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 33.99s

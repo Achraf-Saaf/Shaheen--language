@@ -1,0 +1,9 @@
+﻿NEW FILES (untracked at capture time)
+
+  wtd/src/evidence_provenance.rs                   680 lines
+  wtd/src/evidence_witness.rs                      715 lines
+  wtd/tests/p1_evidence_controls.rs                447 lines
+  wtd/tests/p1_nc7_named_control.rs                148 lines
+  wtd/tests/p1_provenance_assertions.rs            306 lines
+
+  new-file total                       2296 lines

@@ -1,0 +1,21 @@
+==============================================================================
+P1 CONTROL RECORD : NC-8 - OBS-1 ARENA DIVERGENCE (observed, NOT repaired)
+==============================================================================
+captured : 2026-10-01
+worktree : A:\wtd.worktrees\p1_exec  (detached, clean at start)
+HEAD     : 7d0ac19f06b64c7a2d0da6d438fcfb022169f189
+TREE     : 85ea4dc27eb15c824a8ca1b4329916087672bb1b
+fixture  : tests/reproducers/nested_struct_literal.sha
+source   : verbatim extraction from 00-p1_control_ledger.log (observed, not retyped)
+
+All values below are OBSERVED. Transcribed verbatim from the run, not retyped.
+
+  [NC-8] HeadFaithful arena: lowering=70 codegen=Some(71) diverged=true
+  [NC-8] Canonical   arena: lowering=81 codegen=Some(81) diverged=false
+
+CONTROL      : NC-8
+  purpose    : HEAD's fresh-codegen-arena behaviour must remain observable, and must NOT be repaired
+  mutation   : ArenaPolicy::HeadFaithful (reproduces HEAD's determinism.rs / certification.rs pattern of building a second arena for codegen)
+  expected   : arena divergence detected, and surfaced as an explicit failure
+  actual     : arena divergence detected, and surfaced as an explicit failure
+  class      : RejectArenaDivergence — OBS-1 stays a first-class observation channel; the production Canonical relationship is separately shown NOT to diverge

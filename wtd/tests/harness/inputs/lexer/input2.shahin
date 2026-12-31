@@ -1,0 +1,2 @@
+// Additional lexer test: identifiers with underscores
+متغير اسم_متغير = 456

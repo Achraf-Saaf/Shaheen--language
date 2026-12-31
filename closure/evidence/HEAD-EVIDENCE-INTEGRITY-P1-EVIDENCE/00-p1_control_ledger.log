@@ -1,0 +1,618 @@
+warning: shahin@0.1.0: Building for GNU target - skipping LLVM toolchain setup
+src\symbol_trait_registry.rs:11:49: warning: unused import: `SymbolKind`
+src\symbol_type_registry.rs:11:40: warning: unused import: `SymbolKind`
+src\symbol_function_registry.rs:11:40: warning: unused import: `SymbolKind`
+src\type_inference\integration_tests.rs:9:5: warning: unused imports: `ConstraintGenerator`, `ConstraintOrigin`, `ConstraintSolver`, `TraitAwareSolver`, `TypeConstraint`, `TypeResolver`, `build_std_trait_registry`, and `constraint_generator::shahin_type_to_term`
+src\type_inference\integration_tests.rs:14:5: warning: unused import: `crate::semantic::ShahinType`
+src\type_inference\integration_tests.rs:15:5: warning: unused import: `crate::semantic_arena::SemanticArena`
+src\type_inference\probe_tests.rs:5:5: warning: unused import: `crate::semantic_arena::SemanticArena`
+src\type_inference\constraint_gen.rs:2:82: warning: unused import: `Variance`
+src\type_inference\constraint_gen.rs:8:94: warning: unused import: `TraitResolution`
+src\type_inference\constraint_gen.rs:9:5: warning: unused import: `crate::type_inference::trait_aware_solver::TraitAwareSolver`
+src\type_inference\integration_gates.rs:14:48: warning: unused import: `SpanId`
+src\type_inference\integration_gates.rs:17:5: warning: unused imports: `CanonicalFact`, `ComparisonReport`, `CompoundType`, `ConstraintSolver`, `DiffClassification`, `PrimitiveType`, `TraitAwareSolver`, `TypeTerm`, `TypeVarKind`, `build_std_trait_registry`, `compare_facts`, `constraint_generator::shahin_type_to_term`, `extract_new_facts`, `normalize_type_str`, `resolve_gen_result`, `resolve_with_solution`, and `term_to_shahin_type`
+src\type_inference\diagnostics.rs:16:37: warning: unused imports: `DiagnosticCategory` and `error_codes`
+src\type_inference\c333_tests.rs:8:5: warning: unused import: `crate::type_inference::constraint_gen::ConstraintGen`
+src\type_inference\c333_tests.rs:9:45: warning: unused imports: `TraitRegistry` and `TraitResolution`
+src\type_inference\c333_tests.rs:10:5: warning: unused import: `crate::intern::InternPool`
+src\shadow_mode.rs:16:44: warning: unused import: `ArenaTypeKind`
+src\shadow_mode.rs:18:48: warning: unused import: `ConstraintSolver`
+src\shadow_mode.rs:24:5: warning: unused import: `crate::type_inference::trait_registry::build_std_trait_registry`
+src\shadow_mode.rs:25:5: warning: unused import: `crate::type_inference::trait_aware_solver::TraitAwareSolver`
+src\trait_solver\obligation_solver.rs:5:55: warning: unused import: `ObligationOrigin`
+src\trait_solver\candidate_selection.rs:5:32: warning: unused imports: `CandidateRelation` and `compare_candidates`
+src\trait_solver\integration_tests.rs:5:5: warning: unused imports: `AssociatedType`, `CandidateSelector`, `Candidate`, `Normalizer`, `ObligationOrigin`, `ObligationSolver`, `TraitGoal`, `TraitImplRegistry`, `TraitObligation`, `TraitProjection`, and `TraitRef`
+src\trait_solver\integration_tests.rs:9:5: warning: unused import: `crate::semantic_arena::SemanticArena`
+src\associated_types\definitions.rs:5:5: warning: unused import: `crate::type_id::CompilerTypeId`
+src\associated_types\definitions.rs:6:5: warning: unused import: `std::collections::HashMap`
+src\associated_types\registry.rs:5:45: warning: unused import: `TraitBound`
+src\associated_types\resolver.rs:5:5: warning: unused imports: `AssociatedTypeDecl` and `AssociatedTypeImpl`
+src\associated_types\bounds.rs:5:5: warning: unused imports: `AssociatedTypeDecl` and `AssociatedTypeImpl`
+src\security_validator.rs:8:5: warning: unused import: `std::collections::HashMap`
+src\metrics_dashboard.rs:4:5: warning: unused import: `std::collections::HashMap`
+src\trait_resolution.rs:2:35: warning: unused import: `TraitInfo`
+src\mangling.rs:5:25: warning: unused import: `ConstBinaryOp`
+src\vtable.rs:14:29: warning: unused imports: `SemanticArena` and `TypeId`
+src\semantic_arena.rs:3736:21: warning: unused variable: `ann_name`: help: if this is intentional, prefix it with an underscore: `_ann_name`
+src\semantic_arena.rs:5628:25: warning: unused variable: `param_map`: help: if this is intentional, prefix it with an underscore: `_param_map`
+src\trait_checker.rs:281:35: warning: unused variable: `type_name`: help: if this is intentional, prefix it with an underscore: `_type_name`
+src\trait_checker.rs:281:52: warning: unused variable: `trait_id`: help: if this is intentional, prefix it with an underscore: `_trait_id`
+src\trait_checker.rs:467:10: warning: unused variable: `trait_name`: help: if this is intentional, prefix it with an underscore: `_trait_name`
+src\trait_checker.rs:468:14: warning: unused variable: `type_name`: help: if this is intentional, prefix it with an underscore: `_type_name`
+src\convert.rs:84:5: warning: unused variable: `spans`: help: if this is intentional, prefix it with an underscore: `_spans`
+src\convert.rs:85:5: warning: unused variable: `resolver`: help: if this is intentional, prefix it with an underscore: `_resolver`
+src\typevar_audit.rs:191:25: warning: unreachable pattern: no value can reach this
+src\typevar_audit.rs:199:24: warning: irrefutable `if let` pattern
+src\typevar_audit.rs:205:28: warning: irrefutable `if let` pattern
+src\match_checker.rs:114:5: warning: unused variable: `pool`: help: if this is intentional, prefix it with an underscore: `_pool`
+src\type_inference\trait_registry.rs:462:18: warning: unused variable: `method_name`: help: if this is intentional, prefix it with an underscore: `_method_name`
+src\type_inference\type_resolver.rs:95:38: warning: unused variable: `fields`: help: if this is intentional, prefix it with an underscore: `_fields`
+src\type_inference\type_resolver.rs:100:36: warning: unused variable: `variants`: help: if this is intentional, prefix it with an underscore: `_variants`
+src\type_inference\constraint_gen.rs:997:40: warning: unused variable: `arena`: help: if this is intentional, prefix it with an underscore: `_arena`
+src\type_inference\constraint_gen.rs:1025:65: warning: unused variable: `id`: help: if this is intentional, prefix it with an underscore: `_id`
+src\type_inference\diagnostics.rs:405:13: warning: variable does not need to be mutable
+src\runtime_abi.rs:274:28: warning: unused variable: `ret`: help: if this is intentional, prefix it with an underscore: `_ret`
+src\shadow_mode.rs:137:13: warning: unused variable: `name`: help: if this is intentional, prefix it with an underscore: `_name`
+src\associated_types\bounds.rs:117:9: warning: unused variable: `impl_type`: help: if this is intentional, prefix it with an underscore: `_impl_type`
+src\metrics_dashboard.rs:78:13: warning: variable does not need to be mutable
+src\ast_to_mir.rs:3824:51: warning: unused variable: `struct_name`: help: if this is intentional, prefix it with an underscore: `_struct_name`
+src\ast_to_mir.rs:5521:29: warning: unused variable: `param_name`: help: if this is intentional, prefix it with an underscore: `_param_name`
+src\mir_optimize.rs:761:13: warning: unused variable: `loop_block_ids`: help: if this is intentional, prefix it with an underscore: `_loop_block_ids`
+src\mir_optimize.rs:1264:108: warning: unused variable: `ty`: help: if this is intentional, prefix it with an underscore: `_ty`
+src\mir_to_ir.rs:134:13: warning: variable does not need to be mutable
+src\mir_to_ir.rs:136:17: warning: unused variable: `local`: help: if this is intentional, prefix it with an underscore: `_local`
+src\mir_to_ir.rs:2548:56: warning: unused variable: `vtable`: help: try ignoring the field: `vtable: _`
+src\mir_validator.rs:257:20: warning: irrefutable `if let` pattern
+src\parser.rs:1999:17: warning: variable does not need to be mutable
+src\parser.rs:2730:13: warning: variable does not need to be mutable
+src\parser.rs:2730:13: warning: unused variable: `guard`: help: if this is intentional, prefix it with an underscore: `_guard`
+src\semantic\mod.rs:2816:76: warning: unnecessary `unsafe` block: unnecessary `unsafe` block
+src\semantic\mod.rs:2956:13: warning: unused variable: `sig_count`: help: if this is intentional, prefix it with an underscore: `_sig_count`
+src\semantic\mod.rs:2957:13: warning: unused variable: `discovered`: help: if this is intentional, prefix it with an underscore: `_discovered`
+src\arena_to_mir.rs:3669:29: warning: unused variable: `trait_name`: help: try ignoring the field: `trait_name: _`
+src\arena_to_mir.rs:3672:29: warning: unused variable: `substitution`: help: try ignoring the field: `substitution: _`
+src\arena_to_mir.rs:3716:46: warning: unused variable: `method_name`: help: try ignoring the field: `method_name: _`
+src\arena_to_mir.rs:4157:32: warning: unused variable: `pairs`: help: try ignoring the field: `pairs: _`
+src\lsp\symbols.rs:679:5: warning: unused variable: `file_id`: help: if this is intentional, prefix it with an underscore: `_file_id`
+src\lsp\symbols.rs:1160:9: warning: unused variable: `id`: help: if this is intentional, prefix it with an underscore: `_id`
+src\certification_engine.rs:942:22: warning: unused variable: `ctx`: help: if this is intentional, prefix it with an underscore: `_ctx`
+src\certification_engine.rs:966:22: warning: unused variable: `ctx`: help: if this is intentional, prefix it with an underscore: `_ctx`
+src\certification_engine.rs:984:19: warning: unused variable: `ctx`: help: if this is intentional, prefix it with an underscore: `_ctx`
+src\certification_engine.rs:1002:17: warning: unused variable: `ctx`: help: if this is intentional, prefix it with an underscore: `_ctx`
+src\certification_engine.rs:2362:23: warning: unused variable: `err`: help: if this is intentional, prefix it with an underscore: `_err`
+src\lib.rs:3393:4: warning: function `e021_compile_to_ir` is never used
+src\semantic_arena.rs:3321:8: warning: associated function `string_to_shahin_type` is never used
+src\type_inference\integration_tests.rs:17:4: warning: function `num` is never used
+src\type_inference\integration_tests.rs:21:4: warning: function `string` is never used
+src\type_inference\integration_tests.rs:25:4: warning: function `var` is never used
+src\type_inference\integration_gates.rs:31:8: warning: struct `TestHarness` is never constructed
+src\type_inference\integration_gates.rs:37:4: warning: function `parse_source` is never used
+src\type_inference\integration_gates.rs:56:4: warning: function `run_engine` is never used
+src\type_inference\integration_gates.rs:64:4: warning: function `run_engine_no_panic` is never used
+src\trait_solver\trait_projection.rs:13:5: warning: field `arena` is never read
+src\trait_solver\normalization.rs:11:5: warning: field `arena` is never read
+src\associated_types\resolver.rs:17:5: warning: field `arena` is never read
+src\associated_types\bounds.rs:16:5: warning: field `constraint_generator` is never read
+src\interaction_tests.rs:9:4: warning: function `record_interaction` is never used
+src\parser.rs:373:8: warning: methods `peek_nth_is` and `parse_struct_fields` are never used
+src\semantic\mod.rs:813:5: warning: field `arena` is never read
+warning: `shahin` (lib) generated 97 warnings (run `cargo fix --lib -p shahin` to apply 76 suggestions)
+src\bin\xtask.rs:24:5: warning: field `context` is never read
+src\main.rs:66:5: warning: unused import: `semantic::SemanticAnalyzer`
+src\main.rs:567:9: warning: variable does not need to be mutable
+src\main.rs:429:9: warning: unused variable: `use_shadow`: help: if this is intentional, prefix it with an underscore: `_use_shadow`
+src\main.rs:430:9: warning: unused variable: `no_shadow`: help: if this is intentional, prefix it with an underscore: `_no_shadow`
+src\main.rs:564:9: warning: unused variable: `stdlib_header`: help: if this is intentional, prefix it with an underscore: `_stdlib_header`
+src\main.rs:788:39: warning: value assigned to `pass_mgr_run_count` is never read: this value is reassigned later and never used
+src\main.rs:789:34: warning: value assigned to `pm_last_pass` is never read: this value is reassigned later and never used
+   Compiling shahin v0.1.0 (A:\wtd.worktrees\p1_exec\wtd)
+warning: `shahin` (bin "xtask") generated 1 warning
+warning: `shahin` (bin "shahin") generated 7 warnings (run `cargo fix --bin "shahin" -p shahin` to apply 5 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.96s
+     Running tests\p1_control_ledger.rs (target\debug\deps\p1_control_ledger-4cd6021446a6ff89.exe)
+
+running 1 test
+=======================================================================
+P1 CONTROL LEDGER — order §5 record
+fixture: tests/reproducers/nested_struct_literal.sha
+sha256 self-test passes: true
+=======================================================================
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+
+  [pre-forge control] honest ast_to_mir manifest vs its own body
+    actual = Pass { observed: AstToMir, stage: MirOpt, hash: "7ac077796ecc3b23543b536fb54b41ad49fc2e57c1b9219e6da72e7c077c139d" }
+    -> the later rejection cannot be blamed on an unrelated defect.
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+
+CONTROL      : NC-7
+  purpose    : a self-consistent manifest lying about its lowering authority must be rejected
+  mutation   : anchor.authority := ArenaToMir on every anchor; all content digests, stage, binary identity, source identity, arena identity and pass-manager state left truthful
+  expected   : RejectAuthorityForgery { claimed: ArenaToMir, observed: AstToMir }
+  actual     : RejectAuthorityForgery { claimed: ArenaToMir, observed: AstToMir }
+  class      : RejectAuthorityForgery (re-derivation observed the true authority; forged manifest still passed validate() = structural validation is therefore insufficient on its own, which is the point of the gate)
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+
+  [positive control] per-anchor verification
+    stage=MIR      opt=not-applicable   authority=ArenaToMir arena_diverged=false artifact_hash==witness_hash=true verdict=Pass { observed: ArenaToMir, stage: Mir, hash: "27b9acfd90b0b066b862ff72bec4b793e1aa1abefd733ab62bb18e393b3d4958" }
+    stage=MIR-OPT  opt=not-applicable   authority=ArenaToMir arena_diverged=false artifact_hash==witness_hash=true verdict=Pass { observed: ArenaToMir, stage: MirOpt, hash: "09512474677733a8a753cc65f0b0f1f0b63ef454169699e5f80312a1119c3fd9" }
+    stage=LLVM-IR  opt=pre-passmanager  authority=ArenaToMir arena_diverged=false artifact_hash==witness_hash=true verdict=Pass { observed: ArenaToMir, stage: LlvmIr, hash: "b643aa0a95b896aeea5eba74f5eaab8fc23692341d44533d49d4f3400941905a" }
+    stage=LLVM-IR  opt=post-passmanager authority=ArenaToMir arena_diverged=false artifact_hash==witness_hash=true verdict=Pass { observed: ArenaToMir, stage: LlvmIr, hash: "2cdca92a17cbf1a66bcf9c14183623ff443582ac4079fb0accdc512b328e0437" }
+
+CONTROL      : POSITIVE (order §12)
+  purpose    : the canonical production path must verify end to end, on hashes rather than labels
+  mutation   : none — unmutated production scenario: authority=ArenaToMir, ArenaPolicy::Canonical, optimizer run
+  expected   : Pass for every anchor, and artifact_hash == witness_hash for each
+  actual     : Pass for every anchor, and artifact_hash == witness_hash for each
+  class      : Pass — established by content-hash re-derivation, NOT by the "ArenaToMir" label; the label is cross-checked only after the hash agrees
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+
+  [non-vacuity] ast_to_mir MIR sha256  = 74285d1b62a2a24f6441f65ae1593765e18c2ee0158f1b0250ddee25d1a7ac49
+  [non-vacuity] ArenaToMir MIR sha256  = 27b9acfd90b0b066b862ff72bec4b793e1aa1abefd733ab62bb18e393b3d4958
+  [non-vacuity] bodies differ           = true
+
+CONTROL      : N1 = NC-1
+  purpose    : an ast_to_mir artifact must not satisfy an ArenaToMir-only authority check
+  mutation   : present a genuine ast_to_mir MIR body against a manifest whose authority is ArenaToMir
+  expected   : rejection
+  actual     : RejectBodyDigestMismatch { claimed: "27b9acfd90b0b066b862ff72bec4b793e1aa1abefd733ab62bb18e393b3d4958", actual: "74285d1b62a2a24f6441f65ae1593765e18c2ee0158f1b0250ddee25d1a7ac49" }
+  class      : RejectBodyDigestMismatch
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+
+  [N2] per-authority lowering entry counter
+    authority=ast_to_mir  entry_count 12 -> 13 (delta 1)
+    authority=ArenaToMir  entry_count 14 -> 15 (delta 1)
+
+CONTROL      : N2 = NC-2
+  purpose    : authority must originate at the lowering call site, never be a supplied string
+  mutation   : none — the counters are incremented inside ast_to_mir::generate_mir_from_program and ArenaToMir::generate_mir themselves
+  expected   : each authority's entry counter advances by >= 1 for its own path only
+  actual     : each authority's entry counter advances by >= 1 for its own path only
+  class      : Pass — observed counter advance, so the label is backed by a path that actually ran
+
+  [N3] EMPTY_MD5 = d41d8cd98f00b204e9800998ecf8427e
+  [N3] validate() on fixture_identity = EMPTY_MD5 -> [EmptyFixture]
+  [N3] validate() on fixture_identity = ""        -> [EmptyFixture]
+
+CONTROL      : N3 = NC-3
+  purpose    : the vacuous-manifest hole (MD5 of the empty string) must be rejected
+  mutation   : manifest.fixture_identity := d41d8cd98f00b204e9800998ecf8427e ; and separately := ""
+  expected   : validate() rejects both
+  actual     : validate() rejects both
+  class      : EmptyFixture (in both cases) — so a vacuous manifest cannot be valid merely because it is syntactically well formed
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+
+  [N4] stage separability, by content hash and by token
+    stage=Mir      token=MIR      bytes=4501   sha256=74285d1b62a2a24f6441f65ae1593765e18c2ee0158f1b0250ddee25d1a7ac49
+    stage=MirOpt   token=MIR-OPT  bytes=4386   sha256=7ac077796ecc3b23543b536fb54b41ad49fc2e57c1b9219e6da72e7c077c139d
+    stage=LlvmIr   token=LLVM-IR  bytes=5728   sha256=781169e7d79521b342507d917fc1c3512add3cfcf320143177e778b72625bd3a
+
+CONTROL      : N4 = NC-4
+  purpose    : MIR, MIR-OPT and LLVM-IR must be mechanically separable, never inferred from stdout
+  mutation   : none — three stages derived from one fixture under one authority
+  expected   : 3 pairwise-distinct content hashes and 3 distinct machine tokens
+  actual     : 3 pairwise-distinct content hashes and 3 distinct machine tokens
+  class      : Pass — separability is by content hash; the token is a cross-check, not the oracle
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+
+CONTROL      : N5 = NC-5
+  purpose    : a body of the wrong stage must not satisfy another stage's anchor
+  mutation   : present the genuine LLVM-IR body against the MIR anchor (right authority, wrong stage)
+  expected   : rejection
+  actual     : RejectBodyDigestMismatch { claimed: "74285d1b62a2a24f6441f65ae1593765e18c2ee0158f1b0250ddee25d1a7ac49", actual: "781169e7d79521b342507d917fc1c3512add3cfcf320143177e778b72625bd3a" }
+  class      : RejectBodyDigestMismatch
+
+  [N6] compiler_binary_identity := "unknown" -> [SentinelValue("compiler_binary_identity")]
+  [N6] compiler_binary_identity := ""        -> [MissingBinaryIdentity]
+
+CONTROL      : N6 = NC-6
+  purpose    : guessed/defaulted provenance must be refused, not tolerated because the JSON parses
+  mutation   : compiler_binary_identity := "unknown" ; and separately := ""
+  expected   : validate() rejects both
+  actual     : validate() rejects both
+  class      : SentinelValue for "unknown"; MissingBinaryIdentity for "" — so "unknown" cannot become a successful provenance value merely by being syntactically valid
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+
+  [NC-8] HeadFaithful arena: lowering=70 codegen=Some(71) diverged=true
+  [NC-8] Canonical   arena: lowering=81 codegen=Some(81) diverged=false
+
+CONTROL      : NC-8
+  purpose    : HEAD's fresh-codegen-arena behaviour must remain observable, and must NOT be repaired
+  mutation   : ArenaPolicy::HeadFaithful (reproduces HEAD's determinism.rs / certification.rs pattern of building a second arena for codegen)
+  expected   : arena divergence detected, and surfaced as an explicit failure
+  actual     : arena divergence detected, and surfaced as an explicit failure
+  class      : RejectArenaDivergence — OBS-1 stays a first-class observation channel; the production Canonical relationship is separately shown NOT to diverge
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+
+  [V4] classify(ast_to_mir body)   = Matched { authority: AstToMir, hash: "74285d1b62a2a24f6441f65ae1593765e18c2ee0158f1b0250ddee25d1a7ac49" }
+  [V4] classify(ArenaToMir body)  = Matched { authority: ArenaToMir, hash: "27b9acfd90b0b066b862ff72bec4b793e1aa1abefd733ab62bb18e393b3d4958" }
+
+CONTROL      : V4 / ASM-1
+  purpose    : classification must be impossible to perform from a label
+  mutation   : none — `classify` takes no manifest and no authority argument; only bytes
+  expected   : each body classified by re-derivation, matching its true authority
+  actual     : each body classified by re-derivation, matching its true authority
+  class      : Matched for both — the oracle is content re-derivation, so relabelling an anchor cannot change the outcome (that is exactly the NC-7 result)
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+
+  [V5] derive ast_to_mir  -> own_delta=1 other_delta=0
+  [V5] derive ArenaToMir -> own_delta=1 other_delta=0
+
+CONTROL      : V5 / ASM-4
+  purpose    : the two lowering code paths must be provably distinct, not merely differently labelled
+  mutation   : none — entry-counter deltas around one derivation, measured under the derive lock
+  expected   : own counter advances, other counter stays at 0
+  actual     : own counter advances, other counter stays at 0
+  class      : Pass — measured under DERIVE_LOCK so the delta is attributable and not contaminated by a concurrent derivation
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+
+  [§7] MIR-opt without an optimizer -> absent, reason = optimizer not executed on this path; MIR-opt absent by construction
+  [§7] manifest.anchor(MirOpt)    = None
+  [§7] manifest.anchor(Mir)       = present = true
+  [§7] recorded absent stages     = [(MirOpt, "optimizer not executed on this path; MIR-opt absent by construction"), (LlvmIr, "post-passmanager not requested")]
+
+CONTROL      : Order §7 / §4
+  purpose    : a stage that does not exist must be represented explicitly, never substituted by another stage's hash
+  mutation   : ArenaPolicy::Canonical with the optimizer NOT run, so the MIR-opt stage genuinely does not exist
+  expected   : explicit absent record with a reason; no MIR-opt anchor; MIR anchor still present
+  actual     : explicit absent record with a reason; no MIR-opt anchor; MIR anchor still present
+  class      : Absent { reason } — the unoptimized MIR hash is NOT reused as the MIR-opt hash, and the stage is not inferred from stdout
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف هيكل: موقع (normalized: موقع) مع الحقول المستخرجة
+  ✓ تعريف هيكل: نطاق (normalized: نطاق) مع الحقول المستخرجة
+  ✓ تعريف دالة (البيان 3): نطاق_جديد : دالة(عدد, عدد, عدد, عدد) -> هيكل نطاق {البدايه: هيكل موقع {السطر: عدد, العمود: عدد}, النهايه: هيكل موقع {السطر: عدد, العمود: عدد}}
+  ✓ تعريف دالة (البيان 4): الرئيسيه : دالة() -> عدد
+    ✓ الوصول للحقل: نطاق.البدايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.السطر -> عدد
+    ✓ الوصول للحقل: نطاق.النهايه -> هيكل موقع {السطر: عدد, العمود: عدد}
+    ✓ الوصول للحقل: موقع.العمود -> عدد
+✅ التحليل الدلالي ناجح!
+
+  [§8] LLVM pre-PassManager  anchor: sha256=b612ba6448c83f43fe0ba08ebd29fb8ff2a8fec0c62a8986bc9c5f9fcdca4130 bytes=6552
+  [§8] LLVM post-PassManager anchor: sha256=781169e7d79521b342507d917fc1c3512add3cfcf320143177e778b72625bd3a bytes=5728
+  [§8] entry_point=RunPass run_count=6
+  [§8] pre hash == post hash on this fixture: false
+
+CONTROL      : Order §8
+  purpose    : pre- and post-PassManager LLVM must be separate artifacts, never one undifferentiated field
+  mutation   : none — one run, both optimizer states anchored
+  expected   : exactly one pre anchor and one post anchor, with an observed run_count >= 6
+  actual     : exactly one pre anchor and one post anchor, with an observed run_count >= 6
+  class      : Pass — the two states are distinct ANCHORS carrying distinct optimizer-state labels, even where the two bodies happen to coincide on a given fixture. entry_point is mandatory because run_count only increments inside run_pass, never in run_pipeline
+
+=======================================================================
+LEDGER COMPLETE — no row's expected verdict differed from its actual verdict.
+=======================================================================
+test control_ledger ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.08s

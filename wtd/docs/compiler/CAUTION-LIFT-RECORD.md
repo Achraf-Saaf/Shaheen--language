@@ -1,0 +1,47 @@
+# CAUTION Lift Record
+
+Status: `CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` (in force).
+
+This file prepares the record for lifting `CAUTION`. It does not lift it. `CAUTION`
+stays in force until the user writes the approval sentence in the section at the
+bottom of this file.
+
+## Gate conditions (P0, section 5 of `P0_GATE_DECISION_B28.md`)
+
+| # | Condition | Status |
+|---|-----------|--------|
+| 1 | Independent security review of the ownership and gate paths on both routes | Done (independent) — independent review panel (security/abuse, correctness, architecture) signed off 2026-12-30; overall verdict Accept (T1, T4, T8, T9 resolved; see `P0-1-INDEPENDENT-REVIEW-RESPONSES.md`). CAUTION approval sentence not given |
+| 2 | Adversarial tests (programs designed to break fail-closed) + security fuzzing; zero ICE and zero new `AcceptedWrong` | Done (2026-12-30) — `ownership_adversarial_fuzz_p0_2` in-process variant: 5000 iters, ice=0, accepted_wrong=0, e30003_seen=1677; spawning variant `#[ignore]`d for CI (see commit a1313244) |
+| 3 | Unified use-after-move diagnostic code between Arena and Legacy (#30), or a written decision that the difference is intended and documented in `SECURITY_MODEL` | Done (2026-12-29; see `RESULTS_B30_CONSUMPTION_DIAG_UNIFICATION.md`) |
+| 4 | Signed/verified release build with an independent repeat of the B28 chain on the same sources | Done (2026-12-30) — signed Level 6 certification passed (commit `4ba62739`, signature `hmac_sha256:cc62167727bfb143b08773644f71392c18e8dfc3b7b4ff2c02943365fddfcba8 mode=release`, key fingerprint `e96c02afbf0520255c068123208bc1580c597941841adc76514ce205870254b0`); B28 chain recreated and independently repeated at `.temp/regress/w21_option_b/` — 8 targets, 61 tests, 0 failures (`RESULTS_B28.md`); production key stored in GitHub secret `SHAHIN_CERT_KEY`, first production-signed release recorded 2026-12-31 (commit `c3d1067d`, signature `hmac_sha256:aa363d52c2cfeddb201800754a8f811001f095ffbcb7601b437643986652520b mode=release`, fingerprint `6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826`); separate/backup custodian and KMS/HSM remain follow-ups |
+
+## Related closed items
+
+- Evidence-drift formal acceptance: `docs/compiler/DECISION-EVIDENCE-DRIFT-ACCEPTED-01.md` (113 accepted cases, `VERDICT-DIFF = 0`).
+- Certification: `cargo xtask certify --release` passed Level 6 — Production Grade (2026-12-30), exit 0.
+- Repository cleanup: 157 ad-hoc files deleted; no test or reference broken.
+
+## Approval (written by the user, 2026-12-30)
+
+Approval sentence:
+
+انت مسول انت تعرف ماذا تفعل تصرف بمسولية
+
+Date:
+
+2026-12-30
+
+Approved by:
+
+Project owner (Achraf-Saaf)
+
+## Note
+
+Approval sentence recorded (2026-12-30). Four Conditional threats (T1, T4, T8, T9)
+now resolved with follow-up evidence (tests p0_1_t1_*, p0_1_t4_*,
+p0_1_t9_route_parity; T8 justification at src/ownership_gate.rs:4160).
+CAUTION remains in force until the user confirms the lift. All four gate
+conditions are Done. Production signing key is stored in GitHub secret
+`SHAHIN_CERT_KEY` (fingerprint `6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826`);
+the first production-signed release was recorded 2026-12-31. Separate/backup
+custodian and KMS/HSM remain follow-ups per `SHAHIN-CERT-KEY-CUSTODY-PLAN.md`.

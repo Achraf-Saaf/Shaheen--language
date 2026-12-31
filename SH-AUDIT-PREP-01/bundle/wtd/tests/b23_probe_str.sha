@@ -1,0 +1,5 @@
+// Probe: whole-string move (return moves the value)
+دالة foo() -> نص {
+    متغير س = "مرحبا"
+    رجع س
+}

@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "slice": "p1-t2-option-copy-2026-12-17",
+  "comment": "P1/T2 (L-01): Option<T>/Result<T,E> are Copy exactly when every carried payload is Copy. Each mutation flips one derivation; its named controls must fail, and the runner restores src/semantic_arena.rs byte-for-byte with a verified SHA-256.",
+  "mutations": [
+    {
+      "name": "t2-optional-copy-always-on",
+      "file": "src/semantic_arena.rs",
+      "find": "let is_copy = self.type_prop_map.is_copy(inner.0);",
+      "replace": "let is_copy = true;",
+      "occurrences": 1,
+      "cargo": ["test", "--offline", "--test", "p1_t2_option_copy_controls", "-j", "2"],
+      "killer_tests": [
+        "t2_option_string_move_assignment_rejected",
+        "t2_option_string_double_match_rejected",
+        "t2_nested_option_string_move_rejected"
+      ],
+      "note": "Treating every Option as Copy stops consuming owning payloads, so use-after-copy of Option<Str> is wrongly accepted."
+    },
+    {
+      "name": "t2-optional-copy-always-off",
+      "file": "src/semantic_arena.rs",
+      "find": "let is_copy = self.type_prop_map.is_copy(inner.0);",
+      "replace": "let is_copy = false;",
+      "occurrences": 1,
+      "cargo": ["test", "--offline", "--test", "p1_t2_option_copy_controls", "-j", "2"],
+      "killer_tests": [
+        "t2_option_number_copy_assignment_reuse_accepted",
+        "t2_option_number_double_match_accepted",
+        "t2_option_number_after_function_return_copy_accepted",
+        "t2_nested_option_number_copy_accepted"
+      ],
+      "note": "Treating every Option as Move-only rejects reuse of Copy payloads (Option<Number> and nested Copy Options)."
+    },
+    {
+      "name": "t2-result-copy-ignores-error-payload",
+      "file": "src/semantic_arena.rs",
+      "find": "let is_copy = self.type_prop_map.is_copy(ok.0) && self.type_prop_map.is_copy(err.0);",
+      "replace": "let is_copy = self.type_prop_map.is_copy(ok.0);",
+      "occurrences": 1,
+      "cargo": ["test", "--offline", "--test", "p1_t2_option_copy_controls", "-j", "2"],
+      "killer_tests": [
+        "t2_result_owned_error_move_rejected"
+      ],
+      "note": "Ignoring the error payload marks Result<Number, Str> Copy, wrongly accepting reuse after a move."
+    },
+    {
+      "name": "t2-result-copy-ignores-ok-payload",
+      "file": "src/semantic_arena.rs",
+      "find": "let is_copy = self.type_prop_map.is_copy(ok.0) && self.type_prop_map.is_copy(err.0);",
+      "replace": "let is_copy = self.type_prop_map.is_copy(err.0);",
+      "occurrences": 1,
+      "cargo": ["test", "--offline", "--test", "p1_t2_option_copy_controls", "-j", "2"],
+      "killer_tests": [
+        "t2_result_owned_ok_move_rejected"
+      ],
+      "note": "Ignoring the ok payload marks Result<Str, Number> Copy, wrongly accepting reuse after a move."
+    }
+  ]
+}

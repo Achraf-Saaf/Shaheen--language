@@ -1,0 +1,7 @@
+// One field struct test with indentation
+هيكلة نقطة {
+    س: عدد
+}
+دالة الرئيسي() {
+أرجع 0
+}
