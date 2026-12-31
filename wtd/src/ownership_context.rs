@@ -89,7 +89,7 @@ impl OwnershipDiagKind {
         if message.contains("UseAfterPartialMove") || message.contains("بعد نقل جزء منه")
         {
             Self::UseAfterPartialMove
-        } else if message.contains("كاملاً بعد نقل حقل منه")
+        } else if message.contains("بعد نقل حقل منه")
         {
             Self::UseAfterPartialMoveWhole
         } else if message.contains("UseAfterMove")
