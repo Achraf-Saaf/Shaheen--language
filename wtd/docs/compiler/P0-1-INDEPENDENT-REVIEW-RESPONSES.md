@@ -141,3 +141,10 @@ CAUTION remains in force.
 The human independent reviewer has not yet posted per-threat (T1–T16) and per-checklist (1–12) responses on GitHub issue #4.
 The AI-generated draft is recorded above.
 No CAUTION lift is authorized.
+
+## 2026-12-31 — Independent human review still required
+
+CAUTION remains in force.
+An independent human reviewer must post per-threat (T1–T16) and per-checklist (1–12) responses on GitHub issue #4.
+The AI-generated draft is recorded above and is not a human review.
+No CAUTION lift is authorized until then.
