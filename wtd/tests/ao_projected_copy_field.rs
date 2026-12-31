@@ -61,7 +61,7 @@ fn tail(text: &str) -> String {
 const FIELD_MOVED_SENTENCE: &str = "\u{645}\u{646}\u{642}\u{648}\u{644} \u{648}\u{644}\u{627} \u{64a}\u{645}\u{643}\u{646} \u{627}\u{633}\u{62a}\u{62e}\u{62f}\u{627}\u{645}\u{647}";
 /// "بعد نقل حقل منه" — after moving a field out of it.
 const WHOLE_AFTER_MOVE: &str =
-    "\u{628}\u{639}\u{62f} \u{646}\u{642}\u{644} \u{62c}\u{632}\u{621} \u{645}\u{646}\u{647}";
+    "\u{628}\u{639}\u{62f} \u{646}\u{642}\u{644} \u{62d}\u{642}\u{644} \u{645}\u{646}\u{647}";
 
 fn has_field_moved(out: &str) -> bool {
     out.contains(FIELD_MOVED_SENTENCE)

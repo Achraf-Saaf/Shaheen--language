@@ -89,7 +89,7 @@ impl OwnershipDiagKind {
         if message.contains("UseAfterPartialMove") || message.contains("بعد نقل جزء منه")
         {
             Self::UseAfterPartialMove
-        } else if message.contains("بعد نقل حقل منه")
+        } else if message.contains("كاملاً بعد نقل حقل منه")
         {
             Self::UseAfterPartialMoveWhole
         } else if message.contains("UseAfterMove")
@@ -193,14 +193,6 @@ fn extract_ownership_variable(
             if let Some(end) = inner.find('"') {
                 return Some(inner[..end].to_string());
             }
-        }
-    }
-    // Engine messages may wrap the variable in double quotes, e.g.
-    // "لا يمكن استخدام \"ع\" كاملاً بعد نقل حقل منه".
-    if let Some(start) = message.find('"') {
-        let rest = &message[start + 1..];
-        if let Some(end) = rest.find('"') {
-            return Some(rest[..end].to_string());
         }
     }
     extract_symbol_name(message).and_then(|n| sym_strs.get(&SymbolId(n)).cloned())

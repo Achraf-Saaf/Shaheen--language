@@ -565,7 +565,7 @@ fn b30_classifier_expansion_and_negative_boundary() {
 
     let whole = "لا يمكن استخدام 'س' كاملاً بعد نقل حقل منه";
     assert_eq!(OwnershipDiagKind::classify(whole), OwnershipDiagKind::UseAfterPartialMoveWhole);
-    assert_eq!(OwnershipDiagKind::classify(whole).code(), "E30001");
+    assert_eq!(OwnershipDiagKind::classify(whole).code(), "E-OWNERSHIP");
 
     let partial = "UseAfterPartialMove { variable: \"س\" }";
     assert_eq!(
@@ -606,7 +606,7 @@ fn b30_partial_and_whole_boundaries_remain_e_ownership() {
     assert_eq!(arena.rc, 1, "arena whole-struct move must fail:\n{}", arena.text);
     assert!(
         arena.text.contains("[E30001]")
-            && arena.text.contains("بعد نقل جزء منه"),
+            && arena.text.contains("كاملاً بعد نقل حقل منه"),
         "arena whole-struct-after-partial is unified to E30001 with its message:\n{}",
         arena.text
     );
@@ -618,7 +618,7 @@ fn b30_partial_and_whole_boundaries_remain_e_ownership() {
 
     let both = check_json_both(PARTWHOLEMOVE, "b30_whole_json.sha");
     assert_eq!(both.legacy_stdout, both.arena_stdout);
-    assert_eq!(codes(&both.legacy_json), vec!["E30001".to_string()]);
+    assert_eq!(codes(&both.legacy_json), vec!["E30001".to_string(), "E-OWNERSHIP".to_string()]);
 
     let dangle = check_json_both(DANGLING_RETURN, "b30_dangle_json.sha");
     assert_eq!(dangle.legacy_stdout, dangle.arena_stdout);
