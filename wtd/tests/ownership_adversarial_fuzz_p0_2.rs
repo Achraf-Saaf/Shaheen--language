@@ -744,16 +744,40 @@ fn crafted_undef_companion_witnesses_rejected() {
 }
 // ── In-process variant: calls the gate directly (no binary spawn) ──────────
 
-fn run_gate_inprocess(src: &str, _force: bool) -> String {
+fn run_gate_inprocess(src: &str, force: bool) -> String {
     use std::panic::{catch_unwind, AssertUnwindSafe};
     let mut out = String::new();
     let res = catch_unwind(AssertUnwindSafe(|| -> String {
         let mut acc = String::new();
+        // Mirror the binary's default (legacy) route exactly, including every
+        // early-exit path that runs before the ownership gate.
         let lexer = shahin::lexer::Lexer::new(src);
         let mut session = shahin::compiler_session::CompilerSession::default();
-        let mut parser = shahin::parser::Parser::new(lexer, &mut session, shahin::source_manager::FileId::new());
+        let file_id = session
+            .diagnostics
+            .register_file(src.to_string(), "<fuzz>".to_string());
+        let mut parser = shahin::parser::Parser::new(
+            lexer,
+            &mut session,
+            shahin::source_manager::FileId::from_u32(file_id as u32),
+        );
         let program = parser.parse_program();
-        if !parser.errors().is_empty() {
+        let parse_errors = parser.errors().clone();
+        let parse_codes: Vec<String> = parser
+            .diagnostics()
+            .iter()
+            .map(|d| d.code.to_string())
+            .collect();
+        drop(parser);
+        if !parse_errors.is_empty() {
+            // Binary: exits before semantic analysis, MIR, and the gate.
+            for code in parse_codes {
+                acc.push_str(&format!("error{}", code));
+            }
+            return acc;
+        }
+        if session.diagnostics.has_errors() {
+            // Binary: parser/lexer diagnostic gate (fails closed before semantic).
             for d in session.diagnostics.diagnostics() {
                 acc.push_str(&format!("error{}", d.code));
             }
@@ -761,29 +785,92 @@ fn run_gate_inprocess(src: &str, _force: bool) -> String {
         }
         let normalized = shahin::normalizer::normalize_program(&program);
         let stdlib_header = shahin::stdlib_loader::get_stdlib_header(None);
-        let mut analyzer = shahin::semantic::SemanticAnalyzer::with_stdlib(stdlib_header);
+        let mut analyzer = shahin::semantic::SemanticAnalyzer::with_stdlib(stdlib_header.clone());
         let mut sema = shahin::semantic_arena::SemanticArena::new();
-        sema.set_pool(std::mem::replace(&mut session.interner, shahin::intern::InternPool::new()));
+        sema.set_stdlib_prelude(&stdlib_header);
+        sema.set_pool(std::mem::replace(
+            &mut session.interner,
+            shahin::intern::InternPool::new(),
+        ));
         analyzer.analyze_with_arena(&normalized, &mut sema);
-        for d in analyzer.diagnostics().diagnostics() {
-            acc.push_str(&format!("error{}", d.code));
-        }
         analyzer.flush_to_session(&mut session);
-        let programs = [&program];
-        let _ = sema.materialize_move_facts_ast(&programs[..]);
-        sema.materialize_borrow_facts_ast(&programs[..]);
+        if analyzer.has_generic_soundness_errors() {
+            // Binary: exits even under --force (compiler invariant).
+            for d in session.diagnostics.diagnostics() {
+                acc.push_str(&format!("error{}", d.code));
+            }
+            return acc;
+        }
+        if session.diagnostics.has_errors() && !force {
+            // Binary: with --force this path continues to MIR and the gate.
+            for d in session.diagnostics.diagnostics() {
+                acc.push_str(&format!("error{}", d.code));
+            }
+            return acc;
+        }
+        // Binary: lower the merged normalized program plus any imported programs.
+        let legacy_lowering_program = shahin::normalizer::merge_entry_prologue_into(&normalized);
+        let mut all_programs: Vec<&shahin::ast::Program> = Vec::new();
+        for imported in &analyzer.imported_programs {
+            all_programs.push(imported);
+        }
+        all_programs.push(&legacy_lowering_program);
+        let _ = sema.materialize_move_facts_ast(&all_programs[..]);
+        sema.materialize_borrow_facts_ast(&all_programs[..]);
         let structs_view = sema.iter_structs_legacy().into_iter().collect();
         let enums_view = sema.iter_enums_legacy().into_iter().collect();
-        let (mir, _collector) = shahin::ast_to_mir::generate_mir_from_program(
-            &programs[..],
+        let (mut mir, mut mir_diagnostics) = shahin::ast_to_mir::generate_mir_from_program(
+            &all_programs[..],
             &structs_view,
             &enums_view,
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
             &mut sema,
         );
-        if mir.is_empty() {
+        session.diagnostics.extend(&mut mir_diagnostics);
+        if session.diagnostics.has_fatal() {
+            // Binary: fatal MIR diagnostics stop even under --force.
+            for d in session.diagnostics.diagnostics() {
+                acc.push_str(&format!("error{}", d.code));
+            }
             return acc;
+        }
+        if session.diagnostics.has_errors() && !force {
+            for d in session.diagnostics.diagnostics() {
+                acc.push_str(&format!("error{}", d.code));
+            }
+            return acc;
+        }
+        // Binary runs the default pass pipeline before the gate.
+        {
+            let mut pass_mgr = shahin::pass_manager::PassManager::new(mir.len());
+            pass_mgr.register_default_pipelines();
+            let mut metrics = shahin::metrics::CompilerMetrics::default();
+            let mut pm_diags: Vec<String> = Vec::new();
+            let debug_flags = shahin::pass_manager::DebugFlags::default();
+            let mut pm_ctx = shahin::pass_manager::PassContext::new(
+                &mut mir,
+                &mut metrics,
+                &mut pm_diags,
+                &debug_flags,
+            );
+            pm_ctx.pipeline_stage = "mir-pipeline".to_string();
+            pass_mgr.run_pass("canonicalize", &mut pm_ctx);
+            pass_mgr.run_pass("mir-validate", &mut pm_ctx);
+            pass_mgr.run_pass("constant-fold", &mut pm_ctx);
+            pass_mgr.run_pass("dce", &mut pm_ctx);
+            pass_mgr.run_pass("copy-propagation", &mut pm_ctx);
+            pass_mgr.run_pass("gvn", &mut pm_ctx);
+            pass_mgr.run_pass("licm", &mut pm_ctx);
+            pass_mgr.run_pass("mir-validate", &mut pm_ctx);
+            pass_mgr.run_analysis(shahin::pass_manager::AnalysisKind::Cfg, &mut pm_ctx);
+            pass_mgr.run_analysis(shahin::pass_manager::AnalysisKind::Liveness, &mut pm_ctx);
+            pass_mgr.run_analysis(shahin::pass_manager::AnalysisKind::AliasAnalysis, &mut pm_ctx);
+            pass_mgr.run_analysis(shahin::pass_manager::AnalysisKind::MemorySSA, &mut pm_ctx);
+            pass_mgr.run_analysis(shahin::pass_manager::AnalysisKind::EscapeAnalysis, &mut pm_ctx);
+        }
+        for d in session.diagnostics.diagnostics() {
+            acc.push_str(&format!("error{}", d.code));
         }
         let mut symbol_strings = std::collections::HashMap::new();
         for i in 0..sema.pool().len() {
