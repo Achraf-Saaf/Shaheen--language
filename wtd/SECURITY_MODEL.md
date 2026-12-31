@@ -271,3 +271,20 @@ let b = box { content: "a" }
 let m = b.content          // non-Copy field move
 let b2 = b                 // refused: whole struct moved
 ```
+
+## E30001: whole-struct use after a non-Copy field move
+
+E30001 (`UseAfterPartialMoveWhole`) is reported when a whole struct is used after one of its non-Copy fields has been moved.
+
+- A `Copy` field move does not trigger E30001; the struct stays usable.
+- A non-Copy field move invalidates the whole struct and reports E30001.
+- The refusal is fail-closed on both routes.EOF
+git add wtd/SECURITY_MODEL.md && git commit -m "Document E30001 whole-struct use after non-Copy field move and Copy exemption" 2>&1 | tail -2 && git push origin main 2>&1 | tail -2 && git status --short --branch
+
+## E30001: whole-struct use after a non-Copy field move
+
+E30001 (`UseAfterPartialMoveWhole`) is reported when a whole struct is used after one of its non-Copy fields has been moved.
+
+- A `Copy` field move does not trigger E30001; the struct stays usable.
+- A non-Copy field move invalidates the whole struct and reports E30001.
+- The refusal is fail-closed on both routes.
