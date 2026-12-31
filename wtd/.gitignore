@@ -105,3 +105,7 @@ tests/write_golden.py
 /b25b_runtmp/
 /.pytest_cache/
 /tests/.pytest_cache/
+
+# Local LLVM toolchain (user-provided, not part of repo)
+clang+llvm-*/
+wtd/clang+llvm-*/
