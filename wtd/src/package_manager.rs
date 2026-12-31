@@ -483,7 +483,11 @@ mod tests {
 
     #[test]
     fn test_add_dependency() {
-        let mut pm = PackageManager::new(PathBuf::from("."));
+        // Use an isolated directory: `add_dependency` saves shahin.toml, and
+        // writing to the crate root dirties the tracked manifest in a clean
+        // checkout (line-ending mismatch under core.autocrlf=true).
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut pm = PackageManager::new(dir.path().to_path_buf());
         pm.manifest = Some(PackageManifest::new(
             "test".to_string(),
             "0.1.0".to_string(),
@@ -495,5 +499,6 @@ mod tests {
         let deps = pm.list_dependencies().unwrap();
         assert_eq!(deps.len(), 1);
         assert_eq!(deps[0].0, "dep1");
+        assert!(dir.path().join("shahin.toml").exists());
     }
 }
