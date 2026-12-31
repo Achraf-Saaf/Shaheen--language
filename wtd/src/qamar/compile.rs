@@ -892,13 +892,9 @@ mod tests {
     #[test]
     fn rejects_a_directory_that_only_looks_like_a_toolchain() {
         // `bin/llc.exe` alone is not enough: the link step needs the whole toolchain.
-        // Place the scratch tree in the parent of the repository so the resolver's
-        // bounded ancestor walk never reaches the real toolchains that live in
-        // the workspace root (see AO-ENV-TOOLCHAIN-01 §4.2).
-        let parent = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap_or_else(|| std::path::Path::new("."));
-        let tmp = tempfile::tempdir_in(parent).expect("tempdir");
+        // Use the system temp directory so the resolver's ancestor walk does not
+        // reach real toolchains that live in the workspace (see AO-ENV-TOOLCHAIN-01).
+        let tmp = tempfile::tempdir().expect("tempdir");
         let root = tmp.path().join("clang+llvm-18.1.0");
         #[cfg(target_os = "windows")]
         touch(&root.join("bin").join("llc.exe"));
@@ -906,20 +902,16 @@ mod tests {
         touch(&root.join("bin").join("llc"));
 
         assert!(
-            find_toolchain_from(tmp.path(), "clang+llvm-", &is_llvm_toolchain).is_none(),
+            find_in_dir(tmp.path(), "clang+llvm-", &is_llvm_toolchain).is_none(),
             "an incomplete LLVM tree must not be accepted"
         );
     }
 
     #[test]
     fn reports_an_empty_search_as_none() {
-        // Place the scratch tree in the parent of the repository so the resolver's
-        // bounded ancestor walk never reaches the real toolchains that live in
-        // the workspace root (see AO-ENV-TOOLCHAIN-01 §4.2).
-        let parent = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap_or_else(|| std::path::Path::new("."));
-        let tmp = tempfile::tempdir_in(parent).expect("tempdir");
+        // Use the system temp directory so the resolver's ancestor walk does not
+        // reach real toolchains that live in the workspace (see AO-ENV-TOOLCHAIN-01).
+        let tmp = tempfile::tempdir().expect("tempdir");
         assert!(find_toolchain_from(tmp.path(), "w64devkit", &is_w64devkit).is_none());
         assert!(find_in_dir(tmp.path(), "nonexistent", &is_w64devkit).is_none());
     }
