@@ -82,3 +82,6 @@ wtd/tmp/
 
 # Local LLVM toolchain (user-provided, not part of repo)
 clang+llvm-*/
+
+# Local w64devkit (user-provided, not part of repo)
+w64devkit*/

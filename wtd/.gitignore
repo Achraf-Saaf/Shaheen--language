@@ -109,3 +109,6 @@ tests/write_golden.py
 # Local LLVM toolchain (user-provided, not part of repo)
 clang+llvm-*/
 wtd/clang+llvm-*/
+
+# Local w64devkit (user-provided, not part of repo)
+w64devkit*/
