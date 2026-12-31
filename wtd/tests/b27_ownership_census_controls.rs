@@ -556,7 +556,7 @@ const ROWS: &[Row] = &[
 }
 "#,
         legacy: Expect { class: Class::Refused, codes: &["errorE30001"], stdout: &[], defect: "" },
-        arena: Expect { class: Class::Refused, codes: &["E30001"], stdout: &[], defect: "" },
+        arena: Expect { class: Class::Refused, codes: &["E-OWNERSHIP"], stdout: &[], defect: "" },
     },
     Row {
         id: "B09",

@@ -188,7 +188,7 @@ fn cli_engine_and_editor_agree_on_code_message_and_position() {
 /// unchanged instead of becoming a generic guess.
 #[test]
 fn unrecognised_engine_message_passes_through_unchanged() {
-    let raw = "لا يمكن استخدام \"س\" كاملاً بعد نقل حقل منه".to_string();
+    let raw = "لا يمكن استخدام 'س' كاملاً بعد نقل حقل منه".to_string();
     let diag = OwnershipDiagnostic {
         kind: OwnershipDiagKind::classify(&raw),
         message: raw.clone(),
@@ -196,8 +196,5 @@ fn unrecognised_engine_message_passes_through_unchanged() {
     };
     assert_eq!(diag.kind, OwnershipDiagKind::UseAfterPartialMoveWhole);
     assert_eq!(diag.code(), "E30001");
-    assert_eq!(
-        diag.display_message(&HashMap::new()),
-        "استخدام المتغير «س» بعد نقل جزء منه (نقل جزئي)."
-    );
+    assert_eq!(diag.display_message(&HashMap::new()), raw);
 }

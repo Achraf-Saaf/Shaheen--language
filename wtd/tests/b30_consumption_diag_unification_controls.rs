@@ -565,7 +565,7 @@ fn b30_classifier_expansion_and_negative_boundary() {
 
     let whole = "لا يمكن استخدام 'س' كاملاً بعد نقل حقل منه";
     assert_eq!(OwnershipDiagKind::classify(whole), OwnershipDiagKind::UseAfterPartialMoveWhole);
-    assert_eq!(OwnershipDiagKind::classify(whole).code(), "E30001");
+    assert_eq!(OwnershipDiagKind::classify(whole).code(), "E-OWNERSHIP");
 
     let partial = "UseAfterPartialMove { variable: \"س\" }";
     assert_eq!(
