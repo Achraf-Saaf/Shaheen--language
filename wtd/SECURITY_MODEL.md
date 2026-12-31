@@ -255,3 +255,19 @@ PRODUCTION-READY` is not lifted (conditions 1, 2 and 4 remain open).
 - [MEMORY_MODEL.md](MEMORY_MODEL.md) - Formal memory model
 - [INVARIANTS.md](INVARIANTS.md) - Complete invariant definitions
 - [COMPILER_PROOF_MAP.md](COMPILER_PROOF_MAP.md) - Compiler proof map
+
+## Partial move: whole struct invalidation
+
+A whole struct becomes unavailable only after a non-Copy field is moved.
+
+- Moving a `Copy` field (e.g. a `Number`) does not invalidate the struct.
+- Moving a non-Copy field (e.g. a `Text`) invalidates the whole struct.
+
+Example:
+
+```
+struct box { content: Text }
+let b = box { content: "a" }
+let m = b.content          // non-Copy field move
+let b2 = b                 // refused: whole struct moved
+```
