@@ -134,3 +134,10 @@ https://github.com/Achraf-Saaf/Shaheen-language/issues/4#issuecomment-8246749321
 
 This is a draft for a human reviewer to verify, edit, and post as their own review.
 It is not a human review. CAUTION remains in force.
+
+## 2026-12-31 — Human independent review still pending
+
+CAUTION remains in force.
+The human independent reviewer has not yet posted per-threat (T1–T16) and per-checklist (1–12) responses on GitHub issue #4.
+The AI-generated draft is recorded above.
+No CAUTION lift is authorized.
