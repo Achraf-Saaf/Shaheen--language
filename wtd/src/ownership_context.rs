@@ -195,6 +195,14 @@ fn extract_ownership_variable(
             }
         }
     }
+    // Engine messages may wrap the variable in single quotes, e.g.
+    // "لا يمكن استخدام 'ع' كاملاً بعد نقل حقل منه".
+    if let Some(start) = message.find('\'') {
+        let rest = &message[start + 1..];
+        if let Some(end) = rest.find('\'') {
+            return Some(rest[..end].to_string());
+        }
+    }
     extract_symbol_name(message).and_then(|n| sym_strs.get(&SymbolId(n)).cloned())
 }
 

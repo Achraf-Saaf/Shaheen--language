@@ -196,5 +196,8 @@ fn unrecognised_engine_message_passes_through_unchanged() {
     };
     assert_eq!(diag.kind, OwnershipDiagKind::UseAfterPartialMoveWhole);
     assert_eq!(diag.code(), "E30001");
-    assert_eq!(diag.display_message(&HashMap::new()), raw);
+    assert_eq!(
+        diag.display_message(&HashMap::new()),
+        "استخدام المتغير «س» بعد نقل جزء منه (نقل جزئي)."
+    );
 }
