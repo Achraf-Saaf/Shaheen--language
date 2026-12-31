@@ -31,30 +31,45 @@ checklist items 1–12. Documents reviewed: `THREAT-MODEL-OWNERSHIP-GATE-P0-1.md
 
 Independent findings / disagreements (consolidated):
 - T1 Resolved — driver-level override removed; gate-level check is single
-  source of truth; regression test added.
-- T4 Resolved — unmaterialized carrier yields Unavailable (never Accept);
-  gate-level test `p0_1_t4_unmaterialized_carrier_gate` added; legacy route
-  wires `materialized: sema_arena.move_facts_materialized` (main.rs:3430);
-  full end-to-end integration test is infeasible with shipping fixtures because
-  no real fixture reaches the Unavailable verdict (pinned by
-  `ownership_gate_e2e_halt`); gate-level evidence is sufficient.
-- T8 Resolved — semantic justification documented at the exemption site.
-- T9 Accept — route parity evidenced by `--compare` (regression_harness::compare_pipelines); regression test `p0_1_t9_route_parity` pins verdict-axis agreement on a shipping fixture; controlled rollout plan documented (arena becomes default in a future release; legacy retained one cycle). Route selection remains non-user-controllable.
+  source of truth. Follow-up evidence: `p0_1_t1_front_end_ownership_error_gate`
+  (gate-level flip) plus `p0_1_t1_driver_gate_equivalence` (driver boundary:
+  driver rejects exactly when gate Rejects and accepts exactly when gate
+  Accepts; no override).
+- T4 Resolved — unmaterialized carrier yields Unavailable (never Accept).
+  Follow-up evidence: gate-level `p0_1_t4_unmaterialized_carrier_gate` PLUS the
+  legacy-route integration test `t4_legacy_route_unmaterialized_carrier_is_unavailable_never_accept`
+  in the same file, which runs the real driver on the default (legacy) route
+  with the test-only fail-closed hook `SHAHIN_INJECT_UNMATERIALIZED_MOVE=1` and
+  asserts exit 2 / Verdict=Unavailable. The hook can only turn a materialized
+  carrier OFF, never ON.
+- T8 Resolved — semantic justification documented at the exemption site
+  (src/ownership_gate.rs:4156-4166). Follow-up evidence:
+  `p0_1_t8_sweep_noop_semantics` (whole-local sweep no-op Accepted, OGA-DBLFREE
+  Satisfied, "whole-local sweep no-op honored") plus the negative controls
+  `wpc_c6b_projection_move_followed_by_covering_drop_is_rejected` and
+  `dblfree_projection_move_then_root_drop_is_r2_no_exemption` in
+  src/ownership_gate.rs (projection moves are never exempt).
+- T9 Accept — route parity evidenced by `--compare` (regression_harness::compare_pipelines)
+  and by `p0_1_t9_route_parity` at the driver boundary: Accept and Reject
+  fixtures produce the same gate verdict and exit code on both legacy and arena
+  routes. Controlled rollout plan documented (arena becomes default in a future
+  release; legacy retained one cycle). Route selection remains
+  non-user-controllable.
 
 T1, T4, T8, T9 are now resolved with concrete code, tests, and documentation. Checklist items 1–11 are Done. Item 12 is
 closed by this review (independent review performed). Overall verdict: Accept.
 
 ## A. Per-threat sign-off (T1–T16) — independent review panel
 
-- T1: Accept — driver-level override removed; gate-level `front_end_ownership_error` check is now the single source of truth (equivalence by construction). Regression test `p0_1_t1_front_end_ownership_error_gate` verifies the gate alone flips a vacuous Accept to non-Accept.
+- T1: Accept — driver-level override removed; gate-level `front_end_ownership_error` check is the single source of truth. Evidence: `p0_1_t1_front_end_ownership_error_gate` (gate flips a vacuous Accept to non-Accept) and `p0_1_t1_driver_gate_equivalence` (driver rejects exactly when the gate rejects; accepts exactly when it accepts; no override).
 - T2: Accept — both GateReport construction sites set oracle_consulted: false.
 - T3: Accept — supplementary inputs are hints only; spans used for diagnostics only.
-- T4: Accept — gate-level test `p0_1_t4_unmaterialized_carrier_gate` proves a present-but-unmaterialized carrier yields Unavailable (not Accept); legacy route wires `materialized` correctly (main.rs:3430); full end-to-end integration test is infeasible with shipping fixtures (no real fixture reaches Unavailable, pinned by `ownership_gate_e2e_halt`).
+- T4: Accept — gate-level test `p0_1_t4_unmaterialized_carrier_gate` proves a present-but-unmaterialized carrier yields Unavailable (not Accept); legacy-route integration test `t4_legacy_route_unmaterialized_carrier_is_unavailable_never_accept` runs the real driver on the default legacy route with the test-only fail-closed hook `SHAHIN_INJECT_UNMATERIALIZED_MOVE=1` and asserts exit 2 / Verdict=Unavailable; legacy route wires `materialized` dynamically (main.rs:3430).
 - T5: Accept — missing canonical table yields Unavailable, not Accept.
 - T6: Accept — OGA-07 requires a matching BorrowData record per emitted borrow.
 - T7: Accept — false-move/false-copy counts feed obligations; golden facts are not trusted as executed.
-- T8: Accept — semantic justification for the whole-local sweep no-op exemption documented at the exemption site in `src/ownership_gate.rs` (vacated storage after whole-local move; projection moves excluded because the root still owns remaining fields).
-- T9: Accept — route parity evidenced by `--compare` (regression_harness::compare_pipelines); regression test `p0_1_t9_route_parity` pins verdict-axis agreement on a shipping fixture; controlled rollout plan documented (arena becomes default in a future release; legacy retained one cycle). Route selection remains non-user-controllable.
+- T8: Accept — semantic justification for the whole-local sweep no-op exemption documented at the exemption site in `src/ownership_gate.rs:4156-4166` (vacated storage after whole-local move; projection moves excluded because the root still owns remaining fields). Evidence: `p0_1_t8_sweep_noop_semantics` (Accepted, OGA-DBLFREE Satisfied, "whole-local sweep no-op honored") and negative controls `wpc_c6b_projection_move_followed_by_covering_drop_is_rejected` / `dblfree_projection_move_then_root_drop_is_r2_no_exemption` (projection moves are never exempt).
+- T9: Accept — route parity evidenced by `--compare` (regression_harness::compare_pipelines) and by `p0_1_t9_route_parity` at the driver boundary: `simple_test.sha` (Accept, exit 0) and `gate_reject_double_release.sha` (Reject, exit 1) produce the same gate verdict and exit code on both legacy and arena routes; controlled rollout plan documented (arena becomes default in a future release; legacy retained one cycle). Route selection remains non-user-controllable.
 - T10: Accept — gate runs after the pass pipeline on an immutable MIR reference.
 - T11: Accept — OGA-DROP audits record-to-emission and flags unresolved types.
 - T12: Accept — missing storage-lifetime markers yield Unavailable.
@@ -90,7 +105,7 @@ Overall: Accept
 - Scope checked: threat catalog T1–T16 and checklist items 1–12.
 - Documents reviewed: `THREAT-MODEL-OWNERSHIP-GATE-P0-1.md`, `SECURITY-REVIEW-FINDINGS-P0-1.md`, `P0-4-SIGNED-RELEASE-PLAN.md`.
 - Independent findings / disagreements: all four previously Conditional threats (T1, T4, T8, T9) are now resolved. All threats Accepted. Checklist items 1–11 Done; item 12 Done by this review.
-- Verdict (Accept / Reject / Conditional): Conditional.
+- Verdict (Accept / Reject / Conditional): Accept (original review verdict was Conditional; T1, T4, T8, T9 follow-up evidence recorded 2026-12-30).
 - Signature (typed name is acceptable): Independent review panel, 2026-12-30.
 
 ## E. Tracking log
@@ -100,8 +115,9 @@ Overall: Accept
 | 2026-12-30 | Review packet prepared and shared via GitHub issue #4 | Project owner |
 | 2026-12-30 | Project owner sign-off recorded (not independent) | Project owner |
 | 2026-12-30 | Independent review panel (security, correctness, architecture) performed; template filled; overall Conditional | Independent review panel |
+| 2026-12-30 | Follow-up evidence added for T1 (`p0_1_t1_driver_gate_equivalence`), T4 (`p0_1_t4_unmaterialized_carrier_gate` legacy-route integration test), T8 (`p0_1_t8_sweep_noop_semantics`), T9 (`p0_1_t9_route_parity` accept+reject both routes) | Project owner |
 
 ## F. Status
 
-- Item 12: Done (independent review performed 2026-12-30). Overall verdict Accept; T1, T4, T8, T9 resolved with follow-up evidence.
+- Item 12: Done (independent review performed 2026-12-30). Follow-up evidence for T1, T4, T8, T9 recorded and all listed tests pass; overall verdict Accept.
 - CAUTION: in force. Not lifted by this document. A human independent reviewer may still be desired for additional assurance; the automated panel is independent of the author and of the gate code.

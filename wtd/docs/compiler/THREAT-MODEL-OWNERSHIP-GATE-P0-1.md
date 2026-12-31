@@ -75,7 +75,7 @@ shipping MIR buffer. The gate is read-only analysis; it does not mutate MIR.
 T1. Verdict fabrication (Accept with missing evidence).
     Mitigation: tri-state verdict; `Unavailable` when mandatory input missing;
     no `Accept` fabricated. `overall_verdict` is a pure function of obligations.
-    Status: Verified (2026-12-30) — `overall_verdict` (line 3784) is a pure function: Failed ⇒ Reject, else Unavailable ⇒ Unavailable, else Accept.
+    Status: Verified (2026-12-30) — `overall_verdict` (line 3784) is a pure function: Failed ⇒ Reject, else Unavailable ⇒ Unavailable, else Accept. Follow-up evidence (driver/gate override equivalence): `src/main.rs` does not re-derive or assign `report.verdict`; the driver matches on the gate verdict only (main.rs:2817, 3576). Pinned by `p0_1_t1_front_end_ownership_error_gate` and `p0_1_t1_driver_gate_equivalence` (driver rejects exactly when gate Rejects, accepts exactly when gate Accepts).
 
 T2. Oracle consultation.
     Mitigation: `oracle_consulted` field is always `false` (frozen exclusion stamp).
@@ -92,7 +92,7 @@ T4. `materialized` flag spoofing (legacy path claiming `true`).
     `materialize_move_facts`; legacy sets it via `materialize_move_facts_ast`
     (`move_facts_materialized = ok`). It is `false` only if materialization
     fails, which makes UAM/MOVE `Unavailable`. Corrected in second pass.
-    Status: Verified (2026-12-30) — only two `materialized:` sites in `main.rs` (2672, 3411), both dynamic (`sema*.move_facts_materialized`), neither literal `true`.
+    Status: Verified (2026-12-30) — only two `materialized:` sites in `main.rs` (2672, 3430), both dynamic (`sema*.move_facts_materialized`), neither literal `true`. Follow-up evidence (legacy unmaterialized-carrier integration test): `t4_legacy_route_unmaterialized_carrier_is_unavailable_never_accept` in `tests/p0_1_t4_unmaterialized_carrier_gate.rs` runs the real driver on the default legacy route with the test-only fail-closed hook `SHAHIN_INJECT_UNMATERIALIZED_MOVE=1` (can only force the carrier OFF) and asserts exit 2 / `verdict=Unavailable` / `[OWNERSHIP GATE] UNAVAILABLE`, never Accept.
 
 T5. Missing canonical table → Accept.
     Mitigation: missing `canonical` / `canonical_move` ⇒ `Unavailable`
@@ -114,7 +114,7 @@ T7. False Copy / false Move (promised vs performed).
 T8. Double-free / use-after-free / re-destroy.
     Mitigation: OGA-DBLFREE state machine over shipping MIR + CFG; R1/R2/R3
     ⇒ `Failed`; ambiguous ⇒ `Unavailable`.
-    Status: Verified (2026-12-30) — OGA-DBLFREE obligation and `dblfree_violation_count`/`dblfree_gap_count` verified; the whole-local sweep no-op exemption has a dedicated test: `crafted_whole_local_sweep_noop_accepted` in `tests/ownership_adversarial_fuzz_p0_2.rs` (Accept, OGA-DBLFREE Satisfied, dblfree_violation=0, "whole-local sweep no-op honored").
+    Status: Verified (2026-12-30) — OGA-DBLFREE obligation and `dblfree_violation_count`/`dblfree_gap_count` verified; the whole-local sweep no-op exemption has a dedicated test: `crafted_whole_local_sweep_noop_accepted` in `tests/ownership_adversarial_fuzz_p0_2.rs` (Accept, OGA-DBLFREE Satisfied, dblfree_violation=0, "whole-local sweep no-op honored"). Follow-up evidence (semantic justification): documented at the exemption site `src/ownership_gate.rs:4156-4166` (whole-local move vacates the entire storage; the sweep drop is a no-op; projection moves are never exempt because the root still owns the remaining fields). Pinned by `p0_1_t8_sweep_noop_semantics` and negative controls `wpc_c6b_projection_move_followed_by_covering_drop_is_rejected` / `dblfree_projection_move_then_root_drop_is_r2_no_exemption`.
 
 T9. Cross-route verdict divergence.
     Risk: same program yields different verdicts depending on route; a caller
@@ -122,7 +122,7 @@ T9. Cross-route verdict divergence.
     Mitigation: documented difference (materialized flag); arena is the production
     route. Legacy route reports UAM/MOVE `Unavailable`.
     Residual risk: route selection must be unambiguous and not user-controllable.
-    Status: Verified (2026-12-30) — `use_arena = raw_args.contains("--arena")` (main.rs:1247); default legacy; conflicting `--arena`/`--legacy` under `--pkg` rejected. Route parity is evidenced by `--compare` (regression_harness::compare_pipelines). Controlled rollout plan: arena becomes the default in a future release after route-parity evidence is collected; legacy remains available via `--legacy` for one release cycle, then removed. Until the flip, the materialized-flag difference (arena=true, legacy=false) is documented and legacy reports UAM/MOVE Unavailable.
+    Status: Verified (2026-12-30) — `use_arena = raw_args.contains("--arena")` (main.rs:1247); default legacy; conflicting `--arena`/`--legacy` under `--pkg` rejected. Follow-up evidence (route parity): `--compare` (regression_harness::compare_pipelines) plus `p0_1_t9_route_parity` at the driver boundary — `simple_test.sha` (Accept, exit 0) and `gate_reject_double_release.sha` (Reject, exit 1) yield the same gate verdict and exit code on both legacy and arena routes. Controlled rollout plan: arena becomes the default in a future release after this parity evidence is collected; legacy remains available via `--legacy` for one release cycle, then removed. Until the flip, the materialized-flag difference is documented and an unmaterialized carrier reports UAM/MOVE Unavailable.
 
 T10. TOCTOU: MIR mutated after the gate.
     Risk: if optimization/codegen mutates MIR after evaluation, the verdict no
@@ -180,10 +180,12 @@ T16. Unanchored allocator handles (DBLFREE release axis).
   (2026-12-30): the legacy route materializes successfully for normal
   programs, so no program in the repo triggers `Unavailable` on that route.
   The `Unavailable` invariant (unmaterialized carrier ⇒ `Unavailable`) is
-  therefore covered by the existing gate-level unit test
+  therefore covered by the gate-level unit test
   `path_b_unmaterialized_move_carrier_is_unavailable_never_satisfied` in
-  `src/ownership_gate.rs`, not by an integration test. Status: covered by
-  unit test (no integration test needed).
+  `src/ownership_gate.rs` and by the legacy-route integration test
+  `t4_legacy_route_unmaterialized_carrier_is_unavailable_never_accept` in
+  `tests/p0_1_t4_unmaterialized_carrier_gate.rs` (test-only fail-closed hook
+  `SHAHIN_INJECT_UNMATERIALIZED_MOVE=1`). Status: covered by unit + integration tests.
 - Synthetic test cases hardcode `materialized: true`; production wiring must
   not copy that. Mitigation: audit all `materialized:` literals in `src/`.
 
@@ -226,6 +228,36 @@ the gate code.
 
 This closes item 12. `CAUTION` remains in force; no approval sentence was
 written in `CAUTION-LIFT-RECORD.md`.
+
+## 7.9 Follow-up evidence for the four Conditional threats (2026-12-30)
+
+The independent review left T1, T4, T8, T9 Conditional. Follow-up evidence now
+recorded (all tests pass):
+
+- T1 (driver/gate override equivalence): `tests/p0_1_t1_front_end_ownership_error_gate.rs`
+  and `tests/p0_1_t1_driver_gate_equivalence.rs` — the driver consumes
+  `report.verdict` without re-deriving/overriding it; rejects exactly when the
+  gate Rejects and accepts exactly when the gate Accepts.
+- T4 (legacy unmaterialized-carrier integration test): `tests/p0_1_t4_unmaterialized_carrier_gate.rs`
+  — `t4_legacy_route_unmaterialized_carrier_is_unavailable_never_accept` runs
+  the real driver on the default legacy route with the test-only fail-closed
+  hook `SHAHIN_INJECT_UNMATERIALIZED_MOVE=1`; exit 2 / `verdict=Unavailable` /
+  `[OWNERSHIP GATE] UNAVAILABLE`, never Accept. The hook can only force the
+  carrier OFF (fail-closed), never ON.
+- T8 (whole-local sweep no-op semantic justification): justification at
+  `src/ownership_gate.rs:4156-4166`; `tests/p0_1_t8_sweep_noop_semantics.rs`
+  pins Accept + `whole-local sweep no-op honored`; negative controls
+  `wpc_c6b_projection_move_followed_by_covering_drop_is_rejected` and
+  `dblfree_projection_move_then_root_drop_is_r2_no_exemption` prove projection
+  moves are never exempt.
+- T9 (route parity and controlled rollout): `tests/p0_1_t9_route_parity.rs`
+  pins driver-boundary parity on an Accept fixture (`simple_test.sha`, both
+  routes exit 0) and a Reject fixture (`gate_reject_double_release.sha`, both
+  routes exit 1), plus `--compare` verdict-axis agreement. Controlled rollout
+  plan documented under T9 above.
+
+CAUTION remains in force; no approval sentence was written in
+`CAUTION-LIFT-RECORD.md`.
 
 ## 7.8 Independent review panel sign-off (2026-12-30)
 

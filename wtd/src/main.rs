@@ -3427,7 +3427,11 @@ fn real_main() {
             canonical_move: Some(CanonicalMoveTable {
                     move_facts: sema_arena.move_facts.clone(),
                     move_fact_ids: sema_arena.move_fact_ids.clone(),
-                    materialized: sema_arena.move_facts_materialized,
+                    // TEST-ONLY: fault injection for the T4 legacy-route integration
+                    // test. Inert unless SHAHIN_INJECT_UNMATERIALIZED_MOVE=1; it
+                    // can only force the carrier ABSENT (fail-closed), never true.
+                    materialized: sema_arena.move_facts_materialized
+                        && std::env::var("SHAHIN_INJECT_UNMATERIALIZED_MOVE").as_deref() != Ok("1"),
                 }),
                 front_end_ownership_error: session.diagnostics.diagnostics().iter().any(|d| {
                     d.code == crate::diagnostic::error_codes::OWN_CANNOT_MOVE
