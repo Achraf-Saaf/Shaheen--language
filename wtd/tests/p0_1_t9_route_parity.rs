@@ -208,6 +208,65 @@ fn t9_compare_reports_verdict_axis_agreement() {
 }
 
 #[test]
+fn t9_compare_gate_verdicts_match_on_ownership_samples() {
+    for (rel, expected_verdict, expected_code) in [
+        ("tests/b23_probe_move.sha", "Accept", 0),
+        ("tests/gate_reject_double_release.sha", "Reject", 1),
+    ] {
+        let path = fixture_path(rel);
+
+        // `--compare` runs both pipelines in one process and reports the
+        // ownership axis; it must agree on the verdict axis.
+        let compare = Command::new(env!("CARGO_BIN_EXE_shahin"))
+            .arg(&path)
+            .arg("--compare")
+            .current_dir(manifest_dir())
+            .output()
+            .expect("shahin --compare must run");
+        let compare_text = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&compare.stdout),
+            String::from_utf8_lossy(&compare.stderr)
+        );
+        assert!(
+            compare_text.contains("ownership: RUN"),
+            "{rel}: --compare must report that the ownership axis ran\n{compare_text}"
+        );
+        assert!(
+            compare_text.contains("same=true")
+                && (compare_text.contains("VERDICT AXIS AGREES")
+                    || compare_text.contains("VERDICT AND EVIDENCE AGREE")),
+            "{rel}: --compare must agree on the ownership verdict axis\n{compare_text}"
+        );
+
+        // Run the same sample through the driver on both routes and check the
+        // actual ownership-gate verdict and exit code match.
+        let legacy = run_route_path(&path, Route::Default, false);
+        let arena = run_route_path(&path, Route::Arena, false);
+        let legacy_verdict = gate_verdict(&legacy.text)
+            .unwrap_or_else(|| panic!("{rel}: legacy route printed no gate verdict\n{}", legacy.text));
+        let arena_verdict = gate_verdict(&arena.text)
+            .unwrap_or_else(|| panic!("{rel}: arena route printed no gate verdict\n{}", arena.text));
+        assert_eq!(
+            legacy_verdict, expected_verdict,
+            "{rel}: legacy gate verdict must be {expected_verdict}\n{}",
+            legacy.text
+        );
+        assert_eq!(
+            arena_verdict, expected_verdict,
+            "{rel}: arena gate verdict must be {expected_verdict}\n{}",
+            arena.text
+        );
+        assert_eq!(
+            legacy_verdict, arena_verdict,
+            "{rel}: ownership-gate verdicts must match across routes"
+        );
+        assert_eq!(legacy.code, Some(expected_code), "{rel}: legacy exit code");
+        assert_eq!(arena.code, Some(expected_code), "{rel}: arena exit code");
+    }
+}
+
+#[test]
 fn t9_use_after_move_is_rejected_on_both_routes() {
     // Front-end and gate reject this program on different routes, but no route
     // may turn the rejection into an Accept.
