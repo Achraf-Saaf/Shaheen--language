@@ -33,6 +33,10 @@ fn has_whole_use(out: &str) -> bool {
     out.contains("بعد نقل حقل منه")
 }
 
+fn has_e_ownership(out: &str) -> bool {
+    out.contains("E-OWNERSHIP")
+}
+
 #[test]
 fn whole_struct_after_non_copy_field_move_refused_on_legacy() {
     let dir = tempdir().expect("tempdir");
@@ -55,4 +59,67 @@ fn whole_struct_after_non_copy_field_move_refused_on_arena() {
     );
     assert_ne!(code, Some(0), "accepted on arena:\n{}", out);
     assert!(has_whole_use(&out), "not refused for whole-struct reason:\n{}", out);
+}
+
+
+#[test]
+fn whole_struct_after_non_copy_field_move_is_e30001_not_e_ownership_on_arena() {
+    let dir = tempdir().expect("tempdir");
+    let (out, code) = compile(
+        "tests/ao_projected_move_whole_use.sha",
+        dir.path(),
+        &["--arena"],
+    );
+    assert_ne!(code, Some(0), "accepted on arena:
+{}", out);
+    assert!(out.contains("E30001"), "missing E30001:
+{}", out);
+    assert!(!has_e_ownership(&out), "E-OWNERSHIP leaked into whole-struct case:
+{}", out);
+}
+
+#[test]
+fn copy_field_move_allows_whole_struct_use_on_legacy() {
+    let dir = tempdir().expect("tempdir");
+    let (out, code) = compile(
+        "tests/ao_projected_move_whole_use_copy.sha",
+        dir.path(),
+        &[],
+    );
+    assert_eq!(code, Some(0), "rejected on legacy:
+{}", out);
+    assert!(!out.contains("E30001"), "false E30001 on Copy field:
+{}", out);
+    assert!(!has_e_ownership(&out), "false E-OWNERSHIP on Copy field:
+{}", out);
+}
+
+#[test]
+fn copy_field_move_allows_whole_struct_use_on_arena() {
+    let dir = tempdir().expect("tempdir");
+    let (out, code) = compile(
+        "tests/ao_projected_move_whole_use_copy.sha",
+        dir.path(),
+        &["--arena"],
+    );
+    assert_eq!(code, Some(0), "rejected on arena:
+{}", out);
+    assert!(!out.contains("E30001"), "false E30001 on Copy field:
+{}", out);
+    assert!(!has_e_ownership(&out), "false E-OWNERSHIP on Copy field:
+{}", out);
+}
+
+#[test]
+fn field_move_case_reports_e_ownership_on_arena() {
+    let dir = tempdir().expect("tempdir");
+    let (out, code) = compile(
+        "tests/ao_projected_move_whole_move.sha",
+        dir.path(),
+        &["--arena"],
+    );
+    assert_ne!(code, Some(0), "accepted on arena:
+{}", out);
+    assert!(has_e_ownership(&out), "missing E-OWNERSHIP on field-move case:
+{}", out);
 }

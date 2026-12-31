@@ -1,0 +1,8 @@
+// Whole-struct move after a non-Copy field move: field-move case.
+هيكل ز { ا: نص, ب: نص }
+دالة رئيسية() -> عدد {
+    متغير ع = ز { ا: "a", ب: "b" }
+    متغير أ = ع.ا
+    متغير ك = ع
+    أرجع 0
+}
