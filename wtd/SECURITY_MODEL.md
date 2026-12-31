@@ -281,10 +281,9 @@ E30001 (`UseAfterPartialMoveWhole`) is reported when a whole struct is used afte
 - The refusal is fail-closed on both routes.EOF
 git add wtd/SECURITY_MODEL.md && git commit -m "Document E30001 whole-struct use after non-Copy field move and Copy exemption" 2>&1 | tail -2 && git push origin main 2>&1 | tail -2 && git status --short --branch
 
-## E30001: whole-struct use after a non-Copy field move
+## E30001 and E-OWNERSHIP: whole-struct vs field-move cases
 
-E30001 (`UseAfterPartialMoveWhole`) is reported when a whole struct is used after one of its non-Copy fields has been moved.
-
+- E30001 (`UseAfterPartialMoveWhole`) is reported only when a whole struct is used after a non-Copy field move.
+- E-OWNERSHIP is reported for the field-move case.
 - A `Copy` field move does not trigger E30001; the struct stays usable.
-- A non-Copy field move invalidates the whole struct and reports E30001.
 - The refusal is fail-closed on both routes.
