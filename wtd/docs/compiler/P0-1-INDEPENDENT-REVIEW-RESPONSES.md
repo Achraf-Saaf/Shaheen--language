@@ -49,12 +49,17 @@ Independent findings / disagreements (consolidated):
   `wpc_c6b_projection_move_followed_by_covering_drop_is_rejected` and
   `dblfree_projection_move_then_root_drop_is_r2_no_exemption` in
   src/ownership_gate.rs (projection moves are never exempt).
-- T9 Accept — route parity evidenced by `--compare` (regression_harness::compare_pipelines)
-  and by `p0_1_t9_route_parity` at the driver boundary: Accept and Reject
-  fixtures produce the same gate verdict and exit code on both legacy and arena
-  routes. Controlled rollout plan documented (arena becomes default in a future
-  release; legacy retained one cycle). Route selection remains
-  non-user-controllable.
+- T9 Accept — route parity evidenced by `--compare` (`regression_harness::compare_pipelines`)
+  and by `p0_1_t9_route_parity` at the driver boundary (expanded 2026-12-31):
+  the default route, explicit `--legacy`, and `--arena` agree on the same gate
+  verdict and exit code across Accept fixtures (7 fixtures, exit 0), a Reject
+  fixture (exit 1), an Unavailable fixture (exit 2), and a use-after-move guard
+  (both routes exit 1, never Accept); `--compare` reports `VERDICT AXIS AGREES`
+  / `same=true`. Controlled rollout plan is documented in
+  `T9-CONTROLLED-ROLLOUT-PLAN.md` (shadow parity gate, arena canary, default
+  flip after zero unexplained divergences across two release certifications,
+  legacy sunset after one release cycle, rollback on divergence). Route
+  selection remains non-user-controllable.
 
 T1, T4, T8, T9 are now resolved with concrete code, tests, and documentation. Checklist items 1–11 are Done. Item 12 is
 closed by this review (independent review performed). Overall verdict: Accept.
@@ -69,7 +74,7 @@ closed by this review (independent review performed). Overall verdict: Accept.
 - T6: Accept — OGA-07 requires a matching BorrowData record per emitted borrow.
 - T7: Accept — false-move/false-copy counts feed obligations; golden facts are not trusted as executed.
 - T8: Accept — semantic justification for the whole-local sweep no-op exemption documented at the exemption site in `src/ownership_gate.rs:4156-4166` (vacated storage after whole-local move; projection moves excluded because the root still owns remaining fields). Evidence: `p0_1_t8_sweep_noop_semantics` (Accepted, OGA-DBLFREE Satisfied, "whole-local sweep no-op honored") and negative controls `wpc_c6b_projection_move_followed_by_covering_drop_is_rejected` / `dblfree_projection_move_then_root_drop_is_r2_no_exemption` (projection moves are never exempt).
-- T9: Accept — route parity evidenced by `--compare` (regression_harness::compare_pipelines) and by `p0_1_t9_route_parity` at the driver boundary: `simple_test.sha` (Accept, exit 0) and `gate_reject_double_release.sha` (Reject, exit 1) produce the same gate verdict and exit code on both legacy and arena routes; controlled rollout plan documented (arena becomes default in a future release; legacy retained one cycle). Route selection remains non-user-controllable.
+- T9: Accept — route parity evidenced by `--compare` (`regression_harness::compare_pipelines`) and by `p0_1_t9_route_parity` at the driver boundary (expanded 2026-12-31): the default route, explicit `--legacy`, and `--arena` agree on the same gate verdict and exit code across Accept fixtures (7 fixtures, exit 0), `gate_reject_double_release.sha` (Reject, exit 1), `src/stdlib/مجموعات.sha` with `--force` (Unavailable, exit 2), and a use-after-move guard (both routes exit 1, never Accept); `--compare` reports `VERDICT AXIS AGREES` / `same=true` on `simple_test.sha`, `gate_reject_double_release.sha`, `b23_probe_move.sha`, and `compiler/lexer_state.sha`. Controlled rollout plan documented in `T9-CONTROLLED-ROLLOUT-PLAN.md` (shadow parity gate, arena canary, default flip after zero unexplained divergences across two release certifications, legacy sunset after one release cycle, rollback on divergence). Route selection remains non-user-controllable.
 - T10: Accept — gate runs after the pass pipeline on an immutable MIR reference.
 - T11: Accept — OGA-DROP audits record-to-emission and flags unresolved types.
 - T12: Accept — missing storage-lifetime markers yield Unavailable.
@@ -116,8 +121,9 @@ Overall: Accept
 | 2026-12-30 | Project owner sign-off recorded (not independent) | Project owner |
 | 2026-12-30 | Independent review panel (security, correctness, architecture) performed; template filled; overall Conditional | Independent review panel |
 | 2026-12-30 | Follow-up evidence added for T1 (`p0_1_t1_driver_gate_equivalence`), T4 (`p0_1_t4_unmaterialized_carrier_gate` legacy-route integration test), T8 (`p0_1_t8_sweep_noop_semantics`), T9 (`p0_1_t9_route_parity` accept+reject both routes) | Project owner |
+| 2026-12-31 | T9 evidence expanded: route-parity matrix across default/legacy/arena (Accept/Reject/Unavailable/use-after-move) and controlled rollout plan `T9-CONTROLLED-ROLLOUT-PLAN.md` | Project owner |
 
 ## F. Status
 
-- Item 12: Done (independent review performed 2026-12-30). Follow-up evidence for T1, T4, T8, T9 recorded and all listed tests pass; overall verdict Accept.
+- Item 12: Done (independent review performed 2026-12-30). Follow-up evidence for T1, T4, T8, T9 recorded and all listed tests pass; overall verdict Accept. T9 route-parity matrix and controlled rollout plan expanded 2026-12-31 (see T9 above and `T9-CONTROLLED-ROLLOUT-PLAN.md`).
 - CAUTION: in force. Not lifted by this document. A human independent reviewer may still be desired for additional assurance; the automated panel is independent of the author and of the gate code.

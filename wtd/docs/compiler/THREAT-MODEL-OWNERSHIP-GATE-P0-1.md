@@ -122,7 +122,7 @@ T9. Cross-route verdict divergence.
     Mitigation: documented difference (materialized flag); arena is the production
     route. Legacy route reports UAM/MOVE `Unavailable`.
     Residual risk: route selection must be unambiguous and not user-controllable.
-    Status: Verified (2026-12-30) — `use_arena = raw_args.contains("--arena")` (main.rs:1247); default legacy; conflicting `--arena`/`--legacy` under `--pkg` rejected. Follow-up evidence (route parity): `--compare` (regression_harness::compare_pipelines) plus `p0_1_t9_route_parity` at the driver boundary — `simple_test.sha` (Accept, exit 0) and `gate_reject_double_release.sha` (Reject, exit 1) yield the same gate verdict and exit code on both legacy and arena routes. Controlled rollout plan: arena becomes the default in a future release after this parity evidence is collected; legacy remains available via `--legacy` for one release cycle, then removed. Until the flip, the materialized-flag difference is documented and an unmaterialized carrier reports UAM/MOVE Unavailable.
+    Status: Verified (2026-12-31) — `use_arena = raw_args.contains("--arena")` (main.rs:1247); default legacy; conflicting `--arena`/`--legacy` under `--pkg` rejected. Route-parity evidence in `tests/p0_1_t9_route_parity.rs` runs the driver on the default route, explicit `--legacy`, and `--arena`: Accept fixtures (`simple_test.sha`, `b23_probe_borrow`, `b23_probe_field_borrow`, `b23_probe_move`, `b23_probe_ambig`, `b23_probe_str`, `compiler/lexer_state.sha`; verdict Accept, exit 0), Reject fixture (`gate_reject_double_release.sha`; verdict Reject, exit 1), Unavailable fixture (`src/stdlib/مجموعات.sha` with `--force`; verdict Unavailable, exit 2), and a use-after-move guard (both routes reject, exit 1, never Accept) all agree across routes; `--compare` reports `VERDICT AXIS AGREES` / `same=true` on the parity fixtures. Controlled rollout plan is documented in `T9-CONTROLLED-ROLLOUT-PLAN.md`: shadow parity gate (legacy default), arena canary evidence, default flip to arena after zero unexplained divergences across two release certifications, then legacy sunset after one release cycle with rollback to legacy on any divergence. Until the flip, the materialized-flag difference is documented and an unmaterialized carrier reports UAM/MOVE Unavailable.
 
 T10. TOCTOU: MIR mutated after the gate.
     Risk: if optimization/codegen mutates MIR after evaluation, the verdict no
@@ -250,11 +250,15 @@ recorded (all tests pass):
   `wpc_c6b_projection_move_followed_by_covering_drop_is_rejected` and
   `dblfree_projection_move_then_root_drop_is_r2_no_exemption` prove projection
   moves are never exempt.
-- T9 (route parity and controlled rollout): `tests/p0_1_t9_route_parity.rs`
-  pins driver-boundary parity on an Accept fixture (`simple_test.sha`, both
-  routes exit 0) and a Reject fixture (`gate_reject_double_release.sha`, both
-  routes exit 1), plus `--compare` verdict-axis agreement. Controlled rollout
-  plan documented under T9 above.
+- T9 (route parity and controlled rollout): expanded 2026-12-31 —
+  `tests/p0_1_t9_route_parity.rs` pins driver-boundary parity across the
+  default route, explicit `--legacy`, and `--arena` for Accept fixtures (7
+  fixtures, both routes exit 0), a Reject fixture (`gate_reject_double_release.sha`,
+  both routes exit 1), an Unavailable fixture (`src/stdlib/مجموعات.sha` with
+  `--force`, both routes exit 2), and a use-after-move guard (both routes exit
+  1 and never Accept), plus `--compare` verdict-axis agreement. Controlled
+  rollout plan documented in `T9-CONTROLLED-ROLLOUT-PLAN.md` with shadow parity
+  gate, arena canary, default flip, legacy sunset, and rollback conditions.
 
 CAUTION remains in force; no approval sentence was written in
 `CAUTION-LIFT-RECORD.md`.
