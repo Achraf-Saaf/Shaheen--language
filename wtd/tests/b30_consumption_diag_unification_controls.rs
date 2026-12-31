@@ -606,7 +606,7 @@ fn b30_partial_and_whole_boundaries_remain_e_ownership() {
     assert_eq!(arena.rc, 1, "arena whole-struct move must fail:\n{}", arena.text);
     assert!(
         arena.text.contains("[E30001]")
-            && arena.text.contains("كاملاً بعد نقل حقل منه"),
+            && arena.text.contains("بعد نقل جزء منه"),
         "arena whole-struct-after-partial is unified to E30001 with its message:\n{}",
         arena.text
     );

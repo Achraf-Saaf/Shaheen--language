@@ -163,7 +163,7 @@ impl OwnershipDiagnostic {
                 format!("استخدام المتغير «{var}» بعد نقل جزء منه (نقل جزئي).")
             }
             OwnershipDiagKind::UseAfterPartialMoveWhole => {
-                format!("لا يمكن استخدام المتغير «{var}» كاملاً بعد نقل حقل منه.")
+                format!("استخدام المتغير «{var}» بعد نقل جزء منه (نقل جزئي).")
             }
             OwnershipDiagKind::BorrowConflict => format!(
                 "تعارض في الاقتراض على المتغير «{var}»: لا يمكن اقتراضه أو تعديله في نفس الوقت."
