@@ -290,7 +290,7 @@ jobs:
       - name: Verify signature is not unsigned
         run: |
           set -euo pipefail
-          sig=$(cat wtd/certs/CERTIFICATE.sig)
+          sig=$(cat certs/CERTIFICATE.sig)
           echo "Signature: ${sig}"
           case "${sig}" in
             hmac_sha256:unsigned*) echo 'ERROR: release is unsigned.' >&2; exit 1 ;;
