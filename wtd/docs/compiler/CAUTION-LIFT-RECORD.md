@@ -45,3 +45,9 @@ conditions are Done. Production signing key is stored in GitHub secret
 `SHAHIN_CERT_KEY` (fingerprint `6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826`);
 the first production-signed release was recorded 2026-12-31. Separate/backup
 custodian and KMS/HSM remain follow-ups per `SHAHIN-CERT-KEY-CUSTODY-PLAN.md`.
+## 2026-12-31 — Human independent review still pending
+
+- CAUTION remains in force.
+- The human independent reviewer has not yet posted per-threat (T1–T16) and per-checklist (1–12) responses on GitHub issue #4.
+- The automated review panel responses are recorded in `P0-1-INDEPENDENT-REVIEW-RESPONSES.md`.
+- No CAUTION lift is authorized by this note.
