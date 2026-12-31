@@ -27,14 +27,17 @@ No key material is committed to the repository.
   - `44e7ea1ff498bb94ee80f1b8a7a51feec7ef4101ce59e965aaeec1a2338c4538`
   - `e96c02afbf0520255c068123208bc1580c597941841adc76514ce205870254b0`
   - `cbf5edb861d379f7a488f81b73bd884cec5671ac75167f993884b06e055fd249`
-- **Production key custody is now defined by this document.** The concrete
-  assignments are in sections 3 and 4. The production key itself is generated
-  by the custodian (section 3) and stored in the secret manager (section 4);
-  it is not created by this document. The first production-signed release
-  must be produced by the custodian and its fingerprint recorded in
-  `P0-4-SIGNED-RELEASE-PLAN.md` §5. Until that happens, the certify
-  signature still reflects a development key and does not prove production
-  trust.
+- **Production key generated and stored (2026-12-31).** Fingerprint
+  `6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826` is
+  stored in the GitHub Actions encrypted repository secret `SHAHIN_CERT_KEY`
+  (secret updated 2026-12-31T00:35:55Z); the key bytes are not committed and
+  the local `.temp/` copy was removed after signing. The first
+  production-signed release was produced with this key: commit
+  `c3d1067d4b505462c226c28baa621657c2233db2`, signature
+  `hmac_sha256:aa363d52c2cfeddb201800754a8f811001f095ffbcb7601b437643986652520b mode=release`,
+  `Overall: PASS`, `Level 6 — Production Grade`; recorded in
+  `P0-4-SIGNED-RELEASE-PLAN.md` §5.7. Remaining custody follow-ups: a separate
+  Release Engineering Lead / backup custodian and KMS/HSM migration.
 
 ## 3. Owner (defined)
 
