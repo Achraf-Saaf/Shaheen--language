@@ -5508,17 +5508,15 @@ impl SemanticAnalyzer {
                 let value_type = self.analyze_expression(value.as_ref());
                 let resolved = self.resolve_type(value_type.clone());
                 // AO-LEGACY-PARTIAL-MOVE-01: `متغير م = ص.حقل` moves the field
-                // out of `ص` when the field is not Copy; record a partial move
-                // so a later whole-struct use of `ص` is refused.
-                if !self.is_copy_for_move(&resolved) {
-                    if let Some(obj_ident) = field_access.object.as_any().downcast_ref::<Identifier>() {
-                        let struct_local = self.get_or_create_local_id(&obj_ident.value);
-                        self.ownership.register_partial_move(
-                            struct_local,
-                            &field_access.field.value,
-                            self.span_of(&stmt.span).unwrap_or_else(|| Span::new(0, 0)),
-                        );
-                    }
+                // out of `ص`; record a partial move so a later whole-struct use
+                // of `ص` is refused (aggregate invalidation, Copy or not).
+                if let Some(obj_ident) = field_access.object.as_any().downcast_ref::<Identifier>() {
+                    let struct_local = self.get_or_create_local_id(&obj_ident.value);
+                    self.ownership.register_partial_move(
+                        struct_local,
+                        &field_access.field.value,
+                        self.span_of(&stmt.span).unwrap_or_else(|| Span::new(0, 0)),
+                    );
                 }
                 value_type
             } else {
