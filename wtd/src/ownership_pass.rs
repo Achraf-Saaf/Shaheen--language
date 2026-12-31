@@ -1507,14 +1507,16 @@ impl ArenaVisitor for OwnershipPass {
                 if !moved.is_empty() {
                     if let Some((decl, _)) = self.scope_resolve(name) {
                         if let Some(var_id) = self.ctx.lookup_variable(decl) {
-                            if self.ctx.variables().get(var_id).is_some() {
-                                self.ctx.error(
-                                    format!(
-                                        "لا يمكن استخدام '{}' كاملاً بعد نقل حقل منه",
-                                        self.sym_str(name)
-                                    ),
-                                    Some(id),
-                                );
+                            if let Some(info) = self.ctx.variables().get(var_id) {
+                                if !self.type_props.is_copy(info.type_id) {
+                                    self.ctx.error(
+                                        format!(
+                                            "لا يمكن استخدام '{}' كاملاً بعد نقل حقل منه",
+                                            self.sym_str(name)
+                                        ),
+                                        Some(id),
+                                    );
+                                }
                             }
                         }
                     }

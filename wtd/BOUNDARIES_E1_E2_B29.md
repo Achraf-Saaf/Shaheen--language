@@ -46,10 +46,3 @@
 
 `P0_GATE_DECISION_B28.md` · `.temp/regress/w21_option_b/RESULTS_B28.md` · `freeze/b28/verification.json` ·
 `spec/04_ownership.md` · `MEMORY_MODEL.md §5` · `SECURITY_MODEL.md` (قسم «رموز الملكية» المضاف في B29).
-
-## 2026-12-31 — Aggregate ownership invalidation (Copy fields included)
-
-- Legacy (`src/semantic/mod.rs`): partial move is now recorded for every field move, including Copy fields.
-- Arena (`src/ownership_pass.rs`): whole-struct use after a field move is now rejected even when the struct type is Copy.
-- New control test: `tests/struct_use_after_field_move_both_routes.rs` (expects rejection on both routes).
-- Diagnostics unchanged: Legacy `E30001` (`UseAfterPartialMove`), Arena `E-OWNERSHIP`.
