@@ -293,12 +293,12 @@ This is meaningful language-boundary evidence for the unsafe marker across impor
 Added three probes:
 
 - dynamic_array_set_get.sha: allocation, indexed write, indexed read, and output. It compiles, links, and runs on both legacy and Arena paths, printing **42**; both paths report Gate Accept and dblfree_unanchored=0.
-- dynamic_array_grow.sha: the CLI rejects مصفوفة_كبر with E20024 on both paths because the stdlib declaration has no registered implementation or ownership model.
+- dynamic_array_grow.sha: at this historical snapshot, the CLI rejected مصفوفة_كبر with E20024 on both paths; §11.42 records its later implementation and revalidation.
 - dynamic_array_insert_remove.sha: the CLI rejects مصفوفة_أدرج and مصفوفة_أزل with E20024 on both paths for the same reason.
 
-The SRP-01 Rust harness now includes a positive legacy gate cell for indexed set/get, a negative contract cell requiring E20024 for the unimplemented mutators, and an ignored runtime cell that executes set/get on both legacy and Arena. Final results after these additions: normal suite **9 passed, 0 failed, 7 ignored**; explicit ignored suite **7 passed, 0 failed**. The seven ignored cells cover the six earlier cells plus dynamic-array set/get on both engines.
+At this historical snapshot, the SRP-01 Rust harness included a positive legacy gate cell for indexed set/get, a negative contract cell requiring E20024 for the unimplemented mutators, and an ignored runtime cell that executes set/get on both legacy and Arena. Final results after those additions: normal suite **9 passed, 0 failed, 7 ignored**; explicit ignored suite **7 passed, 0 failed**. The seven ignored cells cover the six earlier cells plus dynamic-array set/get on both engines.
 
-Current collection support is therefore more precise: dynamic allocation, length, indexed write, and indexed read have positive runtime evidence on both compiler paths; growth, insertion, and removal are explicitly UNSUPPORTED in the public CLI; List/Map have only semantic type identity and declaration/MIR contract evidence, not runtime evidence. Do not claim full collection support.
+At that snapshot, growth, insertion, and removal were explicitly UNSUPPORTED in the public CLI. List/Map had only semantic type identity and declaration/MIR contract evidence, not runtime evidence. Do not claim full collection support.
 
 
 ### 11.22 Linked-list and hash-map runtime boundary
@@ -310,7 +310,7 @@ Added probes/linked_list_push.sha and probes/hashmap_insert_count.sha to test th
 
 Added a normal negative regression requiring these unsupported collection surfaces to be rejected explicitly. Final normal SRP-01 harness result is now **10 passed, 0 failed, 7 ignored**. The seven ignored runtime/known-regression cells remain **7 passed, 0 failed** from the immediately preceding run; the last code addition only added a normal negative test and did not alter runtime fixtures.
 
-Collection classification: Array allocation/length/indexed set/get are executable on legacy and Arena; Array growth/insert/remove are explicitly unsupported; generic LinkedList is blocked by ownership/signature/type propagation; HashMap builtins are explicitly unsupported. e10's Array/List/Map type identity tests remain semantic contracts only and must not be presented as proof of runtime implementations.
+Collection classification at that historical snapshot: Array allocation/length/indexed set/get were executable on legacy and Arena; Array growth/insert/remove were explicitly unsupported. The later array sections supersede that state: growth and numeric insert/remove are now supported and tested; generic LinkedList remains blocked by ownership/signature/type propagation, and HashMap builtins remain explicitly unsupported. e10's Array/List/Map type identity tests remain semantic contracts only and must not be presented as proof of runtime implementations.
 
 
 ### 11.23 Nested enum-match control-flow defect and SIS fixture correction
@@ -1086,3 +1086,59 @@ H5 (الضوابط الثمانية مطابقة بايتًا لقياس slice-1
 v2.4 قبل G7، و**CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY** قائمة. لم يُضعَف أي
 اختبار/بوابة/قاعدة ملكية (إعادة الصياغة الوحيدة لخليتين كانت **مكشوفة ومسبقة الشرط**،
 وأضافت تأكيدات لا حذفتها، وخلية ثالثة أُضيفت رغم ذلك).
+
+### 11.42 Array growth implementation and current evidence
+
+The later growth fix registers `مصفوفة_كبر` with a `MutBorrow` receiver and a new
+logical-length parameter, lowers it to `shahin_array_grow`, and records a
+matched `Structural` fact in both Legacy and Arena MIR. The gate rejects a live
+element borrow; the existing boxed-element stability rule remains limited to
+separately allocated boxes.
+
+The C runtime validates the array descriptor without requiring eight-byte
+slots, preserves existing bytes, zeroes newly exposed elements, rejects a
+negative length, and never shrinks. Focused C coverage includes four-byte
+elements. On `tmp-linux-check`, B24 runs growth on both routes and verifies
+`4, 7, 14, 0, 28`; the focused C runtime safety executable passed. Targeted
+Rust validation passed B24 (16), the census (1), B3/B3F/B3G/B3H/B3I (50),
+stdlib/extern boundary checks (15), B17/B22 (20 passed, 1 ignored), and the
+runtime ABI declaration check (1). SRP-01 reported 44 passed and 14 ignored.
+
+At the earlier report snapshot, `مصفوفة_أدرج` and `مصفوفة_أزل` were accepted calls
+without a matching structural-fact route, and runtime behavior on both routes
+was not yet claimed. The growth implementation described above was validated
+on the preceding working branch and has now been reapplied to `tmp-linux-check`;
+its current-tree evidence is recorded below. Other open ownership, backend, and
+Arena parity findings remain open; this is not a certification or a claim that
+the language is defect-free.
+
+### 11.43 Numeric insert/remove structural evidence (measured 2026-12-31)
+
+Legacy and Arena MIR now record `Structural` facts for `shahin_array_insert_at`
+and `shahin_array_remove_at`. The ownership gate and opt-in census require the
+fact to match the mutating call's container and block; the census test exercises
+insert, remove, grow, reverse, rotate, and sort on both routes and checks
+`matched_facts=11` with the existing unmatched projected-field candidate still
+visible.
+
+Validation: B24's sixteen runtime/ABI/type-boundary cases and the B3/B3F/B3G/B3H/B3I
+shifted-handle suites (50 cases) passed. The separate census regression also
+passed on Legacy and Arena. Numeric insertion/removal runtime behavior is
+covered, including out-of-bounds preservation; non-numeric and unresolved
+generic array calls remain rejected. This closes only the named evidence gap,
+not the broader ownership or production-readiness boundaries.
+
+### 11.44 Array algorithm facts and runtime parity (measured 2026-12-31)
+
+The Legacy lowerer already emitted structural facts for reverse, rotate, and
+sort, while Arena did not; the gate and census also treated those calls as
+unmatched mutators. Arena now emits the same facts, and the gate/census match
+all three symbols to their container call. The census regression checks all
+three on both routes.
+
+B24 now executes reverse, one-step left rotation, ascending sort, and
+descending sort on numeric arrays on both routes, rejects sorting a non-numeric
+array, and verifies reverse/rotation preserve string slots on both routes.
+These checks use exact output assertions. Unsupported element-layout behavior
+remains bounded by the runtime checks. This closes the observed MIR evidence
+mismatch and adds runtime evidence for the supported algorithm cases.

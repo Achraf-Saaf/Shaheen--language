@@ -26,8 +26,9 @@ no second verdict producer and does not authorize OIE.
   (legacy: واصف مؤقت بلا نسب خارجي / arena: ‏`UNNAMEABLE`)، و`مصفوفة_عين`، وتهيئة الحرفية بلا `Set`.
 - **الشكل 2 — `array[i].field=value`:** لا سلسلة إثبات مكتملة على المسارين؛ ‏`0 indexed stores
   checked` = ‏`Satisfied` أجوف عند `ownership_gate.rs:5933` (تخطي الدوال بلا وقائع ولا استعارات).
-- **الشكل 3 — الطفرات البنيوية:** تغطية جزئية (`push` مفحوص، `free` fail-closed،
-  `كبر/أدرج/أزل` ‏E20024، والباقي غير مُثبت)؛ صلاحية العلاقة بعد growth/insert/remove/realloc غير ممثلة.
+- **الشكل 3 — الطفرات البنيوية:** تغطية جزئية (`push` و`كبر` مفحوصان،
+  `free` fail-closed، و`أدرج/أزل` مقبولان دون وقائع بنيوية)؛ صلاحية العلاقة بعد
+  النمو/الإدراج/الإزالة وإعادة التخصيص ما زالت محدودة بما يثبته النموذج.
 
 **قاعدة Option B الحاكمة:** عملية مُدرَكة لكن غير مُثبتة ⇒ **`Unavailable`** لا `Satisfied` أجوف؛
 و`Not Applicable` لا تُستنتج من مجموعة وقائع فارغة بل من إحصاء عمليات مكتمل. هذا **يغيّر أحكام
@@ -121,8 +122,10 @@ Option B is what would give the gate consumption authority over it.
 |---|---|
 | `مصفوفة_أضف` / `shahin_array_push` | `Structural` fact on addressable arg0 (both routes); evaluator recognizes the symbol and checks live element-borrow overlap; positive/negative NLL controls exist. `shahin_array_push_move` ABI has **no** established public fact route. Unaddressable Arena operand ⇒ `AO-ARENA-ELEMENT-MUTATION-PLACE`. |
 | `مصفوفة_حرر` / `shahin_array_free` | runtime mapping + conditional `Structural` writer exist, but the builtin ownership signature is **deliberately absent** ⇒ public call **fail-closed before artifact** on both routes. Existing regression asserts no artifact but does **not** pin the diagnostic or prove a release fact reached the evaluator. |
-| `مصفوفة_كبر` / `مصفوفة_أدرج` / `مصفوفة_أزل` | public calls **rejected E20024** on both routes (unsupported, not ownership-checked mutations). |
-| `دور/عكس/رتب` (rotate/reverse/sort), `copy_in`, `replace_move`, `take`, `remove_drop`, `grow`, `insert_at`, `remove_at`, 2D `array2d_set/free` | runtime/ABI may exist; **no** established public lowering/fact/gate route ⇒ **not proven covered**. |
+| `مصفوفة_كبر` / `shahin_array_grow` | Registered on both routes with a matched `Structural` fact; the gate checks live element-borrow overlap. Runtime evidence covers preservation, zeroed slots, and no shrink. This does not prove direct backing-buffer handle stability. |
+| `مصفوفة_أدرج` / `مصفوفة_أزل` | Public lowering/runtime calls are accepted, but no matching `Structural` fact/gate route is established; not proven covered. |
+| `دور/عكس/رتب` (rotate/reverse/sort), `copy_in`, `replace_move`, `take`, `remove_drop` | Runtime/ABI may exist; no complete public lowering/fact/gate route is established ⇒ not proven covered. |
+| 2D `array2d_get/set/free` | Separate `element2d_*` facts and release-token checks are covered by B20/B21 on both routes; these operations are not part of the 1D indexed-store census. |
 
 **The Form-3 gap is relational, not just per-call:** even where a call is checked (push), the
 **validity of an existing element/handle relationship after growth/insert/remove/realloc is not
@@ -206,10 +209,11 @@ Option B closes.
 - An intervening structural mutation between handle creation and a Form-2 store invalidates the
   provenance **unless stability is proved**; an invalidated handle is `Proven Violation` when
   proven, otherwise `Unavailable` (CONTRACT-01 §7 case 9).
-- Operations with no established public route (`كبر/أدرج/أزل` E20024; rotate/reverse/sort;
-  `push_move`; 2D family) remain **unsupported/fail-closed**, and that rejection is **not**
-  evidence of a checked mutation. Option B must not relabel an E20024 unsupported call as
-  `Proven Safe`.
+- Growth is a registered, checked structural call; its current proof does not cover every
+  handle form across backing-buffer relocation. Insertion/removal are accepted but have no
+  matching structural-fact writer, so they remain **unproven**, not `Proven Safe`. Rotate,
+  reverse, sort, `push_move`, and the 2D family still have no established complete public
+  route; an unsupported-call rejection is not evidence of a checked mutation.
 - The **relational validity** of a handle/element across growth/insert/remove/realloc is a
   first-class obligation: a per-call check alone does not discharge it.
 
@@ -283,8 +287,8 @@ broken/missing record must fail its expected outcome even if runtime output happ
 | B15 | 2/3 | Structural mutation before write | insert/remove/replace/grow/free/unknown mutating call between handle and store | safe only if stability proved; invalidated handle ⇒ `Proven Violation` when proven, else `Unavailable` |
 | B16 | 3 | Push while element borrow live / after last use | recognized `Structural` push | Reject while live; Accept after last use (both routes) — current behavior preserved, not weakened |
 | B17 | 3 | Public `مصفوفة_حرر` | release call, no ownership signature | fail-closed before artifact; diagnostic pinned; not a proven gate check |
-| B18 | 3 | `كبر/أدرج/أزل` | public unsupported calls | E20024 on both routes; not relabeled `Proven Safe` |
-| B19 | 3 | Relationship validity across growth/realloc | handle created, container grown, then Form-2 store | `Unavailable` unless handle stability across realloc proved; proven dangling ⇒ violation |
+| B18 | 3 | `كبر` and live element borrow | registered growth call with a live element borrow | Reject when the structural fact reaches the gate; Arena may refuse earlier in semantic analysis |
+| B19 | 3 | Relationship validity across growth/realloc | handle created, container grown, then Form-2 store | Boxed-element handle stability is modeled; direct backing-buffer handles remain outside that proof |
 | B20 | all | Legacy/Arena parity | equivalent semantic cases through both routes | each route independently satisfies the contract or reports its limitation; no silent cross-route assumption |
 | B21 | all | No applicable operation | complete census shows no relevant operation | `Not Applicable`, not a vacuous `Proven Safe` |
 | B22 | all | Hollow-skip closure | function with only Form-2 writes (no facts, no borrows) | census detects applicable candidates ⇒ not silently `Satisfied`; `Unavailable`/violation per evidence |

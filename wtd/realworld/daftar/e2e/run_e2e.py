@@ -41,11 +41,14 @@ EXIT_USAGE = 2
 EXIT_MISSING = 3
 EXIT_IO = 4
 EXIT_CORRUPT = 5
+EXIT_OVERFLOW = 6
 
 MSG_USAGE_LINE = "الاستخدام: دفتر <المسار> <أمر> [وسائط]"
 MSG_CORRUPT = "خطأ: ملف السجلات تالف\n"
 MSG_READ_FAIL = "خطأ: تعذر قراءة ملف السجلات\n"
 MSG_WRITE_FAIL = "خطأ: تعذر حفظ ملف السجلات\n"
+MSG_ID_OVERFLOW = "خطأ: تجاوز الحد الأقصى للمعرف\n"
+MSG_INCOME_OVERFLOW = "خطأ: تجاوز نطاق إجمالي الدخل\n"
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -470,40 +473,60 @@ def run_error_matrix(exe: Path, root: Path, env: dict):
     for name, content in schema_bad:
         add_case(f"schema_{name}", "write", ["{L}", "اعرض"],
                  EXIT_CORRUPT, MSG_CORRUPT, content=content, unchanged=True)
-    # Documented stdlib gap: JSON runtime conflates integer and double under type 2
-    # and exposes no is_integer query, so 5.5 in a numeric field is truncated to 5
-    # and 1.0 to 1. These are recorded as gaps, not counted as app passes/failures.
     add_case("schema_float_amount", "write", ["{L}", "اعرض"],
-             EXIT_CORRUPT, MSG_CORRUPT, gap=True,
+             EXIT_CORRUPT, MSG_CORRUPT, unchanged=True,
              content='[{"المعرف":1,"النوع":"دخل","المبلغ":5.5,"الوصف":"أ"}]')
     add_case("schema_float_id", "write", ["{L}", "اعرض"],
-             EXIT_CORRUPT, MSG_CORRUPT, gap=True,
+             EXIT_CORRUPT, MSG_CORRUPT, unchanged=True,
              content='[{"المعرف":1.0,"النوع":"دخل","المبلغ":5,"الوصف":"أ"}]')
     add_case("schema_float_amount_rewrite", "write",
              ["{L}", "أضف", "دخل", "2", "جديد"],
-             EXIT_CORRUPT, MSG_CORRUPT, gap=True,
+             EXIT_CORRUPT, MSG_CORRUPT, unchanged=True,
              content='[{"المعرف":1,"النوع":"دخل","المبلغ":5.5,"الوصف":"أ"}]')
     add_case(
         "application_max_id_add",
         "write",
         ["{L}", "أضف", "دخل", "2", "نهاية"],
-        0,
-        "تمت الإضافة: #9223372036854775808\n",
-        gap=True,
-        gap_classification="application",
-        gap_detail="adding one to the maximum signed 64-bit identifier wraps and writes an invalid negative identifier",
+        EXIT_OVERFLOW,
+        MSG_ID_OVERFLOW,
+        unchanged=True,
         content='[{"المعرف":9223372036854775807,"النوع":"دخل","المبلغ":5,"الوصف":"أ"}]',
+    )
+    add_case(
+        "application_max_id_add_at_limit",
+        "write",
+        ["{L}", "أضف", "دخل", "2", "نهاية"],
+        0,
+        "تمت الإضافة: #9223372036854775807\n",
+        content='[{"المعرف":9223372036854775806,"النوع":"دخل","المبلغ":5,"الوصف":"أ"}]',
     )
     add_case(
         "application_sum_overflow",
         "write",
         ["{L}", "مجموع"],
-        0,
-        "",
-        gap=True,
-        gap_classification="application",
-        gap_detail="summing valid positive amounts past the signed 64-bit limit wraps instead of reporting overflow",
+        EXIT_OVERFLOW,
+        MSG_INCOME_OVERFLOW,
+        unchanged=True,
         content='[{"المعرف":1,"النوع":"دخل","المبلغ":9223372036854775807,"الوصف":"أ"},{"المعرف":2,"النوع":"دخل","المبلغ":1,"الوصف":"ب"}]',
+    )
+    add_case(
+        "application_expense_sum_overflow",
+        "write",
+        ["{L}", "مجموع"],
+        EXIT_OVERFLOW,
+        "خطأ: تجاوز نطاق إجمالي المصروف\n",
+        unchanged=True,
+        content='[{"المعرف":1,"النوع":"مصروف","المبلغ":9223372036854775807,"الوصف":"أ"},{"المعرف":2,"النوع":"مصروف","المبلغ":1,"الوصف":"ب"}]',
+    )
+    add_case(
+        "application_sum_at_limit",
+        "write",
+        ["{L}", "مجموع"],
+        0,
+        "عدد السجلات: 1\nإجمالي الدخل: 9223372036854775807\n"
+        "إجمالي المصروف: 0\nالرصيد: 9223372036854775807\n",
+        unchanged=True,
+        content='[{"المعرف":1,"النوع":"دخل","المبلغ":9223372036854775807,"الوصف":"أ"}]',
     )
     add_case("schema_add_missing_field", "write", ["{L}", "أضف", "دخل", "10", "س"],
              EXIT_CORRUPT, MSG_CORRUPT,
@@ -861,13 +884,16 @@ def main():
         lines.append("\n### إخفاقات\n")
         for f in fails[:80]:
             lines.append(f"- {f}")
-    lines.append("\n### فجوات موثقة حاجبة للتأهيل (مصنفة بين مكتبة وتطبيق)\n")
-    for tag in ["legacy", "arena"]:
-        for g in routes[tag]["errors"].get("documented_gaps", []):
-            lines.append(
-                f"- [{tag}] `{g['name']}`: rc={g['rc']} stdout={g['stdout']!r} "
-                f"(التصنيف: {g['classification']}; {g['detail']})"
-            )
+    if blocking_gaps:
+        lines.append("\n### فجوات موثقة حاجبة للتأهيل (مصنفة بين مكتبة وتطبيق)\n")
+        for tag in ["legacy", "arena"]:
+            for g in routes[tag]["errors"].get("documented_gaps", []):
+                lines.append(
+                    f"- [{tag}] `{g['name']}`: rc={g['rc']} stdout={g['stdout']!r} "
+                    f"(التصنيف: {g['classification']}; {g['detail']})"
+                )
+    else:
+        lines.append("\nلا توجد فجوات موثقة حاجبة للتأهيل في هذا التشغيل.\n")
     lines.append("\nالتفاصيل الكاملة في `evidence/e2e_report.json`.\n")
     (out_dir / "e2e_summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 

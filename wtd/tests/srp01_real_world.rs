@@ -565,17 +565,26 @@ fn dynamic_array_set_get_passes_the_legacy_ownership_gate() {
 }
 
 #[test]
-fn dynamic_array_grow_is_rejected_but_shifted_mutators_are_supported() {
+fn dynamic_array_grow_passes_the_legacy_ownership_gate() {
     let grow = run_positive("probes/dynamic_array_grow.sha");
     let grow_text = combined(&grow);
     assert!(
-        !grow.status.success(),
-        "dynamic-array growth must remain outside the implemented scope:\n{grow_text}"
+        grow.status.success(),
+        "dynamic-array growth must pass through MIR and the gate:\n{grow_text}"
     );
     assert!(
-        grow_text.contains("E20024"),
-        "dynamic-array growth must retain the explicit unsupported diagnostic:\n{grow_text}"
+        grow_text.contains("[GATE-REPORT] verdict=Accept"),
+        "{grow_text}"
     );
+    for evidence in [
+        "dblfree_unanchored=0",
+        "drop_violation=0",
+        "dblfree_violation=0",
+        "false_move=0",
+        "false_copy=0",
+    ] {
+        assert!(grow_text.contains(evidence), "{evidence}\n{grow_text}");
+    }
 
     let shifted = run_positive("probes/dynamic_array_insert_remove.sha");
     let shifted_text = combined(&shifted);

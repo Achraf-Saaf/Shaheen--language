@@ -61,9 +61,7 @@ use crate::runtime_abi::{RuntimeAbiRegistry, RuntimeAbiVerifier};
 
 use crate::semantic::ShahinType;
 
-use crate::semantic_arena::{
-    ArenaTypeKind, CanonicalOptResInfo, SemanticArena,
-};
+use crate::semantic_arena::{ArenaTypeKind, CanonicalOptResInfo, SemanticArena};
 
 use std::collections::HashMap;
 
@@ -587,8 +585,11 @@ impl<'a> MirToIr<'a> {
     /// SemanticArena, using its closed C ABI signature. Identical duplicates
     /// are deduplicated; a conflicting declaration/definition fails closed.
     fn add_c_extern_declarations(&mut self) {
-        let mut decls: Vec<(String, Vec<crate::semantic::ShahinType>, crate::semantic::ShahinType)> =
-            Vec::new();
+        let mut decls: Vec<(
+            String,
+            Vec<crate::semantic::ShahinType>,
+            crate::semantic::ShahinType,
+        )> = Vec::new();
         for (sym, sig) in self.type_arena.iter_function_registry() {
             if let Some(cs) = self.type_arena.c_symbol_for(*sym) {
                 let c_name = self.type_arena.pool().get(cs).to_string();
@@ -601,17 +602,11 @@ impl<'a> MirToIr<'a> {
                 decls.push((c_name, param_types, ret_type));
             }
         }
-        let mut seen: std::collections::HashMap<String, String> =
-            std::collections::HashMap::new();
+        let mut seen: std::collections::HashMap<String, String> = std::collections::HashMap::new();
         for (name, params, ret) in decls {
             let ret_ir = self.shahin_type_to_ir(&ret);
             let param_ir: Vec<String> = params.iter().map(|p| self.shahin_type_to_ir(p)).collect();
-            let line = format!(
-                "declare {} @{}({})",
-                ret_ir,
-                name,
-                param_ir.join(", ")
-            );
+            let line = format!("declare {} @{}({})", ret_ir, name, param_ir.join(", "));
             if let Some(prev) = seen.get(&name) {
                 if prev != &line {
                     self.backend_error = Some(format!(
@@ -630,9 +625,13 @@ impl<'a> MirToIr<'a> {
                 else {
                     continue;
                 };
-                let Some(at) = rest.find('@') else { continue; };
+                let Some(at) = rest.find('@') else {
+                    continue;
+                };
                 let after = &rest[at + 1..];
-                let Some(open) = after.find('(') else { continue; };
+                let Some(open) = after.find('(') else {
+                    continue;
+                };
                 if &after[..open] != name {
                     continue;
                 }
@@ -679,9 +678,13 @@ impl<'a> MirToIr<'a> {
                 else {
                     continue;
                 };
-                let Some(at) = rest.find('@') else { continue; };
+                let Some(at) = rest.find('@') else {
+                    continue;
+                };
                 let after = &rest[at + 1..];
-                let Some(open) = after.find('(') else { continue; };
+                let Some(open) = after.find('(') else {
+                    continue;
+                };
                 if &after[..open] != name {
                     continue;
                 }
@@ -707,9 +710,8 @@ impl<'a> MirToIr<'a> {
                 return;
             }
             if decl_line.is_none() {
-                self.backend_error = Some(format!(
-                    "رمز C الخارجي '{name}' مستخدم دون إعلان declare"
-                ));
+                self.backend_error =
+                    Some(format!("رمز C الخارجي '{name}' مستخدم دون إعلان declare"));
                 return;
             }
         }
@@ -812,6 +814,8 @@ impl<'a> MirToIr<'a> {
             .push("declare void @shahin_array_free_with_drop(i8*, i8*)".to_string());
 
         self.ir_lines
+            .push("declare void @shahin_array_grow(i8*, i64)".to_string());
+        self.ir_lines
             .push("declare i64 @shahin_array_push_move(i8*, i8*, i64)".to_string());
         self.ir_lines
             .push("declare i64 @shahin_array_replace_move(i8*, i64, i8*, i64, i8*)".to_string());
@@ -894,7 +898,7 @@ impl<'a> MirToIr<'a> {
             .push("declare i64 @shahin_array2d_cols(i8*)".to_string());
 
         self.ir_lines
-            .push("declare i64 @shahin_array2d_free(i8*)".to_string());
+            .push("declare void @shahin_array2d_free(i8*)".to_string());
 
         // Runtime bounds checking
 
@@ -1181,10 +1185,7 @@ impl<'a> MirToIr<'a> {
                 "shahin_file_open_mode",
                 "declare i64 @shahin_file_open_mode(i8*, i8*)",
             ),
-            (
-                "shahin_file_close",
-                "declare i64 @shahin_file_close(i64)",
-            ),
+            ("shahin_file_close", "declare i64 @shahin_file_close(i64)"),
             (
                 "shahin_file_read_line",
                 "declare i8* @shahin_file_read_line(i64)",
@@ -1205,18 +1206,9 @@ impl<'a> MirToIr<'a> {
                 "shahin_file_write_all",
                 "declare i8* @shahin_file_write_all(i8*, i8*)",
             ),
-            (
-                "shahin_file_delete",
-                "declare i8* @shahin_file_delete(i8*)",
-            ),
-            (
-                "shahin_dir_create",
-                "declare i8* @shahin_dir_create(i8*)",
-            ),
-            (
-                "shahin_file_size",
-                "declare i64 @shahin_file_size(i8*)",
-            ),
+            ("shahin_file_delete", "declare i8* @shahin_file_delete(i8*)"),
+            ("shahin_dir_create", "declare i8* @shahin_dir_create(i8*)"),
+            ("shahin_file_size", "declare i64 @shahin_file_size(i8*)"),
             // P2/S3: OS info, CLI args, and UTF-8 environment variables
             ("shahin_os_name", "declare i8* @shahin_os_name()"),
             ("shahin_argc", "declare i64 @shahin_argc()"),
@@ -1279,6 +1271,10 @@ impl<'a> MirToIr<'a> {
                 "declare i64 @shahin_json_get_number(i8*)",
             ),
             (
+                "shahin_json_is_integer",
+                "declare i64 @shahin_json_is_integer(i8*)",
+            ),
+            (
                 "shahin_json_get_string",
                 "declare i8* @shahin_json_get_string(i8*)",
             ),
@@ -1294,14 +1290,8 @@ impl<'a> MirToIr<'a> {
                 "shahin_tcp_connect",
                 "declare i64 @shahin_tcp_connect(i8*, i64)",
             ),
-            (
-                "shahin_tcp_send",
-                "declare i64 @shahin_tcp_send(i64, i8*)",
-            ),
-            (
-                "shahin_tcp_recv",
-                "declare i8* @shahin_tcp_recv(i64, i64)",
-            ),
+            ("shahin_tcp_send", "declare i64 @shahin_tcp_send(i64, i8*)"),
+            ("shahin_tcp_recv", "declare i8* @shahin_tcp_recv(i64, i64)"),
             ("shahin_tcp_close", "declare i64 @shahin_tcp_close(i64)"),
             // P3/F3: Safe synchronization primitives & thread metadata
             ("shahin_mutex_new", "declare i8* @shahin_mutex_new(i64)"),
@@ -1321,10 +1311,7 @@ impl<'a> MirToIr<'a> {
                 "shahin_tcp_set_timeout",
                 "declare i64 @shahin_tcp_set_timeout(i64, i64)",
             ),
-            (
-                "shahin_channel_new",
-                "declare i8* @shahin_channel_new(i64)",
-            ),
+            ("shahin_channel_new", "declare i8* @shahin_channel_new(i64)"),
             (
                 "shahin_channel_send",
                 "declare i64 @shahin_channel_send(i8*, i64)",
@@ -1333,10 +1320,7 @@ impl<'a> MirToIr<'a> {
                 "shahin_channel_recv",
                 "declare i64 @shahin_channel_recv(i8*)",
             ),
-            (
-                "shahin_channel_len",
-                "declare i64 @shahin_channel_len(i8*)",
-            ),
+            ("shahin_channel_len", "declare i64 @shahin_channel_len(i8*)"),
             (
                 "shahin_channel_close",
                 "declare void @shahin_channel_close(i8*)",
@@ -1354,10 +1338,7 @@ impl<'a> MirToIr<'a> {
                 "shahin_thread_spawn",
                 "declare i64 @shahin_thread_spawn(i8*, i64)",
             ),
-            (
-                "shahin_thread_join",
-                "declare i64 @shahin_thread_join(i64)",
-            ),
+            ("shahin_thread_join", "declare i64 @shahin_thread_join(i64)"),
             // P3/F3: ownership-guarded mutable cell (all i64 tokens/values)
             (
                 "shahin_owned_cell_new",
@@ -5939,7 +5920,11 @@ impl<'a> MirToIr<'a> {
                     } else if is_integer_ir_type(&source_type) && place_type == "double" {
                         let cast_reg = self.next_reg;
                         self.next_reg += 1;
-                        let op = if source_type == "i8" { "uitofp" } else { "sitofp" };
+                        let op = if source_type == "i8" {
+                            "uitofp"
+                        } else {
+                            "sitofp"
+                        };
                         self.ir_lines.push(format!(
                             "  %{} = {} {} %{} to double",
                             cast_reg, op, source_type, load_reg
@@ -5948,7 +5933,11 @@ impl<'a> MirToIr<'a> {
                     } else if source_type == "double" && is_integer_ir_type(&place_type) {
                         let cast_reg = self.next_reg;
                         self.next_reg += 1;
-                        let op = if place_type == "i8" { "fptoui" } else { "fptosi" };
+                        let op = if place_type == "i8" {
+                            "fptoui"
+                        } else {
+                            "fptosi"
+                        };
                         self.ir_lines.push(format!(
                             "  %{} = {} double %{} to {}",
                             cast_reg, op, load_reg, place_type
@@ -6360,15 +6349,19 @@ impl<'a> MirToIr<'a> {
                     // invalid module that llc refused ("defined with type
                     // 'i64' but expected 'i32'").
                     if lhs_type != rhs_type {
-                        if let (Some(lw), Some(rw)) = (
-                            integer_ir_width(&lhs_type),
-                            integer_ir_width(&rhs_type),
-                        ) {
+                        if let (Some(lw), Some(rw)) =
+                            (integer_ir_width(&lhs_type), integer_ir_width(&rhs_type))
+                        {
                             if lw != rw {
                                 let (narrow_ty, narrow_val, wide_ty, narrow_is_lhs) = if lw < rw {
                                     (lhs_type.clone(), lhs_loaded.clone(), rhs_type.clone(), true)
                                 } else {
-                                    (rhs_type.clone(), rhs_loaded.clone(), lhs_type.clone(), false)
+                                    (
+                                        rhs_type.clone(),
+                                        rhs_loaded.clone(),
+                                        lhs_type.clone(),
+                                        false,
+                                    )
                                 };
                                 let cast_reg = format!("%{}", self.next_reg);
                                 self.next_reg += 1;
@@ -6489,10 +6482,9 @@ impl<'a> MirToIr<'a> {
                             "  {} = ptrtoint {} {} to {}",
                             cast_reg, result_type, result_reg, dest_type
                         ));
-                    } else if let (Some(from), Some(to)) = (
-                        integer_ir_width(&result_type),
-                        integer_ir_width(&dest_type),
-                    ) {
+                    } else if let (Some(from), Some(to)) =
+                        (integer_ir_width(&result_type), integer_ir_width(&dest_type))
+                    {
                         // The arithmetic result keeps its operand width; the
                         // destination slot decides the conversion. `zext` here
                         // lost the sign of every negative `عدد32` expression
@@ -6585,10 +6577,7 @@ impl<'a> MirToIr<'a> {
                 // converted with `trunc`/`sext`: `zext i32` reported the
                 // negation of 5 as 4294967291 in an `عدد` slot.
                 let store_val = if op_type != dest_type {
-                    match (
-                        integer_ir_width(&op_type),
-                        integer_ir_width(&dest_type),
-                    ) {
+                    match (integer_ir_width(&op_type), integer_ir_width(&dest_type)) {
                         (Some(from), Some(to)) if from != to => {
                             let op = if to < from {
                                 "trunc"
@@ -7462,8 +7451,10 @@ impl<'a> MirToIr<'a> {
                             } else {
                                 let cast_reg = self.next_reg;
                                 self.next_reg += 1;
-                                self.ir_lines
-                                    .push(format!("  %{} = zext i1 {} to i64", cast_reg, field_val));
+                                self.ir_lines.push(format!(
+                                    "  %{} = zext i1 {} to i64",
+                                    cast_reg, field_val
+                                ));
                                 (format!("%{}", cast_reg), "i64".to_string())
                             }
                         } else if field_val_type == "i64" && field_type.ends_with('*') {
@@ -8019,37 +8010,38 @@ impl<'a> MirToIr<'a> {
                         // retains the global string.
                         if c_bound_callee
                             || matches!(
-                            func_str.as_str(),
-                            "@shahin_file_read"
-                                | "@shahin_file_read_all"
-                                | "@shahin_file_write"
-                                | "@shahin_file_write_all"
-                                | "@shahin_file_write_handle"
-                                | "@shahin_file_write_text"
-                                | "@shahin_file_open"
-                                | "@shahin_file_open_mode"
-                                | "@shahin_file_delete"
-                                | "@shahin_file_size"
-                                | "@shahin_file_exists"
-                                | "@shahin_file_exists_path"
-                                | "@shahin_dir_create"
-                                | "@shahin_dir_exists"
-                                | "@shahin_dir_exists_c"
-                                | "@shahin_file_delete_c"
-                                | "@shahin_dir_create_c"
-                                | "@shahin_file_write_all_bytes"
-                                | "@shahin_env_get"
-                                | "@shahin_env_set"
-                                | "@shahin_env_remove"
-                                | "@shahin_str_match"
-                                | "@shahin_json_parse"
-                                | "@shahin_json_string"
-                                | "@shahin_json_object_set"
-                                | "@shahin_json_object_get"
-                                | "@shahin_json_object_has"
-                                | "@shahin_tcp_connect"
-                                | "@shahin_tcp_send"
-                        ) {
+                                func_str.as_str(),
+                                "@shahin_file_read"
+                                    | "@shahin_file_read_all"
+                                    | "@shahin_file_write"
+                                    | "@shahin_file_write_all"
+                                    | "@shahin_file_write_handle"
+                                    | "@shahin_file_write_text"
+                                    | "@shahin_file_open"
+                                    | "@shahin_file_open_mode"
+                                    | "@shahin_file_delete"
+                                    | "@shahin_file_size"
+                                    | "@shahin_file_exists"
+                                    | "@shahin_file_exists_path"
+                                    | "@shahin_dir_create"
+                                    | "@shahin_dir_exists"
+                                    | "@shahin_dir_exists_c"
+                                    | "@shahin_file_delete_c"
+                                    | "@shahin_dir_create_c"
+                                    | "@shahin_file_write_all_bytes"
+                                    | "@shahin_env_get"
+                                    | "@shahin_env_set"
+                                    | "@shahin_env_remove"
+                                    | "@shahin_str_match"
+                                    | "@shahin_json_parse"
+                                    | "@shahin_json_string"
+                                    | "@shahin_json_object_set"
+                                    | "@shahin_json_object_get"
+                                    | "@shahin_json_object_has"
+                                    | "@shahin_tcp_connect"
+                                    | "@shahin_tcp_send"
+                            )
+                        {
                             args_str.push(format!("i8* {}", ptr_var));
                         } else {
                             let strdup_var = format!("%strdup_arg_{}", self.global_strings.len());
@@ -8163,10 +8155,8 @@ impl<'a> MirToIr<'a> {
                             if arg_ty == param_ty.as_str() {
                                 continue;
                             }
-                            let cast = match (
-                                integer_ir_width(param_ty),
-                                integer_ir_width(arg_ty),
-                            ) {
+                            let cast = match (integer_ir_width(param_ty), integer_ir_width(arg_ty))
+                            {
                                 (Some(to), Some(from)) => {
                                     if to == from {
                                         None
@@ -8200,8 +8190,7 @@ impl<'a> MirToIr<'a> {
                                         } else {
                                             64
                                         };
-                                        let to_bits = if param_ty == "float" || param_ty == "f32"
-                                        {
+                                        let to_bits = if param_ty == "float" || param_ty == "f32" {
                                             32
                                         } else {
                                             64
@@ -8385,22 +8374,8 @@ impl<'a> MirToIr<'a> {
                                 self.emit_array_slot_release(&array_arg, &index_arg, &inner);
                             }
                             _ => {
-                                // Other owned element shapes keep the previous
-                                // string-duplication behaviour (fail-closed layout
-                                // work is tracked separately).
-                                if matches!(args.get(2), Some(Operand::Copy(_, _))) {
-                                    if let Some(value_arg) = args_str.get_mut(2) {
-                                        if let Some(src) = value_arg.strip_prefix("i8* ") {
-                                            let dup_reg = format!("%{}", self.next_reg);
-                                            self.next_reg += 1;
-                                            self.ir_lines.push(format!(
-                                                "  {} = call i8* @shahin_strdup(i8* {})",
-                                                dup_reg, src
-                                            ));
-                                            *value_arg = format!("i8* {}", dup_reg);
-                                        }
-                                    }
-                                }
+                                // Raw pointers are non-owning words, not strings.
+                                // Their value must be preserved exactly in the slot.
                             }
                         }
                     }
@@ -9003,16 +8978,10 @@ impl<'a> MirToIr<'a> {
                                         }
                                         (Some(_), Some(_)) => None,
                                         _ if declared == "double" && ret_type == "float" => {
-                                            Some(format!(
-                                                "fptrunc double {} to float",
-                                                temp_reg
-                                            ))
+                                            Some(format!("fptrunc double {} to float", temp_reg))
                                         }
                                         _ if declared == "float" && ret_type == "double" => {
-                                            Some(format!(
-                                                "fpext float {} to double",
-                                                temp_reg
-                                            ))
+                                            Some(format!("fpext float {} to double", temp_reg))
                                         }
                                         _ if declared == &ret_type => None,
                                         _ => {
@@ -9043,9 +9012,26 @@ impl<'a> MirToIr<'a> {
                             // duplicate (the struct field-read convention). Without
                             // this the binding's drop and the array's element drop
                             // free the same allocation.
+                            let array_read_element_is_string =
+                                if func_str.contains("shahin_array_get") {
+                                    destination
+                                        .as_ref()
+                                        .and_then(|(place, _)| match place {
+                                            Place::Local { local, projection }
+                                                if projection.is_empty() =>
+                                            {
+                                                self.local_shahin_types.get(local).cloned()
+                                            }
+                                            _ => self.resolve_projected_field_shahin_type(place),
+                                        })
+                                        .map_or(false, |ty| matches!(ty, ShahinType::Str))
+                                } else {
+                                    false
+                                };
                             let stored_reg = if func_str.contains("shahin_array_get")
                                 && ret_type == "i8*"
                                 && array_clone_target.is_none()
+                                && array_read_element_is_string
                             {
                                 let dup_reg = format!("%{}", self.next_reg);
 
@@ -10133,7 +10119,6 @@ impl<'a> MirToIr<'a> {
         self.type_arena.type_id_to_shahin_type_opt(ty)
     }
 
-
     /// Fill `local_shahin_types` for every local of every function.
     ///
     /// `local_shahin_types` is read (by `Rvalue::Dereference`, `Rvalue::Cast`, …)
@@ -10246,7 +10231,6 @@ impl<'a> MirToIr<'a> {
             ShahinType::Struct(name, _) => {
                 // For structs, check if we have size info
 
-
                 8 // default
             }
 
@@ -10338,7 +10322,6 @@ impl<'a> MirToIr<'a> {
 
         self.ir_lines.push(format!("shift_ok_{}:", label_id));
     }
-
 }
 
 /// Generate IR from MIR functions

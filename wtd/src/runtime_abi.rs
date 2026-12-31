@@ -344,15 +344,16 @@ impl<'a> RuntimeAbiVerifier<'a> {
 
     pub fn verify_ir_declarations(&self, ir_lines: &[String]) -> Vec<String> {
         let mut errors = Vec::new();
-        let mut declared_functions: HashSet<&str> = HashSet::new();
+        let mut declared_functions: HashMap<&str, &str> = HashMap::new();
 
         for line in ir_lines {
-            if line.starts_with("declare ") || line.starts_with("define ") {
-                if let Some(name_start) = line.rfind('@') {
-                    let rest = &line[name_start + 1..];
+            let trimmed = line.trim();
+            if trimmed.starts_with("declare ") || trimmed.starts_with("define ") {
+                if let Some(name_start) = trimmed.rfind('@') {
+                    let rest = &trimmed[name_start + 1..];
                     if let Some(paren) = rest.find('(') {
                         let func_name = &rest[..paren];
-                        declared_functions.insert(func_name);
+                        declared_functions.insert(func_name, trimmed);
                     }
                 }
             }
@@ -363,11 +364,23 @@ impl<'a> RuntimeAbiVerifier<'a> {
                 let rest = &func.llvm_decl[name_start + 1..];
                 if let Some(paren) = rest.find('(') {
                     let decl_name = &rest[..paren];
-                    if !declared_functions.contains(decl_name) {
-                        errors.push(format!(
+                    match declared_functions.get(decl_name) {
+                        None => errors.push(format!(
                             "INV-RT-05 VIOLATION: Runtime function '{}' is in registry but not declared in IR",
                             decl_name
-                        ));
+                        )),
+                        Some(actual)
+                            if actual.starts_with("declare ")
+                                && actual.trim() != func.llvm_decl.trim() =>
+                        {
+                            errors.push(format!(
+                                "INV-RT-05 VIOLATION: Runtime function '{}' has declaration '{}', expected '{}'",
+                                decl_name,
+                                actual,
+                                func.llvm_decl.trim()
+                            ));
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -382,16 +395,16 @@ impl<'a> RuntimeAbiVerifier<'a> {
     /// registry audits. Code generation must not report every unused runtime
     /// entry as a missing declaration.
     pub fn verify_used_ir_declarations(&self, ir_lines: &[String]) -> Vec<String> {
-        let mut declared_functions: HashSet<&str> = HashSet::new();
+        let mut declared_functions: HashMap<&str, &str> = HashMap::new();
         let mut used_functions: HashSet<String> = HashSet::new();
 
         for line in ir_lines {
             let trimmed = line.trim_start();
-            if line.starts_with("declare ") || line.starts_with("define ") {
-                if let Some(name_start) = line.rfind('@') {
-                    let rest = &line[name_start + 1..];
+            if trimmed.starts_with("declare ") || trimmed.starts_with("define ") {
+                if let Some(name_start) = trimmed.rfind('@') {
+                    let rest = &trimmed[name_start + 1..];
                     if let Some(paren) = rest.find('(') {
-                        declared_functions.insert(&rest[..paren]);
+                        declared_functions.insert(&rest[..paren], trimmed.trim());
                     }
                 }
             }
@@ -416,11 +429,25 @@ impl<'a> RuntimeAbiVerifier<'a> {
                 continue;
             };
             let decl_name = &rest[..paren];
-            if used_functions.contains(decl_name) && !declared_functions.contains(decl_name) {
-                errors.push(format!(
-                    "INV-RT-05 VIOLATION: called runtime function '{}' is not declared in IR",
-                    decl_name
-                ));
+            if used_functions.contains(decl_name) {
+                match declared_functions.get(decl_name) {
+                    None => errors.push(format!(
+                        "INV-RT-05 VIOLATION: called runtime function '{}' is not declared in IR",
+                        decl_name
+                    )),
+                    Some(actual)
+                        if actual.starts_with("declare ")
+                            && actual.trim() != func.llvm_decl.trim() =>
+                    {
+                        errors.push(format!(
+                            "INV-RT-05 VIOLATION: called runtime function '{}' has declaration '{}', expected '{}'",
+                            decl_name,
+                            actual,
+                            func.llvm_decl.trim()
+                        ));
+                    }
+                    _ => {}
+                }
             }
         }
 
@@ -873,6 +900,18 @@ pub fn create_default_registry() -> RuntimeAbiRegistry {
             ParamOwnership::Copy,
             ParamOwnership::Borrow,
         ])
+        .with_state_mutation(true)
+        .with_section(RuntimeAbiSection::Array),
+    );
+    registry.register(
+        RuntimeAbiFunction::new(
+            "shahin_array_grow",
+            "declare void @shahin_array_grow(i8*, i64)",
+        )
+        .with_arabic_names(vec!["مصفوفة_كبر", "مصفوفه_كبر"])
+        .with_param_types(vec![LlvmType::Ptr, LlvmType::I64])
+        .with_return_type(LlvmType::Void)
+        .with_ownership(vec![ParamOwnership::MutBorrow, ParamOwnership::Copy])
         .with_state_mutation(true)
         .with_section(RuntimeAbiSection::Array),
     );
@@ -1801,6 +1840,7 @@ mod tests {
             "declare i8* @shahin_array_new_typed(i64, i64)".to_string(),
             "declare void @shahin_array_free(i8*)".to_string(),
             "declare void @shahin_array_free_with_drop(i8*, i8*)".to_string(),
+            "declare void @shahin_array_grow(i8*, i64)".to_string(),
             "declare i8* @shahin_array_element_ptr(i8*, i64)".to_string(),
             "declare i8* @shahin_array_element_ref(i8*, i64)".to_string(),
             "declare void @shahin_array_copy_out(i8*, i64, i8*, i64)".to_string(),
@@ -1822,7 +1862,7 @@ mod tests {
             "declare i8* @shahin_array_push(i8*, i64)".to_string(),
             "declare i8* @shahin_array2d_new(i64, i64)".to_string(),
             "declare i64 @shahin_array2d_get(i8*, i64, i64)".to_string(),
-            "declare i64 @shahin_array2d_set(i8*, i64, i64, i64)".to_string(),
+            "declare void @shahin_array2d_set(i8*, i64, i64, i64)".to_string(),
             "declare i64 @shahin_array2d_rows(i8*)".to_string(),
             "declare i64 @shahin_array2d_cols(i8*)".to_string(),
             "declare void @shahin_array2d_free(i8*)".to_string(),
@@ -1922,6 +1962,28 @@ mod tests {
             errors.is_empty(),
             "unused registry entries must not be treated as missing declarations: {:?}",
             errors
+        );
+    }
+
+    #[test]
+    fn test_ir_verifier_rejects_runtime_declaration_signature_drift() {
+        let registry = create_default_registry();
+        let verifier = RuntimeAbiVerifier::new(&registry);
+        let ir_lines = vec![
+            "declare i64 @shahin_array2d_free(i8*)".to_string(),
+            "define void @main() {".to_string(),
+            "  call i64 @shahin_array2d_free(i8* null)".to_string(),
+            "  ret void".to_string(),
+            "}".to_string(),
+        ];
+
+        let errors = verifier.verify_used_ir_declarations(&ir_lines);
+        assert!(
+            errors.iter().any(|error| {
+                error.contains("shahin_array2d_free")
+                    && error.contains("declare void @shahin_array2d_free(i8*)")
+            }),
+            "the verifier must compare the declaration with the registered ABI: {errors:?}"
         );
     }
 

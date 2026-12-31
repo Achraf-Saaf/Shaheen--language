@@ -784,20 +784,21 @@ pub fn array_evidence_census(mir_functions: &[MirFunction]) -> String {
     fn candidate_kind(symbol: &str) -> Option<&'static str> {
         match symbol {
             "shahin_array_set" => Some("direct_set"),
-            "shahin_array_push" | "shahin_array_free" => Some("structural"),
-            "shahin_array_element_box" => Some("box_materialization"),
-            "shahin_array_set_owned"
-            | "shahin_array_copy_in"
+            "shahin_array_push"
             | "shahin_array_push_move"
-            | "shahin_array_replace_move"
-            | "shahin_array_take"
-            | "shahin_array_remove_drop"
             | "shahin_array_grow"
+            | "shahin_array_free"
             | "shahin_array_insert_at"
             | "shahin_array_remove_at"
             | "shahin_array_reverse"
             | "shahin_array_rotate_left"
-            | "shahin_array_sort"
+            | "shahin_array_sort" => Some("structural"),
+            "shahin_array_element_box" => Some("box_materialization"),
+            "shahin_array_set_owned"
+            | "shahin_array_copy_in"
+            | "shahin_array_replace_move"
+            | "shahin_array_take"
+            | "shahin_array_remove_drop"
             | "shahin_array2d_set"
             | "shahin_array2d_free" => Some("other_mutator"),
             _ => None,
@@ -870,7 +871,15 @@ pub fn array_evidence_census(mir_functions: &[MirFunction]) -> String {
                             }
                             (
                                 crate::mir::MirElementMutation::Structural,
-                                "shahin_array_push" | "shahin_array_free",
+                                "shahin_array_push"
+                                | "shahin_array_push_move"
+                                | "shahin_array_grow"
+                                | "shahin_array_free"
+                                | "shahin_array_insert_at"
+                                | "shahin_array_remove_at"
+                                | "shahin_array_reverse"
+                                | "shahin_array_rotate_left"
+                                | "shahin_array_sort",
                             ) => args.first().and_then(operand_place).as_ref() == Some(array_place),
                             _ => false,
                         };
@@ -4639,8 +4648,15 @@ pub fn dbl_states_eq(a: &DblfreeState, b: &DblfreeState) -> bool {
 
 /// Runtime symbols whose result is a uniquely-owned heap allocation.
 /// `shahin_strdup` MINTS (its result is a fresh `shahin_malloc` copy) but does
-/// not consume its argument: it only reads the source string.
-pub const DBLFREE_ALLOC_SYMBOLS: &[&str] = &["shahin_malloc", "shahin_realloc", "shahin_strdup"];
+/// not consume its argument: it only reads the source string. The 2D array
+/// descriptor is also tokenized so its dedicated and generic free APIs share
+/// one allocation identity.
+pub const DBLFREE_ALLOC_SYMBOLS: &[&str] = &[
+    "shahin_malloc",
+    "shahin_realloc",
+    "shahin_strdup",
+    "shahin_array2d_new",
+];
 /// String-producing runtime entry points: each returns a fresh `shahin_malloc`
 /// buffer the CALLER owns, exactly like `shahin_strdup`. They have no declared
 /// source, so before this registry a concat/substring/char-to-string result
@@ -4667,11 +4683,9 @@ pub const DBLFREE_STRING_ALLOC_SYMBOLS: &[&str] = &[
 /// mint a new one at the destination): `shahin_realloc(ptr, n)`,
 /// `shahin_str_merge(a, b)` (which frees `a` after copying it).
 pub const DBLFREE_CONSUMING_ALLOC_SYMBOLS: &[&str] = &["shahin_realloc", "shahin_str_merge"];
-/// B17 (#68, D41-D43): runtime symbols that release the CONTAINER their first
-/// argument names. `shahin_array_free` frees the slot buffer AND the
-/// `ShahinArray` header, so the place is dead after the call: drop elaboration
-/// must not schedule a second release, and the gate judges every later use of
-/// that place.
+/// Runtime symbols that release the container named by their first argument.
+/// `shahin_array_free` frees the slot buffer and descriptor; `shahin_array2d_free`
+/// is also recognized by the dedicated array lifetime gate.
 pub const ARRAY_RELEASE_SYMBOLS: &[&str] = &["shahin_array_free", "shahin_array2d_free"];
 /// B21 (#68, D72): the 2D reader. Not a store and not a release: it names an
 /// allocation anchor, so it is a use after release and a bounds candidate.
@@ -4697,8 +4711,9 @@ fn string_allocator_read_args(sym: &str) -> Option<&'static [usize]> {
 fn is_string_alloc_symbol(sym: &str) -> bool {
     DBLFREE_STRING_ALLOC_SYMBOLS.contains(&sym)
 }
-/// Runtime symbols that consume a heap allocation.
-pub const DBLFREE_RELEASE_SYMBOLS: &[&str] = &["shahin_free"];
+/// Runtime symbols that consume a heap allocation, including the 2D-specific
+/// release so it interoperates with the generic pointer release.
+pub const DBLFREE_RELEASE_SYMBOLS: &[&str] = &["shahin_free", "shahin_array2d_free"];
 /// Runtime symbols that ACCESS the memory a pointer argument names (read and/or
 /// write). Calling one with a released handle is use-after-release.
 pub const DBLFREE_ACCESS_SYMBOLS: &[&str] = &[
@@ -4708,6 +4723,13 @@ pub const DBLFREE_ACCESS_SYMBOLS: &[&str] = &[
     "shahin_memory_equal",
     "shahin_strdup",
 ];
+
+fn is_array2d_access_symbol(sym: &str) -> bool {
+    matches!(
+        sym,
+        "shahin_array2d_get" | "shahin_array2d_set" | "shahin_array2d_rows" | "shahin_array2d_cols"
+    )
+}
 
 /// String runtime readers: (`symbol`, handle-argument indices). Reading a
 /// released string through any of these is use-after-release. The indices are
@@ -4788,6 +4810,7 @@ enum TokenId {
 /// (index, deref, downcast, unregistered type) yields no key, so the value is
 /// untracked rather than guessed.
 type PlaceKey = (LocalId, Vec<String>);
+type ArraySlotKey = (PlaceKey, i64);
 
 /// Resolve a place to its tracked identity. `None` means the place traverses a
 /// projection the allocator-token model does not follow.
@@ -5079,6 +5102,10 @@ fn resolve_field_path(func: &MirFunction, root: LocalId, names: &[String]) -> bo
 #[derive(Debug, Clone, Default, PartialEq)]
 struct ReleaseState {
     places: HashMap<PlaceKey, HashMap<TokenId, u8>>,
+    /// Allocation tokens stored in statically indexed raw-pointer array slots.
+    /// This is a value-provenance map only; the array does not own those
+    /// allocations, but `get` must carry their identities to the result local.
+    array_slots: HashMap<ArraySlotKey, HashMap<TokenId, u8>>,
     /// What each tracked pointer place may point at, when the pointer came from
     /// an address-of expression in this frame (`p = &س`). The set is a may-set
     /// (Model A): a join keeps every candidate, and an effect applies to all of
@@ -5091,6 +5118,12 @@ impl ReleaseState {
     fn merge(&mut self, other: &ReleaseState) {
         for (place, tokens) in &other.places {
             let entry = self.places.entry(place.clone()).or_default();
+            for (token, bits) in tokens {
+                *entry.entry(*token).or_insert(0) |= *bits;
+            }
+        }
+        for (slot, tokens) in &other.array_slots {
+            let entry = self.array_slots.entry(slot.clone()).or_default();
             for (token, bits) in tokens {
                 *entry.entry(*token).or_insert(0) |= *bits;
             }
@@ -5110,6 +5143,9 @@ impl ReleaseState {
             .retain(|k, _| !(k.0 == key.0 && k.1.starts_with(&key.1)));
         self.pointees
             .retain(|k, _| !(k.0 == key.0 && k.1.starts_with(&key.1)));
+        self.array_slots.retain(|(array, _), _| {
+            !(array.0 == key.0 && array.1.starts_with(&key.1))
+        });
     }
 
     /// A write of a known allocation: the place is exactly the new allocation,
@@ -5152,6 +5188,14 @@ impl ReleaseState {
             .filter(|(k, _)| k.0 == src.0 && k.1.starts_with(&src.1))
             .map(|(k, set)| (k.1[src.1.len()..].to_vec(), set.clone()))
             .collect();
+        let moved_array_slots: Vec<(Vec<String>, i64, HashMap<TokenId, u8>)> = self
+            .array_slots
+            .iter()
+            .filter(|((k, _), _)| k.0 == src.0 && k.1.starts_with(&src.1))
+            .map(|((k, index), tokens)| {
+                (k.1[src.1.len()..].to_vec(), *index, tokens.clone())
+            })
+            .collect();
         self.clear_subtree(dest);
         for (suffix, tokens) in moved {
             let mut key = dest.1.clone();
@@ -5165,6 +5209,11 @@ impl ReleaseState {
             let mut key = dest.1.clone();
             key.extend(suffix);
             self.pointees.entry((dest.0, key)).or_default().extend(set);
+        }
+        for (suffix, index, tokens) in moved_array_slots {
+            let mut path = dest.1.clone();
+            path.extend(suffix);
+            self.array_slots.insert(((dest.0, path), index), tokens);
         }
     }
 
@@ -5198,6 +5247,14 @@ impl ReleaseState {
             .filter(|(k, _)| k.0 == src.0 && k.1.starts_with(&src.1))
             .map(|(k, set)| (k.1[src.1.len()..].to_vec(), set.clone()))
             .collect();
+        let moved_array_slots: Vec<(Vec<String>, i64, HashMap<TokenId, u8>)> = self
+            .array_slots
+            .iter()
+            .filter(|((k, _), _)| k.0 == src.0 && k.1.starts_with(&src.1))
+            .map(|((k, index), tokens)| {
+                (k.1[src.1.len()..].to_vec(), *index, tokens.clone())
+            })
+            .collect();
         self.clear_subtree(dest);
         for (suffix, tokens) in moved {
             let mut key = dest.1.clone();
@@ -5212,6 +5269,52 @@ impl ReleaseState {
             key.extend(suffix);
             self.pointees.entry((dest.0, key)).or_default().extend(set);
         }
+        for (suffix, index, tokens) in moved_array_slots {
+            let mut path = dest.1.clone();
+            path.extend(suffix);
+            self.array_slots.insert(((dest.0, path), index), tokens);
+        }
+    }
+
+    fn set_array_slot(
+        &mut self,
+        array: &PlaceKey,
+        index: Option<i64>,
+        tokens: Option<HashMap<TokenId, u8>>,
+    ) {
+        match index {
+            Some(index) => {
+                self.array_slots.remove(&(array.clone(), index));
+                if let Some(tokens) = tokens.filter(|tokens| !tokens.is_empty()) {
+                    self.array_slots.insert((array.clone(), index), tokens);
+                }
+            }
+            None => self.array_slots.retain(|(key, _), _| key != array),
+        }
+    }
+
+    fn copy_array_slot_to_place(
+        &mut self,
+        dest: &PlaceKey,
+        array: &PlaceKey,
+        index: Option<i64>,
+    ) {
+        let mut tokens = HashMap::new();
+        for ((key, slot_index), slot_tokens) in &self.array_slots {
+            if key == array && index.map_or(true, |index| index == *slot_index) {
+                for (token, bits) in slot_tokens {
+                    *tokens.entry(*token).or_insert(0) |= *bits;
+                }
+            }
+        }
+        self.clear_subtree(dest);
+        if !tokens.is_empty() {
+            self.places.insert(dest.clone(), tokens);
+        }
+    }
+
+    fn clear_array_slots(&mut self, array: &PlaceKey) {
+        self.array_slots.retain(|(key, _), _| key != array);
     }
 
     /// The tokens an exact place may carry, if any are tracked.
@@ -5295,6 +5398,13 @@ impl ReleaseState {
                 }
             }
         }
+        for tokens in self.array_slots.values_mut() {
+            for token in &consumed {
+                if let Some(bits) = tokens.get_mut(token) {
+                    *bits |= REL_TOKEN_RELEASED;
+                }
+            }
+        }
         consumed
     }
 }
@@ -5309,6 +5419,19 @@ fn call_symbol(term: &Terminator) -> Option<&str> {
         } => Some(name.as_str()),
         _ => None,
     }
+}
+
+fn array_slot_access(func: &MirFunction, term: &Terminator) -> Option<(PlaceKey, Option<i64>)> {
+    let Terminator::Call { args, .. } = term else {
+        return None;
+    };
+    let array = args.first().and_then(operand_place)?;
+    let array_key = place_key(func, &array)?;
+    let index = args.get(1).and_then(|operand| match operand {
+        Operand::Constant(_, Constant::Int(index)) => Some(*index),
+        _ => None,
+    });
+    Some((array_key, index))
 }
 
 /// The pointer argument a release/allocator intrinsic consumes. An
@@ -5420,9 +5543,14 @@ fn pointer_locals(func: &MirFunction) -> HashSet<LocalId> {
             ..
         } = &block.terminator
         {
-            if DBLFREE_ALLOC_SYMBOLS.contains(&sym.as_str())
-                || DBLFREE_RELEASE_SYMBOLS.contains(&sym.as_str())
-                || DBLFREE_ACCESS_SYMBOLS.contains(&sym.as_str())
+            if is_array2d_access_symbol(sym) {
+                if let Some(place) = args.first().and_then(operand_place) {
+                    locals.insert(place.local());
+                }
+            } else if sym != "shahin_array2d_new"
+                && (DBLFREE_ALLOC_SYMBOLS.contains(&sym.as_str())
+                    || DBLFREE_RELEASE_SYMBOLS.contains(&sym.as_str())
+                    || DBLFREE_ACCESS_SYMBOLS.contains(&sym.as_str()))
             {
                 for arg in args {
                     if let Some(place) = operand_place(arg) {
@@ -6642,9 +6770,13 @@ fn collect_pointee_aliases(
         } = &func.blocks[bidx].terminator
         {
             let releases = consumes_allocation(&sym);
-            let accesses = DBLFREE_ACCESS_SYMBOLS.contains(&sym.as_str());
+            let accesses =
+                DBLFREE_ACCESS_SYMBOLS.contains(&sym.as_str()) || is_array2d_access_symbol(sym);
             if releases || accesses {
                 for (index, arg) in args.iter().enumerate() {
+                    if is_array2d_access_symbol(sym) && index != 0 {
+                        continue;
+                    }
                     let Some(place) = operand_place(arg) else {
                         continue;
                     };
@@ -6831,6 +6963,18 @@ fn analyze_release_linearity(
                                     (dest.local(), Vec::new()),
                                     TokenId::Site(*p, pred.instructions.len()),
                                 );
+                            } else if call_symbol(&pred.terminator) == Some("shahin_array_get") {
+                                if let Some((array, index)) =
+                                    array_slot_access(func, &pred.terminator)
+                                {
+                                    edge_state.copy_array_slot_to_place(
+                                        &(dest.local(), Vec::new()),
+                                        &array,
+                                        index,
+                                    );
+                                } else {
+                                    edge_state.forget(&(dest.local(), Vec::new()));
+                                }
                             } else {
                                 edge_state.forget(&(dest.local(), Vec::new()));
                             }
@@ -7299,6 +7443,34 @@ fn analyze_release_linearity(
                 }
                 continue;
             };
+            if sym == "shahin_array_set" {
+                if let Some((array, index)) = array_slot_access(func, term) {
+                    if let Some(index) = index {
+                        let source = match term {
+                            Terminator::Call { args, .. } => args
+                                .get(2)
+                                .and_then(operand_place)
+                                .and_then(|place| place_key(func, &place)),
+                            _ => None,
+                        };
+                        let tokens = source
+                            .and_then(|source| merged.tokens_of(&source).cloned())
+                            .unwrap_or_default();
+                        merged.set_array_slot(&array, Some(index), Some(tokens));
+                    } else {
+                        merged.clear_array_slots(&array);
+                    }
+                }
+                continue;
+            }
+            if is_array2d_access_symbol(&sym) {
+                if let Terminator::Call { args, .. } = term {
+                    if let Some(place) = args.first().and_then(operand_place) {
+                        judge_released_access(&merged, &place, b, idx, &mut ctx);
+                    }
+                }
+                continue;
+            }
             if DBLFREE_ACCESS_SYMBOLS.contains(&sym) {
                 // The memory intrinsics read and/or write through every pointer
                 // argument they are handed; a released handle is use-after-release.
@@ -9201,7 +9373,13 @@ impl OwnershipForward {
                     crate::mir::MirElementMutation::Structural => &[
                         "shahin_array_push",
                         "shahin_array_push_move",
+                        "shahin_array_grow",
                         "shahin_array_free",
+                        "shahin_array_insert_at",
+                        "shahin_array_remove_at",
+                        "shahin_array_reverse",
+                        "shahin_array_rotate_left",
+                        "shahin_array_sort",
                     ],
                 };
                 let actual_symbol = match &block.terminator {
@@ -20356,6 +20534,39 @@ mod tests {
             "main",
         );
         release_locals(&mut caller, 1);
+
+        let report = release_report(caller);
+
+        assert_eq!(report.dblfree_violation_count, 0);
+        assert_eq!(report.dblfree_unanchored_count, 1);
+        assert_eq!(
+            report
+                .dblfree_unanchored_reasons
+                .get(DBLFREE_UNANCHORED_UNKNOWN_CALLEE),
+            Some(&1)
+        );
+    }
+
+    #[test]
+    fn dblfree_indirect_callee_pointer_argument_is_counted_coverage() {
+        let mut indirect = BasicBlock::new(1);
+        indirect.terminator = Terminator::Call {
+            func: Operand::Copy(RELEASE_ANALYSIS_TY, Place::local_only(1)),
+            args: vec![Operand::Copy(RELEASE_ANALYSIS_TY, Place::local_only(0))],
+            destination: None,
+            target: 2,
+            unwind: 2,
+            return_type: None,
+        };
+        let mut caller = named(
+            hand_fn(
+                vec![alloc_block(0, 0, 1), indirect, ret_block(2)],
+                Vec::new(),
+                Vec::new(),
+            ),
+            "main",
+        );
+        release_locals(&mut caller, 2);
 
         let report = release_report(caller);
 

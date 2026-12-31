@@ -45,11 +45,19 @@ fn compile(source_text: &str, name: &str, arena: bool) -> (tempfile::TempDir, Co
 }
 
 fn run(source_text: &str, name: &str) -> (i32, String) {
+    run_with_route(source_text, name, false)
+}
+
+fn run_with_route(source_text: &str, name: &str, arena: bool) -> (i32, String) {
     let dir = tempfile::tempdir().expect("workspace");
     let source = dir.path().join(name);
     fs::write(&source, source_text).expect("write source");
-    let output = Command::new(env!("CARGO_BIN_EXE_shahin"))
-        .arg(&source)
+    let mut command = Command::new(env!("CARGO_BIN_EXE_shahin"));
+    command.arg(&source);
+    if arena {
+        command.arg("--arena");
+    }
+    let output = command
         .current_dir(dir.path())
         .env("TEMP", dir.path())
         .env("TMP", dir.path())
@@ -217,12 +225,19 @@ fn b20_01_an_in_bounds_store_is_checked_and_accepted() {
             "{route}: {reason}"
         );
     }
-    let (code, output) = run(IN_BOUNDS, "b20_01_run.sha");
-    assert_eq!(code, 0);
-    assert!(
-        output.contains("4"),
-        "the stored value must be read back: {output}"
-    );
+    for arena in [false, true] {
+        let route = if arena { "arena" } else { "legacy" };
+        let (code, output) = run_with_route(IN_BOUNDS, "b20_01_run.sha", arena);
+        assert_eq!(code, 0, "{route}: {output}");
+        assert!(
+            !output.contains("Runtime ABI Verification Errors"),
+            "{route}: runtime declarations must match the registry ABI: {output}"
+        );
+        assert!(
+            output.contains("4"),
+            "{route}: the stored value must be read back: {output}"
+        );
+    }
 }
 
 #[test]

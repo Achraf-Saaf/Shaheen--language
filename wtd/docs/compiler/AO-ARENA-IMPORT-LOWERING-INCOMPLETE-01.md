@@ -105,13 +105,13 @@ New module `src/arena_imports.rs` (`expand_program_imports` / `load_recursive`),
 
 No spurious `shahin_main`. Artifacts: `.temp/regress/w2_19_ast_fix/ast.{L,A}.{json,mir,out,err}`. Arena `gate_stats` carries richer ownership evidence than legacy on the same functions (`uam_checked=2`, `moves_classified=2`, `dblfree_sites_checked=11` vs legacy `0/0/9`) — the Arena engine classifies more, an evidence-completeness characteristic, not a verdict change.
 
-**Measured divergence — legacy nested-import lowering gap (recorded, NOT closed by weakening Arena):** on a transitive import chain (main→a→b), Arena lowers the full closure {b_fn, a_fn, main_fn}=3 while legacy lowers only the direct import's own functions {a_fn, main_fn}=2. Legacy's `analyze_import_statement` pushes only the directly-imported file's parse into `imported_programs` and never propagates the sub-analyzer's nested `imported_programs`, so a nested module's functions are silently unlowered on the default route. Arena is the complete authority; the legacy gap is a separate observation. Both routes still reach the same Accept verdict (no verdict split). Pinned truthfully in `ao19_03`.
+**Historical measured divergence — legacy nested-import lowering gap:** on a transitive import chain (main→a→b), Arena lowered the full closure {b_fn, a_fn, main_fn}=3 while legacy lowered only {a_fn, main_fn}=2. This was an independent Legacy lowering defect, not part of the original Arena repair. It was subsequently closed without weakening Arena; see §5.2.
 
 **Regression pins (`tests/ao_arena_import_lowering.rs`, 5 cells, all green):**
 - `ao19_01` both shipped routes lower the identical imported function-name set (count 2), no spurious entry.
 - `ao19_02` declarations-only main (the ast.sha shape): imported function lowered, no `shahin_main` from an import alone.
-- `ao19_03` nested imports: Arena transitive (3) vs legacy direct-only (2) — the recorded gap, pinned.
-- `ao19_04` producer: diamond imports deduped by canonical path (shared module inlined once); main's imports preserved for the verdict.
+- `ao19_03` originally pinned Arena transitive (3) vs legacy direct-only (2); the follow-up now requires parity on both routes (§5.2).
+- `ao19_04` originally pinned producer-side diamond deduplication; the follow-up also verifies both shipped routes lower the shared module once (§5.2).
 - `ao19_05` producer: a genuine cycle is a fail-closed `استيراد دائري` loading error.
 
 **G2 semantic parity (ownership RUN):** 137 AGREE / 9 SAME_VERDICT_DIFF_SET, 0 UNPARSED, 0 VERDICT_SPLIT — **byte-identical to the post-#18 baseline** (`check_g2.py`: `baseline_byte_identical=true`, `changed_rows=[]`). The fix changes no semantic verdict bucket.
@@ -187,7 +187,7 @@ No src edits during sweeps; no concurrent cargo. Reuse the proven `.temp/regress
 
 ## 5.1 Final closure decision and measured chain (2026-11-13)
 
-**الحكم الهندسي:** يُغلق #19 بحدوده المحددة: إدخال الدوال المستوردة في تحليل Arena وMIR وحفظ مصدر مواضعها. لا يُغلق نقص الاستيراد المتداخل في Legacy، ولا #22، ولا يعني ذلك اكتمال تغطية الملكية أو تصديق Arena.
+**الحكم الهندسي وقت التجميد الموضح أعلاه:** أُغلق #19 بحدوده المحددة: إدخال الدوال المستوردة في تحليل Arena وMIR وحفظ مصدر مواضعها. لم يكن نقص الاستيراد المتداخل في Legacy قد أُغلق حينها؛ أُغلق في متابعة مستقلة موثقة في §5.2. لا يغلق ذلك #22، ولا يعني اكتمال تغطية الملكية أو تصديق Arena.
 
 | Final stage on `96e67421…` | Measured result |
 | --- | --- |
@@ -206,6 +206,34 @@ No src edits during sweeps; no concurrent cargo. Reuse the proven `.temp/regress
 **Full #19 delta versus post-#18:** two existing Arena contracts change (ast, diagnostic: imported span functions and counters); one new Arena contract appears (lexer); all 246 previously observed routes were compared, 244 unchanged and two attributed differences. The position follow-up preserves all 247 post-load contracts. No observed gate verdict change or new verdict split; no ownership rule weakened. M5 was transparently restated twice to repaired behavior (counts, then exact imported positions); all original failed runs remain available. The initial retrospective manifest amendment is disclosed in §4.3; the FINAL freeze was captured after all edits and has no amendment.
 
 Artifacts: `.temp/regress/w2_19_source_positions/{final_chain.log,g3/summary.json,suite_summary.json,observable_summary.json,freeze_manifest.json,regression_final.log,lib.log}`; initial delta attribution `.temp/regress/w2_19_ast_fix/import_delta_classification.json`. Register §11.35; one-path plan §6.9. CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY remains.
+
+## 5.2 Follow-up closure: Legacy transitive and diamond imports
+
+The independent Legacy gap recorded in §4.1 was closed by propagating each imported module's already-analyzed dependency programs into the parent analyzer before the parent module itself. A parallel resolved-path list preserves dependency order and prevents the same module from being emitted more than once when reached through a diamond import. The existing per-file import base and circular-import checks remain unchanged.
+
+Regression evidence in `tests/ao_arena_import_lowering.rs` now requires:
+- `ao19_03`: both Legacy and Arena lower the exact transitive set `{b_fn, a_fn, main_fn}`.
+- `ao19_04`: both routes lower a diamond graph as `{c_fn, a_fn, b_fn, main_fn}`, with the shared dependency exactly once.
+
+These are focused route-parity pins; they do not amend the historical full-suite measurements in §4.2/§5.1, which predate this follow-up. The follow-up must receive its own test/certification run before broader qualification claims.
+
+## 5.3 Follow-up closure: imported callable signatures
+
+A Legacy replay of an imported function returning `نتيجة<عدد, نص>` failed
+because the `طابق` payload binding was undefined. `SemanticAnalyzer::analyze`
+used a temporary `SemanticArena` but carried only enums and structs back into
+its pending buffers; the import boundary's later `for_each_function` therefore
+had no analyzed function signatures to propagate. The analyzer now preserves
+those registrations before the temporary arena is dropped. Existing
+`file_declared` and public-symbol filters still control what crosses a module
+boundary.
+
+The reproducer now passes both Legacy and Arena without an annotation at the
+call site. The same test target also verifies the imported-struct and
+module-wrapped JSON cases. Verification on this isolated candidate:
+`ao_arena_import_lowering` 10/10; adjacent import, Result, and call-boundary
+targets 29/29; Daftar JSON/package target 17/17. The earlier full RWQ and P5
+certificate do not cover this follow-up.
 
 ## 6. References
 

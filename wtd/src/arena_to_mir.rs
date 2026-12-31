@@ -8896,7 +8896,13 @@ impl ArenaToMir {
                             symbol.as_str(),
                             "shahin_array_push"
                                 | "shahin_array_push_move"
+                                | "shahin_array_grow"
                                 | "shahin_array_free"
+                                | "shahin_array_insert_at"
+                                | "shahin_array_remove_at"
+                                | "shahin_array_reverse"
+                                | "shahin_array_rotate_left"
+                                | "shahin_array_sort"
                                 | "shahin_array_set"
                                 | "shahin_array2d_set"
                                 | "shahin_array2d_get"

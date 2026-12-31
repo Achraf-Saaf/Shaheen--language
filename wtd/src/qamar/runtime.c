@@ -37,8 +37,16 @@ typedef struct MemoryBlock {
     void* ptr;
     size_t size;
     int64_t allocation_id;
+    int kind;
+    int64_t rows;
+    int64_t cols;
     struct MemoryBlock* next;
 } MemoryBlock;
+
+enum {
+    MEMORY_BLOCK_GENERIC,
+    MEMORY_BLOCK_ARRAY2D
+};
 
 static MemoryBlock* memory_head = NULL;
 static int64_t next_allocation_id = 1;
@@ -85,7 +93,13 @@ static void shahin_result_lock_release(void) { shahin_pthread_unlock_or_abort(&s
 #endif
 
 // Track allocations for debugging
-static void track_allocation(void* ptr, size_t size) {
+static void track_allocation_kind(
+    void* ptr,
+    size_t size,
+    int kind,
+    int64_t rows,
+    int64_t cols
+) {
     if (ptr == NULL) return;
     shahin_memory_lock_acquire();
     MemoryBlock* block = (MemoryBlock*)malloc(sizeof(MemoryBlock));
@@ -99,10 +113,21 @@ static void track_allocation(void* ptr, size_t size) {
     block->ptr = ptr;
     block->size = size;
     block->allocation_id = next_allocation_id++;
+    block->kind = kind;
+    block->rows = rows;
+    block->cols = cols;
     block->next = memory_head;
     memory_head = block;
     total_allocated += size;
     shahin_memory_lock_release();
+}
+
+static void track_allocation(void* ptr, size_t size) {
+    track_allocation_kind(ptr, size, MEMORY_BLOCK_GENERIC, 0, 0);
+}
+
+static void track_array2d_allocation(void* ptr, size_t size, int64_t rows, int64_t cols) {
+    track_allocation_kind(ptr, size, MEMORY_BLOCK_ARRAY2D, rows, cols);
 }
 
 static void untrack_allocation(void* ptr) {
@@ -121,6 +146,60 @@ static void untrack_allocation(void* ptr) {
         current = &(*current)->next;
     }
     shahin_memory_lock_release();
+}
+
+static int get_array2d_allocation_metadata_locked(
+    void* ptr,
+    size_t* size,
+    int64_t* rows,
+    int64_t* cols
+) {
+    if (ptr == NULL || size == NULL || rows == NULL || cols == NULL) return 0;
+    for (MemoryBlock* block = memory_head; block != NULL; block = block->next) {
+        if (block->ptr == ptr && block->kind == MEMORY_BLOCK_ARRAY2D) {
+            *size = block->size;
+            *rows = block->rows;
+            *cols = block->cols;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int get_array2d_allocation_metadata(
+    void* ptr,
+    size_t* size,
+    int64_t* rows,
+    int64_t* cols
+) {
+    if (ptr == NULL || size == NULL || rows == NULL || cols == NULL) return 0;
+    shahin_memory_lock_acquire();
+    int found = get_array2d_allocation_metadata_locked(ptr, size, rows, cols);
+    shahin_memory_lock_release();
+    return found;
+}
+
+static int untrack_array2d_allocation(void* ptr) {
+    if (ptr == NULL) return 0;
+    shahin_memory_lock_acquire();
+    MemoryBlock** current = &memory_head;
+    while (*current != NULL) {
+        if ((*current)->ptr == ptr) {
+            if ((*current)->kind != MEMORY_BLOCK_ARRAY2D) {
+                shahin_memory_lock_release();
+                return 0;
+            }
+            total_freed += (*current)->size;
+            MemoryBlock* to_free = *current;
+            *current = (*current)->next;
+            free(to_free);
+            shahin_memory_lock_release();
+            return 1;
+        }
+        current = &(*current)->next;
+    }
+    shahin_memory_lock_release();
+    return 0;
 }
 
 // --- Safety Checks ---
@@ -1289,7 +1368,7 @@ void* shahin_array2d_new(int64_t rows, int64_t cols) {
     size_t bytes_needed = ((size_t)total_size + 2) * sizeof(int64_t);
     void* ptr = malloc(bytes_needed);
     if (ptr != NULL) {
-        track_allocation(ptr, bytes_needed);
+        track_array2d_allocation(ptr, bytes_needed, rows, cols);
         *(int64_t*)ptr = rows;
         *((int64_t*)ptr + 1) = cols;
         int64_t* data = (int64_t*)((char*)ptr + sizeof(int64_t) * 2);
@@ -1302,6 +1381,39 @@ static int shahin_array2d_dimensions_are_valid(int64_t rows, int64_t cols) {
     return rows > 0 && cols > 0 && rows <= INT64_MAX / cols;
 }
 
+static void shahin_array2d_require_handle_locked(
+    void* array2d,
+    int64_t* rows_out,
+    int64_t* cols_out
+) {
+    size_t allocation_size;
+    int64_t rows;
+    int64_t cols;
+    if (!get_array2d_allocation_metadata_locked(
+            array2d, &allocation_size, &rows, &cols
+        )
+        || allocation_size < sizeof(int64_t) * 2
+        || !shahin_array2d_dimensions_are_valid(rows, cols)
+        || (uint64_t)rows * (uint64_t)cols
+            > (uint64_t)(SIZE_MAX / sizeof(int64_t)) - 2) {
+        fprintf(stderr, "Error: invalid or released 2D array handle\n");
+        fflush(stderr);
+        abort();
+    }
+
+    uint64_t element_count = (uint64_t)rows * (uint64_t)cols;
+    size_t required_size = ((size_t)element_count + 2) * sizeof(int64_t);
+    if (required_size > allocation_size
+        || *(int64_t*)array2d != rows
+        || *((int64_t*)array2d + 1) != cols) {
+        fprintf(stderr, "Error: invalid or released 2D array handle\n");
+        fflush(stderr);
+        abort();
+    }
+    *rows_out = rows;
+    *cols_out = cols;
+}
+
 // Get element at [row, col] from 2D array
 int64_t shahin_array2d_get(void* array2d, int64_t row, int64_t col) {
     if (array2d == NULL) {
@@ -1309,8 +1421,10 @@ int64_t shahin_array2d_get(void* array2d, int64_t row, int64_t col) {
         fflush(stderr);
         abort();
     }
-    int64_t rows = *(int64_t*)array2d;
-    int64_t cols = *((int64_t*)array2d + 1);
+    int64_t rows;
+    int64_t cols;
+    shahin_memory_lock_acquire();
+    shahin_array2d_require_handle_locked(array2d, &rows, &cols);
     if (!shahin_array2d_dimensions_are_valid(rows, cols)
         || row < 0 || row >= rows || col < 0 || col >= cols) {
         fprintf(stderr, "Error: 2D array index out of bounds: [%lld, %lld] (size: %lld x %lld)\n", 
@@ -1320,7 +1434,9 @@ int64_t shahin_array2d_get(void* array2d, int64_t row, int64_t col) {
     }
     int64_t* data = (int64_t*)((char*)array2d + sizeof(int64_t) * 2);
     int64_t index = row * cols + col;
-    return data[index];
+    int64_t value = data[index];
+    shahin_memory_lock_release();
+    return value;
 }
 
 // Set element at [row, col] in 2D array
@@ -1330,8 +1446,10 @@ void shahin_array2d_set(void* array2d, int64_t row, int64_t col, int64_t value) 
         fflush(stderr);
         abort();
     }
-    int64_t rows = *(int64_t*)array2d;
-    int64_t cols = *((int64_t*)array2d + 1);
+    int64_t rows;
+    int64_t cols;
+    shahin_memory_lock_acquire();
+    shahin_array2d_require_handle_locked(array2d, &rows, &cols);
     if (!shahin_array2d_dimensions_are_valid(rows, cols)
         || row < 0 || row >= rows || col < 0 || col >= cols) {
         fprintf(stderr, "Error: 2D array index out of bounds: [%lld, %lld] (size: %lld x %lld)\n", 
@@ -1342,6 +1460,7 @@ void shahin_array2d_set(void* array2d, int64_t row, int64_t col, int64_t value) 
     int64_t* data = (int64_t*)((char*)array2d + sizeof(int64_t) * 2);
     int64_t index = row * cols + col;
     data[index] = value;
+    shahin_memory_lock_release();
 }
 
 // Get number of rows in 2D array
@@ -1351,13 +1470,12 @@ int64_t shahin_array2d_rows(void* array2d) {
         fflush(stderr);
         abort();
     }
-    int64_t cols = *((int64_t*)array2d + 1);
-    if (!shahin_array2d_dimensions_are_valid(*(int64_t*)array2d, cols)) {
-        fprintf(stderr, "Error: invalid 2D array dimensions\n");
-        fflush(stderr);
-        abort();
-    }
-    return *(int64_t*)array2d;
+    int64_t rows;
+    int64_t cols;
+    shahin_memory_lock_acquire();
+    shahin_array2d_require_handle_locked(array2d, &rows, &cols);
+    shahin_memory_lock_release();
+    return rows;
 }
 
 // Get number of columns in 2D array
@@ -1367,20 +1485,23 @@ int64_t shahin_array2d_cols(void* array2d) {
         fflush(stderr);
         abort();
     }
-    int64_t rows = *(int64_t*)array2d;
-    if (!shahin_array2d_dimensions_are_valid(rows, *((int64_t*)array2d + 1))) {
-        fprintf(stderr, "Error: invalid 2D array dimensions\n");
-        fflush(stderr);
-        abort();
-    }
-    return *((int64_t*)array2d + 1);
+    int64_t rows;
+    int64_t cols;
+    shahin_memory_lock_acquire();
+    shahin_array2d_require_handle_locked(array2d, &rows, &cols);
+    shahin_memory_lock_release();
+    return cols;
 }
 
 // Free 2D array
 void shahin_array2d_free(void* array2d) {
     if (array2d == NULL) return;
 
-    untrack_allocation(array2d);
+    if (!untrack_array2d_allocation(array2d)) {
+        fprintf(stderr, "Error: invalid or released 2D array handle\n");
+        fflush(stderr);
+        abort();
+    }
     free(array2d);
 }
 
@@ -3554,7 +3675,9 @@ static int shahin_array_reserve(ShahinArray* arr, int64_t min_capacity) {
     if (!shahin_array_buffer_size(min_capacity, arr->element_size, &bytes)) return 0;
     uint8_t* fresh = (uint8_t*)malloc(bytes);
     if (fresh == NULL) return 0;
-    memcpy(fresh, arr->data, (size_t)arr->length * (size_t)arr->element_size);
+    if (arr->length > 0) {
+        memcpy(fresh, arr->data, (size_t)arr->length * (size_t)arr->element_size);
+    }
     memset(fresh + (size_t)arr->length * (size_t)arr->element_size, 0,
            bytes - (size_t)arr->length * (size_t)arr->element_size);
     if (arr->data) { untrack_allocation(arr->data); free(arr->data); }
@@ -3564,19 +3687,39 @@ static int shahin_array_reserve(ShahinArray* arr, int64_t min_capacity) {
     return 1;
 }
 
-/* مصفوفة_كبر(م: مصفوفة, سعة_جديد: عدد)
+/* مصفوفة_كبر(م: مصفوفة, طول_جديد: عدد)
  * The declaration says توسيع — widening — so this never destroys elements: a
  * request at or below the current length is ignored, and above it the array
  * grows to that length with zeroed new slots. Shrinking is not in the word and
  * would silently drop data, so it is left out rather than guessed. */
 void shahin_array_grow(void* array, int64_t new_length) {
-    if (!shahin_array_slots_ok(array, "مصفوفة_كبر")) return;
+    if (array == NULL) {
+        fprintf(stderr, "Error: مصفوفة_كبر on a null array\n");
+        return;
+    }
     ShahinArray* arr = (ShahinArray*)array;
+    if (!shahin_array_is_well_formed(arr)) {
+        fprintf(stderr, "Error: مصفوفة_كبر on an invalid array descriptor\n");
+        return;
+    }
+    if (new_length < 0) {
+        fprintf(stderr, "Error: مصفوفة_كبر length must be non-negative\n");
+        return;
+    }
     if (new_length <= arr->length) return;
+    size_t old_bytes;
+    size_t new_bytes;
+    if (!shahin_array_buffer_size(arr->length, arr->element_size, &old_bytes) ||
+        !shahin_array_buffer_size(new_length, arr->element_size, &new_bytes)) {
+        fprintf(stderr, "Error: invalid array length for growth to %lld\n",
+                (long long)new_length);
+        return;
+    }
     if (!shahin_array_reserve(arr, new_length)) {
         fprintf(stderr, "Error: could not grow the array to %lld slots\n", (long long)new_length);
         return;
     }
+    memset(arr->data + old_bytes, 0, new_bytes - old_bytes);
     arr->length = new_length;
 }
 
@@ -4048,7 +4191,13 @@ void* shahin_json_number(int64_t val) {
 
 void* shahin_json_double(double val) {
     ShahinJsonNode* n = shahin_json_alloc(SHAHIN_JSON_NUMBER);
-    if (n) { n->float_val = val; n->int_val = (int64_t)val; n->is_float = 1; }
+    if (n) {
+        n->float_val = val;
+        n->is_float = 1;
+        if (val >= -9223372036854775808.0 && val < 9223372036854775808.0) {
+            n->int_val = (int64_t)val;
+        }
+    }
     return n;
 }
 
@@ -4152,6 +4301,11 @@ int64_t shahin_json_object_has(void* obj, void* key) {
 int64_t shahin_json_get_type(void* node) {
     ShahinJsonNode* n = (ShahinJsonNode*)node;
     return n ? (int64_t)n->kind : 0;
+}
+
+int64_t shahin_json_is_integer(void* node) {
+    ShahinJsonNode* n = (ShahinJsonNode*)node;
+    return n && n->kind == SHAHIN_JSON_NUMBER && !n->is_float ? 1 : 0;
 }
 
 int64_t shahin_json_get_number(void* node) {

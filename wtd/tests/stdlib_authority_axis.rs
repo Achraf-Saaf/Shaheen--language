@@ -269,7 +269,7 @@ fn string_release_stays_fail_closed_and_array_release_is_authorized() {
 fn declarations_without_a_runtime_stay_unregistered() {
     // This declaration has no public lowering mapping and must not be
     // advertised as callable.
-    for name in ["مصفوفة_كبر"] {
+    for name in ["تخصير_عنوان"] {
         assert!(
             !builtin_registry::is_builtin(name),
             "'{}' has no lowering; registering it would promise an operation the backend cannot deliver",

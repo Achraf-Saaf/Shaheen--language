@@ -2300,14 +2300,14 @@ impl SemanticArena {
                 let name = self.pool.get(*sym);
                 let is_collection =
                     crate::semantic::ShahinType::is_builtin_collection_type(name, args.len());
-                let is_copy = is_collection && !args.is_empty() && args.iter().all(|&arg| {
-                    match self.types.get(arg.0) {
+                let is_copy = is_collection
+                    && !args.is_empty()
+                    && args.iter().all(|&arg| match self.types.get(arg.0) {
                         Some(ArenaTypeKind::Unknown) | Some(ArenaTypeKind::TypeVar(_)) | None => {
                             false
                         }
                         Some(_) => self.type_prop_map.is_copy(arg.0),
-                    }
-                });
+                    });
                 let is_drop = self.kind_needs_drop(kind, 0);
                 TypeProperties {
                     is_copy,
@@ -2963,8 +2963,17 @@ impl SemanticArena {
         // `struct_full_name` can recover the parametrized name.
         if name.contains('<') && name.contains('>') {
             let base = name.split('<').next().unwrap_or(name).trim().to_string();
-            let args_str = name.split('<').nth(1).unwrap_or("").trim_end_matches('>').trim();
-            let args: Vec<String> = args_str.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+            let args_str = name
+                .split('<')
+                .nth(1)
+                .unwrap_or("")
+                .trim_end_matches('>')
+                .trim();
+            let args: Vec<String> = args_str
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
             if !args.is_empty() {
                 self.struct_type_args.insert(id, args);
             }
@@ -4515,11 +4524,18 @@ impl SemanticArena {
                 base.clone()
             } else {
                 let nb = crate::trait_checker::normalize_arabic_name(&base);
-                if self.generic_structs.contains_key(&nb) { nb } else { String::new() }
+                if self.generic_structs.contains_key(&nb) {
+                    nb
+                } else {
+                    String::new()
+                }
             };
             if !gs_key.is_empty() {
-                let concrete_type_names: Vec<String> = parts.iter().map(|p| p.trim().to_string()).collect();
-                if let Some((inst_kind, _)) = self.instantiate_generic_struct(&gs_key, concrete_type_names) {
+                let concrete_type_names: Vec<String> =
+                    parts.iter().map(|p| p.trim().to_string()).collect();
+                if let Some((inst_kind, _)) =
+                    self.instantiate_generic_struct(&gs_key, concrete_type_names)
+                {
                     return inst_kind;
                 }
             }
@@ -4567,6 +4583,9 @@ impl SemanticArena {
             }
         }
         let trimmed = elem.trim();
+        if let Some(pointer) = self.resolve_pointer_annotation(trimmed) {
+            return pointer;
+        }
         // A container element may name a USER type: `مصفوفة<نقطة>`,
         // `صندوق<حساب>`, `خيار<شخص>`. `type_name_to_kind` is a static primitive
         // table, so it answered `Unknown` for every one of them — which silently
@@ -4889,10 +4908,7 @@ impl SemanticArena {
             .collect();
         if has_unknown {
             self.error(
-                format!(
-                    "نوع عنصر المجموعة في '{}' غير معروف أو غير مدعوم",
-                    base
-                ),
+                format!("نوع عنصر المجموعة في '{}' غير معروف أو غير مدعوم", base),
                 node,
             );
         }
@@ -5138,23 +5154,20 @@ impl SemanticArena {
                 }
             }
             (ArenaTypeKind::Result(po, pe), ArenaTypeKind::Result(ao, ae)) => {
-                if let (Some(p), Some(a)) = (
-                    self.types.get(po.0).cloned(),
-                    self.types.get(ao.0).cloned(),
-                ) {
+                if let (Some(p), Some(a)) =
+                    (self.types.get(po.0).cloned(), self.types.get(ao.0).cloned())
+                {
                     self.collect_param_typevar_bindings(&p, &a, bindings, deferred);
                 }
-                if let (Some(p), Some(a)) = (
-                    self.types.get(pe.0).cloned(),
-                    self.types.get(ae.0).cloned(),
-                ) {
+                if let (Some(p), Some(a)) =
+                    (self.types.get(pe.0).cloned(), self.types.get(ae.0).cloned())
+                {
                     self.collect_param_typevar_bindings(&p, &a, bindings, deferred);
                 }
             }
-            (
-                ArenaTypeKind::Generic(ps, ptids),
-                ArenaTypeKind::Generic(as_, atids),
-            ) if ps == as_ => {
+            (ArenaTypeKind::Generic(ps, ptids), ArenaTypeKind::Generic(as_, atids))
+                if ps == as_ =>
+            {
                 for (p_tid, a_tid) in ptids.iter().zip(atids.iter()) {
                     if let (Some(p), Some(a)) = (
                         self.types.get(p_tid.0).cloned(),
@@ -5164,10 +5177,9 @@ impl SemanticArena {
                     }
                 }
             }
-            (
-                ArenaTypeKind::Struct(ps, pfields),
-                ArenaTypeKind::Struct(as_, afields),
-            ) if ps == as_ => {
+            (ArenaTypeKind::Struct(ps, pfields), ArenaTypeKind::Struct(as_, afields))
+                if ps == as_ =>
+            {
                 for (pf_name, pf_tid) in pfields {
                     if let Some((_, af_tid)) = afields.iter().find(|(n, _)| n == pf_name) {
                         if let (Some(p), Some(a)) = (
@@ -5212,8 +5224,7 @@ impl SemanticArena {
                                         &mut deferred,
                                     );
                                     for (vid, actual_kind) in bindings {
-                                        if let Some(info) =
-                                            infos.iter().find(|i| i.type_var == vid)
+                                        if let Some(info) = infos.iter().find(|i| i.type_var == vid)
                                         {
                                             result.push((
                                                 info.name.clone(),
@@ -6822,7 +6833,6 @@ impl SemanticArena {
     // Gate resolves `Unavailable` — never a vacuous `Satisfied`.
     pub fn materialize_move_facts_ast(&mut self, programs: &[&crate::ast::Program]) -> bool {
         if self.move_facts_materialized {
-            
             return true;
         }
         let mut scopes: Vec<HashMap<String, TypeId>> = vec![HashMap::new()];
@@ -7082,8 +7092,7 @@ impl SemanticArena {
             }
             for branch in &ce.branches {
                 match &branch.kind {
-                    ConditionalBranchKind::Condition(c)
-                    | ConditionalBranchKind::SwitchValue(c) => {
+                    ConditionalBranchKind::Condition(c) | ConditionalBranchKind::SwitchValue(c) => {
                         self.collect_borrow_facts_expr(c.as_ref());
                     }
                     ConditionalBranchKind::IfLet(_, c) => {
@@ -7195,7 +7204,7 @@ impl SemanticArena {
                 );
                 self.walk_ast_expression(value.as_ref(), scopes, next_id);
             }
-            
+
             let declared = v.var_type.as_ref().and_then(|t| {
                 self.lookup_type_id_by_name(&t.value)
                     .or_else(|| self.resolve_annotation_text_id(&t.value))
@@ -8726,7 +8735,10 @@ impl SemanticArena {
             }
         }
         // Pool lookup + resolve_named_type.
-        for cand in [name.to_string(), crate::trait_checker::normalize_arabic_name(name)] {
+        for cand in [
+            name.to_string(),
+            crate::trait_checker::normalize_arabic_name(name),
+        ] {
             if let Some(sym) = self.pool.lookup(&cand) {
                 let named = self.resolve_named_type(sym, Some(&self.pool));
                 if !matches!(named, ArenaTypeKind::Unknown) {
@@ -8752,14 +8764,19 @@ impl SemanticArena {
         // pick an instantiated copy as the base.
         let base_sym = self.pool.intern(base);
         let base_tid = self.named_types.get(&base_sym).copied().or_else(|| {
-            self.named_types.values().find(|tid| {
-                if let ArenaTypeKind::Struct(sname, fields) = &self.types[(*tid).0] {
-                    self.pool_str(*sname) == base
-                        && fields.iter().any(|(_, ft)| matches!(self.types.get(ft.0), Some(ArenaTypeKind::TypeVar(_))))
-                } else {
-                    false
-                }
-            }).copied()
+            self.named_types
+                .values()
+                .find(|tid| {
+                    if let ArenaTypeKind::Struct(sname, fields) = &self.types[(*tid).0] {
+                        self.pool_str(*sname) == base
+                            && fields.iter().any(|(_, ft)| {
+                                matches!(self.types.get(ft.0), Some(ArenaTypeKind::TypeVar(_)))
+                            })
+                    } else {
+                        false
+                    }
+                })
+                .copied()
         })?;
         let ArenaTypeKind::Struct(sname, base_fields) = self.types[base_tid.0].clone() else {
             return None;
@@ -8798,7 +8815,8 @@ impl SemanticArena {
                                 if !matches!(inner_kind, ArenaTypeKind::Unknown) {
                                     if let Some(sz) = arr_size {
                                         let inner_tid = self.intern_type(inner_kind);
-                                        new_tid = self.intern_type(ArenaTypeKind::Array(inner_tid, sz));
+                                        new_tid =
+                                            self.intern_type(ArenaTypeKind::Array(inner_tid, sz));
                                     }
                                 }
                             }
@@ -9572,7 +9590,6 @@ impl ArenaVisitor for SemanticArena {
         if return_type.is_none() && !is_generic && self.current_impl_self.is_none() {
             let fn_key = self.pool_str(name).to_string();
             if !self.has_generic_function_legacy(&fn_key) {
-
                 if let Some(inferred) = self.infer_body_value_type(arena, body) {
                     // eprintln!("DEBUG-INFER: {} -> {:?}", fn_key, inferred);
                     let inferred_tid = self.intern_type(inferred);
@@ -11662,16 +11679,16 @@ impl ArenaVisitor for SemanticArena {
                 if let Node::FunctionLiteral { params, .. } = arena.get(first) {
                     let params_ok = params.len() == 1
                         && match arena.get(params[0]) {
-                            Node::FunctionParameter { type_annotation, .. } => {
-                                match type_annotation {
-                                    None => true,
-                                    Some(ta) => matches!(
-                                        arena.get(*ta),
-                                        Node::TypeAnnotation { name, .. }
-                                            if self.pool_str(*name) == "عدد"
-                                    ),
-                                }
-                            }
+                            Node::FunctionParameter {
+                                type_annotation, ..
+                            } => match type_annotation {
+                                None => true,
+                                Some(ta) => matches!(
+                                    arena.get(*ta),
+                                    Node::TypeAnnotation { name, .. }
+                                        if self.pool_str(*name) == "عدد"
+                                ),
+                            },
                             _ => false,
                         };
                     let captures_ok = self
@@ -12296,7 +12313,9 @@ impl ArenaVisitor for SemanticArena {
                             if !violates_constraint {
                                 if let Some(eqs) = self.inferred_equalities.get(&fn_name_str) {
                                     if !eqs.is_empty() {
-                                        if let Some(infos) = self.generic_functions.get(&fn_name_str) {
+                                        if let Some(infos) =
+                                            self.generic_functions.get(&fn_name_str)
+                                        {
                                             for (a_vid, b_vid) in eqs {
                                                 let a_name = infos
                                                     .iter()
@@ -12622,8 +12641,14 @@ impl ArenaVisitor for SemanticArena {
         let rt_is_num = rt.is_numeric();
         let lt_is_bool = lt == ArenaTypeKind::Boolean;
         let rt_is_bool = rt == ArenaTypeKind::Boolean;
-        let lt_unresolved = matches!(lt, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_) | ArenaTypeKind::Void);
-        let rt_unresolved = matches!(rt, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_) | ArenaTypeKind::Void);
+        let lt_unresolved = matches!(
+            lt,
+            ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_) | ArenaTypeKind::Void
+        );
+        let rt_unresolved = matches!(
+            rt,
+            ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_) | ArenaTypeKind::Void
+        );
 
         // Phase 3: Check type compatibility for operators
         match op_str.as_str() {
@@ -12677,11 +12702,14 @@ impl ArenaVisitor for SemanticArena {
             "==" | "!=" | "<" | ">" | "<=" | ">=" => {
                 if !lt_unresolved && !rt_unresolved && lt != rt {
                     if !(lt_is_num && rt_is_num) {
-                        self.error(format!(
-                            "لا يمكن مقارنة {} مع {}",
-                            self.arena_type_kind_name(&lt),
-                            self.arena_type_kind_name(&rt)
-                        ), Some(id));
+                        self.error(
+                            format!(
+                                "لا يمكن مقارنة {} مع {}",
+                                self.arena_type_kind_name(&lt),
+                                self.arena_type_kind_name(&rt)
+                            ),
+                            Some(id),
+                        );
                     }
                 }
             }
@@ -12762,7 +12790,10 @@ impl ArenaVisitor for SemanticArena {
                     && !matches!(rt, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_))
                 {
                     self.error(
-                        format!("عامل النفي (!) يتطلب قيمة منطقية وليس {}", self.arena_type_kind_name(&rt)),
+                        format!(
+                            "عامل النفي (!) يتطلب قيمة منطقية وليس {}",
+                            self.arena_type_kind_name(&rt)
+                        ),
                         Some(right),
                     );
                 }
@@ -12775,7 +12806,10 @@ impl ArenaVisitor for SemanticArena {
                     self.set_node_type(id, rt);
                 } else {
                     self.error(
-                        format!("عامل السالب (-) يتطلب رقماً وليس {}", self.arena_type_kind_name(&rt)),
+                        format!(
+                            "عامل السالب (-) يتطلب رقماً وليس {}",
+                            self.arena_type_kind_name(&rt)
+                        ),
                         Some(right),
                     );
                     self.set_node_type(id, ArenaTypeKind::Unknown);
@@ -12863,18 +12897,17 @@ impl ArenaVisitor for SemanticArena {
                     let fname_str = self.pool_str(field).to_string();
                     let sname_str = match &obj_type {
                         ArenaTypeKind::Struct(sname, _) => self.pool_str(*sname).to_string(),
-                        ArenaTypeKind::Ref(inner_tid, _) => {
-                            self.types
-                                .get(inner_tid.0)
-                                .and_then(|k| {
-                                    if let ArenaTypeKind::Struct(sname, _) = k {
-                                        Some(self.pool_str(*sname).to_string())
-                                    } else {
-                                        None
-                                    }
-                                })
-                                .unwrap_or_default()
-                        }
+                        ArenaTypeKind::Ref(inner_tid, _) => self
+                            .types
+                            .get(inner_tid.0)
+                            .and_then(|k| {
+                                if let ArenaTypeKind::Struct(sname, _) = k {
+                                    Some(self.pool_str(*sname).to_string())
+                                } else {
+                                    None
+                                }
+                            })
+                            .unwrap_or_default(),
                         _ => String::new(),
                     };
                     if !sname_str.is_empty() {
@@ -13313,9 +13346,17 @@ impl ArenaVisitor for SemanticArena {
             let base = self.pool_str(name).to_string();
             if !base.contains('<') && self.generic_structs.contains_key(&base) {
                 let generic_infos = self.generic_structs.get(&base).cloned().unwrap_or_default();
-                let template_fields = self.named_types.get(&name).and_then(|tid| {
-                    if let ArenaTypeKind::Struct(_, f) = &self.types[tid.0] { Some(f.clone()) } else { None }
-                }).unwrap_or_default();
+                let template_fields = self
+                    .named_types
+                    .get(&name)
+                    .and_then(|tid| {
+                        if let ArenaTypeKind::Struct(_, f) = &self.types[tid.0] {
+                            Some(f.clone())
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or_default();
                 let mut concrete: Vec<String> = vec![String::new(); generic_infos.len()];
                 let mut all = !generic_infos.is_empty();
                 for (i, info) in generic_infos.iter().enumerate() {
@@ -13326,7 +13367,8 @@ impl ArenaVisitor for SemanticArena {
                                 for (vfname, _, vtype) in &field_value_types {
                                     if vfname == fname {
                                         let tn = self.type_kind_name_full(vtype);
-                                        if !tn.is_empty() && tn != "غير_معروف" && tn != "Unknown" {
+                                        if !tn.is_empty() && tn != "غير_معروف" && tn != "Unknown"
+                                        {
                                             inferred = Some(tn);
                                         }
                                     }
@@ -13339,8 +13381,17 @@ impl ArenaVisitor for SemanticArena {
                                     for (vfname, _, vtype) in &field_value_types {
                                         if vfname == fname {
                                             if let ArenaTypeKind::Array(vinner, _) = vtype {
-                                                let tn = self.type_kind_name_full(&self.types.get(vinner.0).cloned().unwrap_or(ArenaTypeKind::Unknown));
-                                                if !tn.is_empty() && tn != "غير_معروف" && tn != "Unknown" {
+                                                let tn = self.type_kind_name_full(
+                                                    &self
+                                                        .types
+                                                        .get(vinner.0)
+                                                        .cloned()
+                                                        .unwrap_or(ArenaTypeKind::Unknown),
+                                                );
+                                                if !tn.is_empty()
+                                                    && tn != "غير_معروف"
+                                                    && tn != "Unknown"
+                                                {
                                                     inferred = Some(tn);
                                                 }
                                             }
@@ -13357,7 +13408,9 @@ impl ArenaVisitor for SemanticArena {
                     }
                 }
                 if all && concrete.iter().all(|c| !c.is_empty()) {
-                    if let Some((inst_kind, inst_tid)) = self.instantiate_generic_struct(&base, concrete.clone()) {
+                    if let Some((inst_kind, inst_tid)) =
+                        self.instantiate_generic_struct(&base, concrete.clone())
+                    {
                         self.set_node_type(id, inst_kind);
                         return ((), WalkControl::Continue);
                     } else {
@@ -13515,19 +13568,15 @@ impl ArenaVisitor for SemanticArena {
         let kind = if params.is_empty() {
             self.resolve_annotation_kind(name, Some(id))
         } else if Self::is_array_base(&base_norm) && params.len() == 1 {
-            let elem = self
-                .node_types
-                .get(&params[0])
-                .cloned()
-                .unwrap_or_else(|| {
-                    if let Node::TypeAnnotation { name: pn, .. } = arena.get(params[0]) {
-                        self.resolve_annotation_kind(*pn, Some(params[0]))
-                    } else if let Node::Identifier { name: pn, .. } = arena.get(params[0]) {
-                        self.resolve_named_type(*pn, Some(&self.pool))
-                    } else {
-                        ArenaTypeKind::Unknown
-                    }
-                });
+            let elem = self.node_types.get(&params[0]).cloned().unwrap_or_else(|| {
+                if let Node::TypeAnnotation { name: pn, .. } = arena.get(params[0]) {
+                    self.resolve_annotation_kind(*pn, Some(params[0]))
+                } else if let Node::Identifier { name: pn, .. } = arena.get(params[0]) {
+                    self.resolve_named_type(*pn, Some(&self.pool))
+                } else {
+                    ArenaTypeKind::Unknown
+                }
+            });
             ArenaTypeKind::Array(self.intern_type(elem), None)
         } else if Self::is_optional_base(&base_norm) && params.len() == 1 {
             let inner = self
@@ -13557,10 +13606,7 @@ impl ArenaVisitor for SemanticArena {
                     .any(|k| matches!(k, ArenaTypeKind::Unknown))
                 {
                     self.error(
-                        format!(
-                            "نوع عنصر المجموعة في '{}' غير معروف أو غير مدعوم",
-                            name_str
-                        ),
+                        format!("نوع عنصر المجموعة في '{}' غير معروف أو غير مدعوم", name_str),
                         Some(id),
                     );
                 }
@@ -13599,7 +13645,9 @@ impl ArenaVisitor for SemanticArena {
                         .unwrap_or_default()
                 })
                 .collect();
-            if let Some((inst_kind, _)) = self.instantiate_generic_struct(&gs_key, concrete_type_names) {
+            if let Some((inst_kind, _)) =
+                self.instantiate_generic_struct(&gs_key, concrete_type_names)
+            {
                 self.set_node_type(id, inst_kind);
                 return ((), WalkControl::Continue);
             }
@@ -13629,7 +13677,8 @@ impl ArenaVisitor for SemanticArena {
                     self.error(
                         format!(
                             "عناصر المصفوفة يجب أن تكون من نفس النوع، تم العثور على {} و {}",
-                            self.arena_type_kind_name(&elem_type), self.arena_type_kind_name(et)
+                            self.arena_type_kind_name(&elem_type),
+                            self.arena_type_kind_name(et)
                         ),
                         Some(e),
                     );
@@ -13656,7 +13705,10 @@ impl ArenaVisitor for SemanticArena {
         if let Some(it) = self.node_types.get(&index) {
             if !it.is_numeric() && *it != ArenaTypeKind::Unknown {
                 self.error(
-                    format!("فهرس المصفوفة يجب أن يكون رقماً وليس {}", self.arena_type_kind_name(&it)),
+                    format!(
+                        "فهرس المصفوفة يجب أن يكون رقماً وليس {}",
+                        self.arena_type_kind_name(&it)
+                    ),
                     Some(index),
                 );
             }

@@ -1,7 +1,7 @@
 //! AO-STDLIB-UNSUPPORTED-BOUNDARY-01 — when a stdlib declaration has no backend,
 //! say so; do not blame the ownership signature table or an undefined variable.
 //!
-//! Measured on the current tree: `مصفوفة_كبر` is declared in `مصفوفة.sha`
+//! Measured on the current tree: `تخصير_عنوان` is declared in `نظام.sha`
 //! but has no supported lowering/runtime route. Both compiler paths must reject
 //! it as an unsupported stdlib operation (not as an ownership-table gap or an
 //! undefined name).
@@ -23,7 +23,7 @@ const UNSUPPORTED_FRAGMENT: &str = "غير مدعومة في هذه النسخة
 const SIGNATURE_GAP: &str = "توقيع الملكية مفقود";
 const UNDEFINED: &str = "متغير غير معرّف";
 
-/// Hermetic prelude: supported text builtins, one runtime-less array
+/// Hermetic prelude: supported text builtins, one unsupported system
 /// declaration, and one release entry point (no front-end release model).
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -42,8 +42,8 @@ fn scratch(name: &str) -> PathBuf {
     )
     .unwrap();
     fs::write(
-        dir.join("stdlib").join("مصفوفة.sha"),
-        "خارجي دالة مصفوفة_كبر(م: مصفوفة, سعة_جديد: عدد)\n",
+        dir.join("stdlib").join("نظام.sha"),
+        "خارجي دالة تخصير_عنوان(م: مؤشر) -> مؤشر\n",
     )
     .unwrap();
     dir
@@ -69,7 +69,7 @@ fn run(dir: &Path, arena: bool, src: &str) -> (i32, String) {
 #[test]
 fn legacy_says_unsupported_not_signature_gap() {
     let dir = scratch("legacy");
-    let src = "دالة رئيسية() -> عدد {\n    متغير م: مصفوفة<عدد> = [1, 2]\n    مصفوفة_كبر(م, 4)\n    رجع 0\n}\n";
+    let src = "دالة رئيسية() -> عدد {\n    تخصير_عنوان(مؤشر_من(4))\n    رجع 0\n}\n";
     let (code, text) = run(&dir, false, src);
     assert_ne!(
         code, 0,
@@ -88,7 +88,7 @@ fn legacy_says_unsupported_not_signature_gap() {
 #[test]
 fn arena_says_unsupported_not_undefined_variable() {
     let dir = scratch("arena");
-    let src = "دالة رئيسية() -> عدد {\n    متغير م: مصفوفة<عدد> = [1, 2]\n    مصفوفة_كبر(م, 4)\n    رجع 0\n}\n";
+    let src = "دالة رئيسية() -> عدد {\n    تخصير_عنوان(مؤشر_من(4))\n    رجع 0\n}\n";
     let (code, text) = run(&dir, true, src);
     assert_ne!(
         code, 0,
@@ -171,7 +171,7 @@ fn importing_a_module_does_not_authorize_unsupported_stdlib_names() {
         "عام دالة مرحب(ن: نص) -> نص {\n    رجع ن\n}\n",
     )
     .unwrap();
-    let src = "استورد \"lib\"\nدالة رئيسية() -> عدد {\n    متغير م: مصفوفة<عدد> = [1, 2]\n    مصفوفة_كبر(م, 4)\n    رجع 0\n}\n";
+    let src = "استورد \"lib\"\nدالة رئيسية() -> عدد {\n    تخصير_عنوان(مؤشر_من(4))\n    رجع 0\n}\n";
     let (code, text) = run(&dir, false, src);
     assert_ne!(
         code, 0,
@@ -188,12 +188,12 @@ fn importing_a_module_does_not_authorize_unsupported_stdlib_names() {
     );
     // The before-state lowered the unsupported array call to a symbol with no definition anywhere
     // (`.temp/probe59/out_before.txt`) and exited 0 with a call to the
-    // sanitizer-derived symbol for `مصفوفة_كبر`. Compute that symbol from the
+    // sanitizer-derived symbol for `تخصير_عنوان`. Compute that symbol from the
     // same frontend mapping so this witness stays stable.
     assert!(
         !text.contains(&format!(
             "@{}",
-            shahin::ast_to_mir::get_c_runtime_name("مصفوفة_كبر")
+            shahin::ast_to_mir::get_c_runtime_name("تخصير_عنوان")
         )),
         "a rejected call must not reach the IR as a call to an undefined symbol:\n{text}"
     );

@@ -27,7 +27,7 @@
 
 | اسم اللغة | الرمز C | التوقيع C | العقد |
 |---|---|---|---|
-| `مصفوفة_كبر(م، سعة_جديد)` | `shahin_array_grow` | `void(void*,int64_t)` | توسيع فقط: طلب أقل من الطول الحالي **لا يُنقِص ولا يُتلف عنصراً**، والزيادة تخانات جديدة مصفّرة (قرار §5.1) |
+| `مصفوفة_كبر(م، طول_جديد)` | `shahin_array_grow` | `void(void*,int64_t)` | توسيع فقط: طلب أقل من الطول الحالي **لا يُنقِص ولا يُتلف عنصراً**، والزيادة تخانات جديدة مصفّرة (قرار §5.1) |
 | `مصفوفة_أزل(م، مؤشر)` | `shahin_array_remove_at` | `void(void*,int64_t)` | نقل الذيل يساراً و`طول--`؛ خارج الحدود → تشخيص بلا تغيير. **لا يحرّر العنصر**: ملكية النوع لا تُستنتج من الخام (`shahin_array_drop_elements` يقول ذلك حرفياً) |
 | `مصفوفة_أدرج(م، مؤشر، قيمة: عدد)` | `shahin_array_insert_at` | `int64_t(void*,int64_t,int64_t)` | 1 نجاح/0 رفض؛ `مؤشر == الطول` إضافة، وما بعدها مرفوض لا صامت؛ ينمو بالمضاعفة عند الامتلاء فقط |
 | `مصفوفة_عكس(م)` | `shahin_array_reverse` | `void(void*)` | انعكاس في الموضع |
@@ -36,6 +36,9 @@
 | `مصفوفة_ابحث(م، قيمة: عدد)` | `shahin_array_index_of` | `int64_t(void*,int64_t)` | أول خانة تساوي القيمة وإلا −1؛ null أو قالب آخر → −1 لا انهيار |
 | `قاموس_مفاتيح(ق)` | `shahin_dict_keys` | `void*(void*)` | `ShahinArray*` بخانات `char*` **مستعارة** من العقد (لا يملكها الناتج، ولا يحرّرها) |
 | `قاموس_قيم(ق)` | `shahin_dict_values` | `void*(void*)` | مثلها بالقيم، وبالترتيب نفسه |
+
+ينمو `مصفوفة_كبر` لأي حجم عنصر موجب صالح في واصف المصفوفة، لا لقالب الخانات
+ذات الثمانية بايت فقط؛ اختبار C يثبت حفظ خانة `int32` وتصفير الخانات الجديدة.
 
 الترتيب الخارج من `قاموس_مفاتيح` **عكس ترتيب الإضافة**، لأن `shahin_dict_add`
 يُدخل في رأس القائمة المروحية. وعدُ «ترتيب الإضافة» يحتاج ذيلَ مؤشر في بنية
@@ -68,16 +71,16 @@ capacity`). البروب بعد ذلك **71/71**.
 "قاموس_قيم"     => Some("shahin_dict_values"),
 ```
 
-**(ب) صفوف السجل** — كلها `Copy`؛ لا وسيط يُنقل (المصفوفة والقوام مؤشرات قراءة/تعديل):
+**(ب) صفوف السجل** — وسائط المصفوفة المتغيرة `MutBorrow`، والفهارس والقيم `Copy`؛ لا وسيط يُنقل:
 
 ```rust
-("مصفوفة_كبر", vec![ParamOwnership::Copy, ParamOwnership::Copy]),
-("مصفوفة_أزل", vec![ParamOwnership::Copy, ParamOwnership::Copy]),
-("مصفوفة_أدرج", vec![ParamOwnership::Copy, ParamOwnership::Copy, ParamOwnership::Copy]),
-("مصفوفة_دور", vec![ParamOwnership::Copy]),
-("مصفوفة_عكس", vec![ParamOwnership::Copy]),
-("مصفوفة_رتب", vec![ParamOwnership::Copy, ParamOwnership::Copy]),
-("مصفوفة_ابحث", vec![ParamOwnership::Copy, ParamOwnership::Copy]),
+("مصفوفة_كبر", vec![ParamOwnership::MutBorrow, ParamOwnership::Copy]),
+("مصفوفة_أزل", vec![ParamOwnership::MutBorrow, ParamOwnership::Copy]),
+("مصفوفة_أدرج", vec![ParamOwnership::MutBorrow, ParamOwnership::Copy, ParamOwnership::Copy]),
+("مصفوفة_دور", vec![ParamOwnership::MutBorrow]),
+("مصفوفة_عكس", vec![ParamOwnership::MutBorrow]),
+("مصفوفة_رتب", vec![ParamOwnership::MutBorrow, ParamOwnership::Copy]),
+("مصفوفة_ابحث", vec![ParamOwnership::Borrow, ParamOwnership::Copy]),
 ("قاموس_مفاتيح", vec![ParamOwnership::Copy]),
 ("قاموس_قيم", vec![ParamOwnership::Copy]),
 ```
@@ -103,10 +106,9 @@ capacity`). البروب بعد ذلك **71/71**.
 
 **قيد اختباري يمسّ ثلاثة أسماء:**
 `tests/stdlib_authority_axis.rs::declarations_without_a_runtime_stay_unregistered`
-يجزم أن `مصفوفة_كبر` و`مصفوفة_أزل` و`مصفوفة_أدرج` (مع `نص_كرر`/`نص_تقسيم`) لا خفض
-لها ولا سجل *لأنه لا تنفيذ لها*. فرضيّة القيد زالت عن الخمسة الآن؛ فالمطلوب
-إعادة توجيه القيد إلى «لا تُسجَّل إلا إذا كان لها تنفيذ» بدل ترك الأسماء محجوبة.
-الملف لم أمسّه — صفّ اختبار لفريق الملكية.
+كان القيد يثبت غياب الخفض لـ`مصفوفة_كبر` و`مصفوفة_أزل` و`مصفوفة_أدرج`؛ نُقلت
+حالة الرفض إلى `تخصير_عنوان`، الذي ما زال إعلاناً بلا تنفيذ. الأسماء المدعومة
+تُختبر الآن كـbuiltins ذات خفض وABI.
 
 ## 5. قرارات مطلوبة من المالك
 
@@ -136,3 +138,27 @@ gcc -O2 -Wall -c -o /dev/null ../../src/qamar/runtime.c                        #
 ```
 
 كل بروتوكولات الشرائح 3–6 خضراء بعد هذا التغيير، فالتسليم تراكمي لا مستبدل.
+
+## 7. Implementation status update — array growth
+
+The compiler now registers `مصفوفة_كبر` as a two-argument mutating builtin,
+lowers it to `shahin_array_grow`, declares the runtime ABI, and records a
+`Structural` fact in both Legacy and Arena MIR. The first parameter is a
+`MutBorrow`; a live element borrow is rejected rather than silently invalidated.
+
+The public parameter is named `طول_جديد`: the runtime treats the request as a
+new logical length, not reserved capacity. Runtime growth preserves existing
+bytes, zeroes newly exposed elements for any valid positive element size,
+rejects negative lengths, and never shrinks. Tests cover typed 4-byte elements
+at the C runtime boundary and end-to-end numeric arrays on both compiler paths.
+
+Numeric `مصفوفة_أدرج` and `مصفوفة_أزل` are also lowered with matched
+`Structural` facts on both routes. B24 verifies runtime insertion, removal,
+append-at-length, out-of-bounds preservation, and rejection of unsupported
+element types; the array evidence census verifies both facts are matched.
+
+`مصفوفة_عكس`, `مصفوفة_دور`, and numeric `مصفوفة_رتب` now produce matched
+`Structural` facts on Legacy and Arena. B24 exercises their runtime order on
+both routes; numeric `مصفوفة_ابحث` returns an index or `-1` on both routes and
+rejects non-numeric arrays. The census checks the structural facts without
+changing the gate verdict.

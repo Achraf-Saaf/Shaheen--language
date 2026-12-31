@@ -44,6 +44,36 @@ static void test_2d_array_size_overflow_is_rejected(void) {
     shahin_array2d_free(array);
 }
 
+static void test_2d_handle_tracker_rejects_non_2d_allocations(void) {
+    size_t size = 0;
+    int64_t rows = 0;
+    int64_t cols = 0;
+    void* generic = shahin_malloc(32);
+    assert(generic != NULL);
+    assert(!get_array2d_allocation_metadata(generic, &size, &rows, &cols));
+    shahin_free(generic);
+
+    void* array = shahin_array2d_new(2, 3);
+    assert(array != NULL);
+    assert(get_array2d_allocation_metadata(array, &size, &rows, &cols));
+    assert(size == 8 * sizeof(int64_t));
+    assert(rows == 2);
+    assert(cols == 3);
+
+    shahin_array2d_free(array);
+}
+
+static void test_2d_reallocation_preserves_shape_metadata(void) {
+    void* array = shahin_array2d_new(2, 3);
+    assert(array != NULL);
+
+    array = shahin_realloc(array, 8 * (int64_t)sizeof(int64_t));
+    assert(array != NULL);
+    shahin_array2d_set(array, 1, 2, 53);
+    assert(shahin_array2d_get(array, 1, 2) == 53);
+    shahin_array2d_free(array);
+}
+
 static void test_copy_operations_require_exact_element_size(void) {
     int32_t initial = 17;
     void* array = shahin_array_new_typed(1, (int64_t)sizeof(initial));
@@ -80,6 +110,39 @@ static void test_push_checks_size_and_preserves_aliased_source_on_growth(void) {
     shahin_array_copy_out(array, 1, &copied, (int64_t)sizeof(copied));
     assert(copied == initial);
 
+    shahin_array_free(array);
+}
+
+static void test_array_grow_supports_typed_slots_and_zeroes_new_elements(void) {
+    int32_t initial = 17;
+    ShahinArray* array = (ShahinArray*)shahin_array_new_typed(
+        1, (int64_t)sizeof(initial)
+    );
+    assert(array != NULL);
+    shahin_array_copy_in(array, 0, &initial, (int64_t)sizeof(initial));
+
+    shahin_array_grow(array, 3);
+    assert(array->length == 3);
+    int32_t copied = 0;
+    shahin_array_copy_out(array, 0, &copied, (int64_t)sizeof(copied));
+    assert(copied == initial);
+    shahin_array_copy_out(array, 1, &copied, (int64_t)sizeof(copied));
+    assert(copied == 0);
+    shahin_array_copy_out(array, 2, &copied, (int64_t)sizeof(copied));
+    assert(copied == 0);
+
+    shahin_array_grow(array, 2);
+    assert(array->length == 3);
+    shahin_array_free(array);
+}
+
+static void test_array_grow_rejects_negative_length_without_mutation(void) {
+    ShahinArray* array = (ShahinArray*)shahin_array_new_typed(
+        1, (int64_t)sizeof(int32_t)
+    );
+    assert(array != NULL);
+    shahin_array_grow(array, -1);
+    assert(array->length == 1);
     shahin_array_free(array);
 }
 
@@ -322,6 +385,12 @@ static int run_runtime_failure_case(const char* test_case) {
         shahin_array2d_rows(NULL);
     } else if (strcmp(test_case, "null-array2d-cols") == 0) {
         shahin_array2d_cols(NULL);
+    } else if (strcmp(test_case, "undersized-array2d-after-realloc") == 0) {
+        void* array2d = shahin_array2d_new(2, 3);
+        assert(array2d != NULL);
+        array2d = shahin_realloc(array2d, 2 * (int64_t)sizeof(int64_t));
+        assert(array2d != NULL);
+        shahin_array2d_get(array2d, 0, 0);
     } else if (strcmp(test_case, "invalid-array2d-rows") == 0) {
         void* array2d = shahin_array2d_new(2, 2);
         assert(array2d != NULL);
@@ -346,8 +415,12 @@ int main(int argc, char** argv) {
 
     test_size_overflow_is_rejected();
     test_2d_array_size_overflow_is_rejected();
+    test_2d_handle_tracker_rejects_non_2d_allocations();
+    test_2d_reallocation_preserves_shape_metadata();
     test_copy_operations_require_exact_element_size();
     test_push_checks_size_and_preserves_aliased_source_on_growth();
+    test_array_grow_supports_typed_slots_and_zeroes_new_elements();
+    test_array_grow_rejects_negative_length_without_mutation();
     test_corrupt_capacity_is_rejected_before_growth();
     test_legacy_access_rejects_non_pointer_elements();
     test_untyped_drop_does_not_free_numeric_payloads();

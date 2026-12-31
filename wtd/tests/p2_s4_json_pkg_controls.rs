@@ -441,6 +441,23 @@ fn p2_s4_json_number_range_and_finite_contract_both_routes() {
     assert!(!lower.contains("nan"), "stringify emitted nan:\n{legacy}");
 }
 
+#[test]
+fn p2_s4_json_integer_query_distinguishes_integer_tokens_both_routes() {
+    let src = r#"دالة رئيسية() -> عدد {
+    متغير ج = جيسون_حلل("{\"integer\":1,\"decimal\":1.0,\"exponent\":1e0,\"huge\":1e308,\"text\":\"1\"}")
+    اطبع_عدد(جيسون_عدد_صحيح(جيسون_احصل_كائن(ج, "integer")))
+    اطبع_عدد(جيسون_عدد_صحيح(جيسون_احصل_كائن(ج, "decimal")))
+    اطبع_عدد(جيسون_عدد_صحيح(جيسون_احصل_كائن(ج, "exponent")))
+    اطبع_عدد(جيسون_عدد_صحيح(جيسون_احصل_كائن(ج, "huge")))
+    اطبع_عدد(جيسون_عدد_صحيح(جيسون_احصل_كائن(ج, "text")))
+    اطبع_عدد(جيسون_عدد_صحيح(جيسون_منطقي(1)))
+    جيسون_حذف(ج)
+    رجع 0
+}
+"#;
+    assert_both_routes("p2_s4_json_integer_query", src, "1\n0\n0\n0\n0\n0");
+}
+
 // ─── Control 5: build/query API and type contract ───
 #[test]
 fn p2_s4_json_build_query_and_api_type_contract_both_routes() {

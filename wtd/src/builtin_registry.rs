@@ -317,6 +317,16 @@ pub fn builtin_ownership_signatures() -> Vec<(&'static str, Vec<ParamOwnership>)
         // (D42-D44). This is what moves the name off the E20024 side.
         ("مصفوفة_حرر", vec![ParamOwnership::Move]),
         ("مصفوفه_حرر", vec![ParamOwnership::Move]),
+        // Array growth changes the logical length without destroying existing
+        // elements; the array is mutably borrowed and the requested length copied.
+        (
+            "مصفوفة_كبر",
+            vec![ParamOwnership::MutBorrow, ParamOwnership::Copy],
+        ),
+        (
+            "مصفوفه_كبر",
+            vec![ParamOwnership::MutBorrow, ParamOwnership::Copy],
+        ),
         // B32: the in-place array algorithms. `عكس` and `دور` permute the
         // existing elements, so they take a mutable borrow and accept any
         // element type (a permutation never reads or rewrites the payload).
@@ -541,7 +551,7 @@ pub fn builtin_ownership_signatures() -> Vec<(&'static str, Vec<ParamOwnership>)
         //     registering it would leak by construction until Task #28 models
         //     the container and its release.
         //   * the 84 declarations with no lowering mapping (e.g.
-        //     `مصفوفة_كبر`) — the backend cannot deliver them.
+        //     `تخصير_عنوان`) — the backend cannot deliver them.
         ("نص_ابحث", vec![ParamOwnership::Copy, ParamOwnership::Copy]),
         (
             "استبدال_نص",
@@ -804,6 +814,7 @@ pub fn builtin_ownership_signatures() -> Vec<(&'static str, Vec<ParamOwnership>)
         ),
         ("جيسون_احصل_نوع", vec![ParamOwnership::Copy]),
         ("جيسون_احصل_عدد", vec![ParamOwnership::Copy]),
+        ("جيسون_عدد_صحيح", vec![ParamOwnership::Copy]),
         ("جيسون_احصل_نص", vec![ParamOwnership::Copy]),
         (
             "جيسون_احصل_كائن",
@@ -1021,6 +1032,7 @@ pub fn builtin_return_type_name(func_name: &str) -> &'static str {
         "مصفوفه_احصل" | "مصفوفة_احصل" => "unknown",
         "مصفوفه_مرجع" | "مصفوفة_مرجع" => "pointer",
         "مصفوفه_عين" | "مصفوفة_عين" => "void",
+        "مصفوفة_كبر" | "مصفوفه_كبر" => "void",
         "مصفوفة_أزل" | "مصفوفه_ازل" | "مصفوفة_أدرج" | "مصفوفه_ادرج" => {
             "void"
         }
@@ -1202,6 +1214,7 @@ pub fn builtin_return_type_name(func_name: &str) -> &'static str {
         | "جيسون_مصفوفه_طول"
         | "جيسون_احصل_نوع"
         | "جيسون_احصل_عدد"
+        | "جيسون_عدد_صحيح"
         | "جيسون_كائن_موجود" => "number",
         "جيسون_مصفوفة_أضف"
         | "جيسون_مصفوفه_اضف"

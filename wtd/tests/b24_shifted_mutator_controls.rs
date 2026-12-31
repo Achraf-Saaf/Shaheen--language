@@ -39,6 +39,77 @@ const APPEND: &str = r#"دالة رئيسية() -> عدد {
 }
 "#;
 
+const ARRAY_ALGORITHMS: &str = r#"دالة رئيسية() -> عدد {
+    متغير م: مصفوفة<عدد> = [3, 1, 2]
+    مصفوفة_عكس(م)
+    اطبع(م[0])
+    اطبع(م[1])
+    اطبع(م[2])
+    مصفوفة_دور(م)
+    اطبع(م[0])
+    اطبع(م[1])
+    اطبع(م[2])
+    مصفوفة_رتب(م, 0)
+    اطبع(م[0])
+    اطبع(م[1])
+    اطبع(م[2])
+    مصفوفة_رتب(م, 1)
+    اطبع(م[0])
+    اطبع(م[1])
+    اطبع(م[2])
+    أرجع 0
+}
+"#;
+
+const ARRAY_GROW: &str = r#"دالة رئيسية() -> عدد {
+    متغير م: مصفوفة<عدد> = [7, 14]
+    مصفوفة_كبر(م, 4)
+    اطبع(مصفوفة_طول(م))
+    اطبع(م[0])
+    اطبع(م[1])
+    اطبع(م[2])
+    مصفوفة_عين(م, 3, 28)
+    اطبع(م[3])
+    أرجع 0
+}
+"#;
+
+const ARRAY_SEARCH: &str = r#"دالة رئيسية() -> عدد {
+    متغير م: مصفوفة<عدد> = [7, 14, 21]
+    اطبع(مصفوفة_ابحث(م, 14))
+    اطبع(مصفوفة_ابحث(م, 9))
+    أرجع 0
+}
+"#;
+
+const STRING_SEARCH: &str = r#"دالة رئيسية() -> عدد {
+    متغير م: مصفوفة<نص> = ["أ", "ب"]
+    مصفوفة_ابحث(م, "أ")
+    أرجع 0
+}
+"#;
+
+const STRING_SORT: &str = r#"دالة رئيسية() -> عدد {
+    متغير م: مصفوفة<نص> = ["ب", "أ"]
+    مصفوفة_رتب(م, 0)
+    أرجع 0
+}
+"#;
+
+const STRING_REORDER: &str = r#"دالة رئيسية() -> عدد {
+    متغير م: مصفوفة<نص> = ["ج", "أ", "ب"]
+    مصفوفة_عكس(م)
+    اطبع(م[0])
+    اطبع(م[1])
+    اطبع(م[2])
+    مصفوفة_دور(م)
+    اطبع(م[0])
+    اطبع(م[1])
+    اطبع(م[2])
+    أرجع 0
+}
+"#;
+
 const FOLDED_REMOVE: &str = r#"دالة رئيسية() -> عدد {
     متغير م: مصفوفة<عدد> = [10, 20]
     مصفوفه_ازل(م, 0)
@@ -128,9 +199,11 @@ const GENERIC_REMOVE: &str = r#"دالة إزالة<ت>(م: مصفوفة<ت>) {
 
 const ABI_PROGRAM: &str = r#"دالة رئيسية() -> عدد {
     متغير م: مصفوفة<عدد> = [10, 20, 30]
+    مصفوفة_كبر(م, 4)
     مصفوفة_أزل(م, 1)
     متغير ن: مصفوفة<عدد> = [10, 30]
     مصفوفة_أدرج(ن, 1, 20)
+    متغير موضع = مصفوفة_ابحث(ن, 20)
     أرجع 0
 }
 "#;
@@ -386,6 +459,8 @@ fn b24_09_unknown_and_unresolved_generic_arrays_are_rejected() {
 #[test]
 fn b24_10_runtime_abi_and_llvm_calls_are_exact() {
     for (name, symbol, arity) in [
+        ("مصفوفة_كبر", "shahin_array_grow", 2),
+        ("مصفوفه_كبر", "shahin_array_grow", 2),
         ("مصفوفة_أزل", "shahin_array_remove_at", 2),
         ("مصفوفه_ازل", "shahin_array_remove_at", 2),
         ("مصفوفة_أدرج", "shahin_array_insert_at", 3),
@@ -402,6 +477,16 @@ fn b24_10_runtime_abi_and_llvm_calls_are_exact() {
 
     let registry = create_default_registry();
     assert!(registry.verify_all().is_empty());
+    let grow = registry.get("shahin_array_grow").expect("grow ABI");
+    assert_eq!(grow.llvm_decl, "declare void @shahin_array_grow(i8*, i64)");
+    assert_eq!(grow.param_types, vec![LlvmType::Ptr, LlvmType::I64]);
+    assert_eq!(grow.return_type, LlvmType::Void);
+    assert_eq!(
+        grow.param_ownership,
+        vec![ParamOwnership::MutBorrow, ParamOwnership::Copy]
+    );
+    assert!(grow.mutates_state);
+    assert_eq!(grow.section, RuntimeAbiSection::Array);
     let remove = registry.get("shahin_array_remove_at").expect("remove ABI");
     assert_eq!(
         remove.llvm_decl,
@@ -437,6 +522,30 @@ fn b24_10_runtime_abi_and_llvm_calls_are_exact() {
     assert!(insert.mutates_state);
     assert_eq!(insert.section, RuntimeAbiSection::Array);
 
+    for (name, symbol) in [
+        ("مصفوفة_ابحث", "shahin_array_index_of"),
+        ("مصفوفه_ابحث", "shahin_array_index_of"),
+    ] {
+        assert!(shahin::builtin_registry::is_builtin(name));
+        assert_eq!(shahin::builtin_registry::param_count(name), Some(2));
+        assert_eq!(
+            shahin::builtin_registry::builtin_return_type_name(name),
+            "number"
+        );
+        assert_eq!(shahin::ast_to_mir::builtin_runtime_name(name), Some(symbol));
+    }
+    let search = registry.get("shahin_array_index_of").expect("search ABI");
+    assert_eq!(
+        search.llvm_decl,
+        "declare i64 @shahin_array_index_of(i8*, i64)"
+    );
+    assert_eq!(search.param_types, vec![LlvmType::Ptr, LlvmType::I64]);
+    assert_eq!(search.return_type, LlvmType::I64);
+    assert_eq!(
+        search.param_ownership,
+        vec![ParamOwnership::Borrow, ParamOwnership::Copy]
+    );
+
     for arena in [false, true] {
         let compiled = compile(ABI_PROGRAM, "abi_program.sha", arena, true);
         assert_eq!(
@@ -452,8 +561,65 @@ fn b24_10_runtime_abi_and_llvm_calls_are_exact() {
             .contains("declare void @shahin_array_remove_at(i8*, i64)"));
         assert!(compiled
             .ir
+            .contains("declare void @shahin_array_grow(i8*, i64)"));
+        assert!(compiled
+            .ir
             .contains("declare i64 @shahin_array_insert_at(i8*, i64, i64)"));
+        assert!(compiled
+            .ir
+            .contains("declare i64 @shahin_array_index_of(i8*, i64)"));
+        assert_call(&compiled.ir, "void", "shahin_array_grow", 2);
         assert_call(&compiled.ir, "void", "shahin_array_remove_at", 2);
         assert_call(&compiled.ir, "void", "shahin_array_insert_at", 3);
+        assert!(
+            compiled.ir.contains("call i64 @shahin_array_index_of(i8*"),
+            "{}",
+            compiled.ir
+        );
     }
+}
+
+#[test]
+fn b24_11_array_growth_runs_on_both_routes() {
+    assert_runs(
+        ARRAY_GROW,
+        "array_grow.sha",
+        &["4", "7", "14", "0", "28"],
+        None,
+    );
+}
+
+#[test]
+fn b24_12_array_algorithms_run_on_both_routes() {
+    assert_runs(
+        ARRAY_ALGORITHMS,
+        "array_algorithms.sha",
+        &["2", "1", "3", "1", "3", "2", "1", "2", "3", "3", "2", "1"],
+        None,
+    );
+}
+
+#[test]
+fn b24_13_sort_rejects_non_numeric_arrays_on_both_routes() {
+    assert_rejected(STRING_SORT, "string_sort.sha");
+}
+
+#[test]
+fn b24_14_reverse_and_rotate_preserve_string_slots_on_both_routes() {
+    assert_runs(
+        STRING_REORDER,
+        "string_reorder.sha",
+        &["ب", "أ", "ج", "أ", "ج", "ب"],
+        None,
+    );
+}
+
+#[test]
+fn b24_15_numeric_search_returns_index_or_minus_one_on_both_routes() {
+    assert_runs(ARRAY_SEARCH, "array_search.sha", &["1", "-1"], None);
+}
+
+#[test]
+fn b24_16_search_rejects_non_numeric_arrays_on_both_routes() {
+    assert_rejected(STRING_SEARCH, "string_search.sha");
 }

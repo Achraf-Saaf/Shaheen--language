@@ -7,6 +7,12 @@ const ARRAY_WRITES: &str = r#"هيكل نقطة { قيمة: عدد }
     متغير عناصر = [1, 2]
     عناصر[0] = 3
     مصفوفة_عين(عناصر, 1, 4)
+    مصفوفة_كبر(عناصر, 4)
+    مصفوفة_أدرج(عناصر, 1, 6)
+    مصفوفة_أزل(عناصر, 1)
+    مصفوفة_عكس(عناصر)
+    مصفوفة_دور(عناصر)
+    مصفوفة_رتب(عناصر, 0)
     متغير نقاط = [نقطة { قيمة: 0 }]
     نقاط[0].قيمة = 5
     أرجع 0
@@ -53,7 +59,7 @@ fn gate_verdict(output: &Output) -> String {
 }
 
 #[test]
-fn census_is_opt_in_non_authoritative_and_reports_unmatched_array_writes() {
+fn census_is_opt_in_non_authoritative_and_matches_supported_array_mutations() {
     for (name, arena) in [("legacy", false), ("arena", true)] {
         let baseline = tempfile::tempdir().expect("baseline workspace");
         let measured = tempfile::tempdir().expect("census workspace");
@@ -88,6 +94,19 @@ fn census_is_opt_in_non_authoritative_and_reports_unmatched_array_writes() {
                 && measured_text.contains("evidence=unmatched"),
             "{name} must expose set calls not linked to facts:\n{measured_text}"
         );
+        for symbol in [
+            "shahin_array_insert_at",
+            "shahin_array_remove_at",
+            "shahin_array_grow",
+            "shahin_array_reverse",
+            "shahin_array_rotate_left",
+            "shahin_array_sort",
+        ] {
+            assert!(
+                measured_text.contains(&format!("symbol={symbol} evidence=matched")),
+                "{name} must match {symbol} to its structural fact:\n{measured_text}"
+            );
+        }
         assert!(
             measured_text.contains("kind=projected_field_store evidence=unlinked"),
             "{name} must expose projected field stores separately:\n{measured_text}"
@@ -104,9 +123,10 @@ fn census_is_opt_in_non_authoritative_and_reports_unmatched_array_writes() {
         // made the explicit setter itself a matched `Set` fact — see
         // PREREGISTRATION_B19_PIN_ADDENDUM, which moved this negative, not
         // deleted it) (`مصفوفة_عين`, the deferred
-        // §4.2 sub-shape) and the unlinked projected_field_store (Form 2, B1).
+        // §4.2 sub-shape), plus the five matched array mutations, and the
+        // unlinked projected_field_store (Form 2, B1).
         assert!(
-            measured_text.contains("matched_facts=5")
+            measured_text.contains("matched_facts=11")
                 && measured_text.contains("unmatched_calls=1"),
             "{name} must report matched and unmatched counts:\n{measured_text}"
         );

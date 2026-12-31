@@ -118,8 +118,8 @@ folder. Generated executables, IR, and object files stay under ignored
 | `array_oob_loop.sha` | Runtime rejects index 3 for a length-3 array |
 | `dynamic_array_length.sha` | Dynamic allocation/length runs on legacy and Arena paths with anchored Drop/release |
 | `dynamic_array_set_get.sha` | Indexed write/read runs on legacy and Arena paths; output `42` |
-| `dynamic_array_grow.sha` | Rejected with E20024: no registered implementation/ownership model |
-| `dynamic_array_insert_remove.sha` | Insert/remove rejected with E20024: no registered implementation/ownership model |
+| `dynamic_array_grow.sha` | Logical-length growth passes the Legacy ownership gate; B24 runs it on Legacy and Arena |
+| `dynamic_array_insert_remove.sha` | Numeric insert/remove pass the Legacy ownership gate; B24 verifies runtime behavior on both routes |
 | `linked_list_push.sha` | Rejected: missing generic ownership signatures and unknown field type |
 | `hashmap_insert_count.sha` | Rejected with E20024: no registered implementation/ownership model |
 | `custom_enum_unit.sha` | Custom unit enum construction and match pass at runtime |
@@ -202,7 +202,7 @@ Do not treat generic-function support as production-ready. The mismatch case is 
 ### Dynamic-array operation boundary
 
 - dynamic_array_set_get.sha passes the ownership gate and full compile/link/run on both legacy and Arena; output 42, Gate Accept, and dblfree_unanchored=0.
-- dynamic_array_grow.sha and dynamic_array_insert_remove.sha are rejected on both legacy and Arena with E20024 because the standard-library declarations have no registered implementation or ownership model.
+- dynamic_array_grow.sha and numeric dynamic_array_insert_remove.sha are registered and tested; growth zeroes newly exposed elements, while shrinking remains a no-op.
 - Therefore dynamic allocation, length, indexed write, and indexed read have positive runtime evidence. Growth, insertion, and removal are explicitly UNSUPPORTED in the current public compiler path, not silently counted as tested.
 
 

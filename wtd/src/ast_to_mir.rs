@@ -11092,7 +11092,10 @@ impl<'a> AstToMir<'a> {
             func_name.as_str(),
             "shahin_array_push"
                 | "shahin_array_push_move"
+                | "shahin_array_grow"
                 | "shahin_array_free"
+                | "shahin_array_insert_at"
+                | "shahin_array_remove_at"
                 // SH-ARRAY-ALGORITHM-LOWERING-IMPL-01: reverse/rotate/sort mutate
                 // the array in place, so Legacy must publish the same Structural
                 // fact Arena does (the audit requires both routes). `ابحث` is a
@@ -13698,6 +13701,7 @@ pub fn builtin_runtime_name_exact(name: &str) -> Option<&'static str> {
         "مصفوفة_احصل" | "مصفوفه_احصل" => Some("shahin_array_get"),
         "مصفوفة_عين" | "مصفوفه_عين" => Some("shahin_array_set"),
         "مصفوفة_طول" | "مصفوفه_طول" => Some("shahin_array_length"),
+        "مصفوفة_كبر" | "مصفوفه_كبر" => Some("shahin_array_grow"),
         "مصفوفة_أضف" | "مصفوفه_اضف" => Some("shahin_array_push"),
         "مصفوفة_أضف_نقل" | "مصفوفه_اضف_نقل" | "مصفوفة_اضف_نقل" => {
             Some("shahin_array_push_move")
@@ -13882,6 +13886,7 @@ pub fn builtin_runtime_name_exact(name: &str) -> Option<&'static str> {
         }
         "جيسون_احصل_نوع" => Some("shahin_json_get_type"),
         "جيسون_احصل_عدد" => Some("shahin_json_get_number"),
+        "جيسون_عدد_صحيح" => Some("shahin_json_is_integer"),
         "جيسون_احصل_نص" => Some("shahin_json_get_string"),
         "جيسون_احصل_كائن" => Some("shahin_json_object_get"),
         "جيسون_كائن_موجود" => Some("shahin_json_object_has"),
