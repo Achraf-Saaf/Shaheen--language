@@ -79,3 +79,6 @@ wtd/og.diff
 # Scratch / generated temp (untracked)
 .shahin_tmp/
 wtd/tmp/
+
+# Local LLVM toolchain (user-provided, not part of repo)
+clang+llvm-*/
