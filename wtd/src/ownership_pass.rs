@@ -1415,7 +1415,7 @@ impl ArenaVisitor for OwnershipPass {
                             {
                                 self.ctx.error(
                                     format!(
-                                        "لا يمكن نقل الهيكل '{}' بعد نقل حقل منه",
+                                        "لا يمكن نقل الهيكل \"{}\" بعد نقل حقل منه",
                                         self.sym_str(*src_name)
                                     ),
                                     Some(value),
@@ -1511,7 +1511,7 @@ impl ArenaVisitor for OwnershipPass {
                                 if !self.type_props.is_copy(info.type_id) {
                                     self.ctx.error(
                                         format!(
-                                            "لا يمكن استخدام '{}' كاملاً بعد نقل حقل منه",
+                                            "لا يمكن استخدام \"{}\" كاملاً بعد نقل حقل منه",
                                             self.sym_str(name)
                                         ),
                                         Some(id),
@@ -1625,7 +1625,7 @@ impl ArenaVisitor for OwnershipPass {
                                     {
                                         self.ctx.error(
                                             format!(
-                                                "لا يمكن نقل الهيكل '{}' بعد نقل حقل منه",
+                                                "لا يمكن نقل الهيكل \"{}\" بعد نقل حقل منه",
                                                 self.sym_str(*src_name)
                                             ),
                                             Some(right),
@@ -1902,7 +1902,7 @@ impl ArenaVisitor for OwnershipPass {
                                 if self.moved_fields.get(name).map_or(false, |s| !s.is_empty()) {
                                     self.ctx.error(
                                         format!(
-                                            "لا يمكن نقل الهيكل '{}' بعد نقل حقل منه",
+                                            "لا يمكن نقل الهيكل \"{}\" بعد نقل حقل منه",
                                             self.sym_str(*name)
                                         ),
                                         Some(a),
@@ -1989,7 +1989,7 @@ impl ArenaVisitor for OwnershipPass {
                                 if self.moved_fields.get(name).map_or(false, |s| !s.is_empty()) {
                                     self.ctx.error(
                                         format!(
-                                            "لا يمكن نقل الهيكل '{}' بعد نقل حقل منه",
+                                            "لا يمكن نقل الهيكل \"{}\" بعد نقل حقل منه",
                                             self.sym_str(*name)
                                         ),
                                         Some(v),

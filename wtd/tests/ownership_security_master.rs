@@ -251,7 +251,7 @@ const CASES: &[Case] = &[
         property: "moving the whole struct after a field move is rejected",
         source: "هيكل بيانات { حقل1: نص حقل2: نص } دالة foo() { متغير ب = بيانات { حقل1: \"1\" حقل2: \"2\" }; متغير م = ب.حقل1; متغير ب2 = ب; }",
         expect: Expect::Reject,
-        expected_code: None,
+        expected_code: Some("E30001"),
     },
     Case {
         name: "partial_move_other_field_accepted",
