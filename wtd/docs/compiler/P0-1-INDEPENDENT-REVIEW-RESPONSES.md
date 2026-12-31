@@ -127,3 +127,10 @@ Overall: Accept
 
 - Item 12: Done (independent review performed 2026-12-30). Follow-up evidence for T1, T4, T8, T9 recorded and all listed tests pass; overall verdict Accept. T9 route-parity matrix and controlled rollout plan expanded 2026-12-31 (see T9 above and `T9-CONTROLLED-ROLLOUT-PLAN.md`).
 - CAUTION: in force. Not lifted by this document. A human independent reviewer may still be desired for additional assurance; the automated panel is independent of the author and of the gate code.
+## 2026-12-31 — AI-generated draft posted
+
+An AI-generated draft of the per-threat (T1–T16) and per-checklist (1–12) responses was posted on GitHub issue #4:
+https://github.com/Achraf-Saaf/Shaheen-language/issues/4#issuecomment-8246749321
+
+This is a draft for a human reviewer to verify, edit, and post as their own review.
+It is not a human review. CAUTION remains in force.
