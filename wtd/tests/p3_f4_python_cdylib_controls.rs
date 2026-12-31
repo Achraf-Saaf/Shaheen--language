@@ -27,56 +27,87 @@ struct PyPaths {
     lib_stem: String,
 }
 
-fn python_paths() -> &'static PyPaths {
-    static PATHS: OnceLock<PyPaths> = OnceLock::new();
-    PATHS.get_or_init(|| {
-        let script = r#"
+fn probe_python_paths() -> Result<PyPaths, String> {
+    let script = r#"
 import sysconfig, sys
 from pathlib import Path
 print(Path(sysconfig.get_paths()['include']).as_posix())
-print(Path(sysconfig.get_config_var('LIBDIR')).as_posix())
+print(Path(sysconfig.get_config_var('LIBDIR') or '').as_posix())
 print(Path(sys.base_prefix).as_posix())
 if sys.platform == 'win32':
     print(Path(sysconfig.get_config_var('LDLIBRARY')).stem)
 else:
     print('python' + (sysconfig.get_config_var('LDVERSION') or sysconfig.get_config_var('VERSION')))
 "#;
-        let mut out = None;
-        for exe in ["python3", "python"] {
-            if let Ok(o) = Command::new(exe).args(["-c", script]).output() {
-                if o.status.success() {
-                    out = Some(o);
-                    break;
-                }
+    let mut out = None;
+    for exe in ["python3", "python"] {
+        if let Ok(o) = Command::new(exe).args(["-c", script]).output() {
+            if o.status.success() {
+                out = Some(o);
+                break;
             }
         }
-        let out = out.expect("run python3/python to locate headers/libs");
-        let text = String::from_utf8_lossy(&out.stdout).replace('\r', "");
-        let mut lines = text.lines();
-        let include = lines.next().expect("include path").trim().to_string();
-        let libs = lines.next().expect("libs path").trim().to_string();
-        let base = lines.next().expect("base path").trim().to_string();
-        let lib_stem = lines.next().expect("lib stem").trim().to_string();
-        assert!(
-            Path::new(&include).join("Python.h").is_file(),
+    }
+    let out = out.ok_or_else(|| "neither python3 nor python ran successfully".to_string())?;
+    let text = String::from_utf8_lossy(&out.stdout).replace('\r', "");
+    let mut lines = text.lines();
+    let include = lines
+        .next()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "python probe returned no include path".to_string())?;
+    let libs = lines
+        .next()
+        .map(|s| s.trim().to_string())
+        .ok_or_else(|| "python probe returned no libs path".to_string())?;
+    let base = lines
+        .next()
+        .map(|s| s.trim().to_string())
+        .ok_or_else(|| "python probe returned no base path".to_string())?;
+    let lib_stem = lines
+        .next()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "python probe returned no library name".to_string())?;
+    if !Path::new(&include).join("Python.h").is_file() {
+        return Err(format!(
             "Python.h not found in {include} (install the Python development headers)"
-        );
-        let candidates: Vec<String> = if cfg!(target_os = "windows") {
-            vec![format!("{lib_stem}.lib")]
-        } else {
-            vec![format!("lib{lib_stem}.so"), format!("lib{lib_stem}.a")]
-        };
-        assert!(
-            candidates.iter().any(|c| Path::new(&libs).join(c).is_file()),
+        ));
+    }
+    let candidates: Vec<String> = if cfg!(target_os = "windows") {
+        vec![format!("{lib_stem}.lib")]
+    } else {
+        vec![format!("lib{lib_stem}.so"), format!("lib{lib_stem}.a")]
+    };
+    if !candidates.iter().any(|c| Path::new(&libs).join(c).is_file()) {
+        return Err(format!(
             "Python library ({candidates:?}) not found in {libs} (install the Python development library)"
-        );
-        PyPaths {
-            include,
-            libs,
-            base,
-            lib_stem,
-        }
+        ));
+    }
+    Ok(PyPaths {
+        include,
+        libs,
+        base,
+        lib_stem,
     })
+}
+
+fn python_paths() -> Result<&'static PyPaths, String> {
+    static PATHS: OnceLock<Result<PyPaths, String>> = OnceLock::new();
+    PATHS
+        .get_or_init(probe_python_paths)
+        .as_ref()
+        .map_err(|e| e.clone())
+}
+
+fn python_or_skip() -> bool {
+    match python_paths() {
+        Ok(_) => true,
+        Err(reason) => {
+            eprintln!("SKIP: Python 3 development environment unavailable: {reason}");
+            false
+        }
+    }
 }
 
 fn shahin_bin() -> PathBuf {
@@ -134,7 +165,7 @@ __declspec(dllexport) void py_shutdown(void) {
 "#;
 
 fn build_python_shim(dir: &Path, extra_c: &str) {
-    let py = python_paths();
+    let py = python_paths().expect("Python 3 development environment unavailable");
     let name = "pyshim";
     let src_path = dir.join(format!("{name}.c"));
     fs::write(&src_path, format!("{PRELUDE}\n{extra_c}\n")).expect("write shim source");
@@ -206,7 +237,7 @@ fn compile_in(
         cmd.arg(a);
     }
     set_toolchain_env(&mut cmd);
-    let py = python_paths();
+    let py = python_paths().expect("Python 3 development environment unavailable");
     let lib_dir = Path::new(&py.libs);
     let base_dir = Path::new(&py.base);
     let value = common::toolchain::join_path_list(&[dir, lib_dir, base_dir]);
@@ -220,7 +251,7 @@ fn run_exe(dir: &Path) -> (i32, String) {
     if !exe.is_file() {
         return (-99, "no output.exe".to_string());
     }
-    let py = python_paths();
+    let py = python_paths().expect("Python 3 development environment unavailable");
     let mut cmd = Command::new(&exe);
     cmd.current_dir(dir);
     let value = common::toolchain::join_path_list(&[
@@ -242,7 +273,7 @@ fn run_exe(dir: &Path) -> (i32, String) {
 
 fn link_args(dir: &Path) -> Vec<String> {
     let ds = dir.to_string_lossy().to_string();
-    let py = python_paths();
+    let py = python_paths().expect("Python 3 development environment unavailable");
     let mut args = vec![
         "--link-dir".to_string(),
         ds,
@@ -303,6 +334,9 @@ fn compile_run_source(
 // ─── Control 1: scalar round-trip (init state + add/mul/i32/f64) ─────────
 #[test]
 fn p3_f4_python_scalar_roundtrip_both_routes() {
+    if !python_or_skip() {
+        return;
+    }
     let extra_c = r#"
 __declspec(dllexport) long long py_is_init(void) {
     return Py_IsInitialized() ? 1 : 0;
@@ -393,6 +427,9 @@ __declspec(dllexport) double py_scale_f64(double a, double b) {
 // ─── Control 2: borrowed read (O1) ───────────────────────────────────────
 #[test]
 fn p3_f4_python_borrowed_read_both_routes() {
+    if !python_or_skip() {
+        return;
+    }
     let extra_c = r#"
 __declspec(dllexport) long long py_read_double(const long long *ptr) {
     char c[128];
@@ -426,6 +463,9 @@ __declspec(dllexport) long long py_read_double(const long long *ptr) {
 // ─── Control 3: borrowed array write + readback (O1) ─────────────────────
 #[test]
 fn p3_f4_python_array_write_both_routes() {
+    if !python_or_skip() {
+        return;
+    }
     let extra_c = r#"
 __declspec(dllexport) void py_fill_array(long long *ptr, long long len, long long base) {
     if (!ptr) return;
@@ -479,6 +519,9 @@ __declspec(dllexport) long long py_sum_array(const long long *ptr, long long len
 // ─── Control 4: string read through Python Unicode (O1) ──────────────────
 #[test]
 fn p3_f4_python_string_read_both_routes() {
+    if !python_or_skip() {
+        return;
+    }
     let extra_c = r#"
 __declspec(dllexport) long long py_str_len(const char *s) {
     py_ensure();
@@ -523,6 +566,9 @@ __declspec(dllexport) int py_first_codepoint(const char *s) {
 // ─── Control 5: shim-allocated result, Shahin-released (O2) ──────────────
 #[test]
 fn p3_f4_python_allocated_result_owned_both_routes() {
+    if !python_or_skip() {
+        return;
+    }
     let extra_c = r#"
 __declspec(dllexport) long long *py_make_box(long long val) {
     py_ensure();
@@ -559,6 +605,9 @@ __declspec(dllexport) void py_free_box(long long *ptr) {
 // ─── Control 6: Shahin-allocated, shim-written, Shahin-freed (O3) ────────
 #[test]
 fn p3_f4_python_pointer_ownership_no_leak_both_routes() {
+    if !python_or_skip() {
+        return;
+    }
     let extra_c = r#"
 __declspec(dllexport) void py_write_slot(long long *ptr, long long val) {
     if (ptr) *ptr = val;
@@ -587,6 +636,9 @@ __declspec(dllexport) void py_write_slot(long long *ptr, long long val) {
 // ─── Control 7: borrowed slot not freed by shim (O1) ─────────────────────
 #[test]
 fn p3_f4_python_borrowed_not_freed_both_routes() {
+    if !python_or_skip() {
+        return;
+    }
     let extra_c = r#"
 __declspec(dllexport) long long py_touch(long long *ptr) {
     if (!ptr) return -1;
@@ -625,6 +677,9 @@ __declspec(dllexport) long long py_touch(long long *ptr) {
 // ─── Control 8: missing symbol fails at link ─────────────────────────────
 #[test]
 fn p3_f4_python_missing_symbol_fails_at_link_both_routes() {
+    if !python_or_skip() {
+        return;
+    }
     let extra_c = r#"
 __declspec(dllexport) long long py_present(void) { return 1; }
 "#;
@@ -655,6 +710,9 @@ __declspec(dllexport) long long py_present(void) { return 1; }
 // ─── Control 9: unsafe boundary ──────────────────────────────────────────
 #[test]
 fn p3_f4_python_unsafe_boundary_both_routes() {
+    if !python_or_skip() {
+        return;
+    }
     let extra_c = r#"
 __declspec(dllexport) long long py_one(void) {
     PyObject *r = py_eval("1");
@@ -707,6 +765,9 @@ __declspec(dllexport) long long py_one(void) {
 // ─── Control 10: i32 ABI casts ───────────────────────────────────────────
 #[test]
 fn p3_f4_python_abi_i32_casts_both_routes() {
+    if !python_or_skip() {
+        return;
+    }
     let extra_c = r#"
 __declspec(dllexport) int py_i32_add(int a, int b) {
     char c[128];
@@ -741,6 +802,9 @@ __declspec(dllexport) int py_i32_add(int a, int b) {
 // ─── Control 11: ordinary extern unaffected ───────────────────────────────
 #[test]
 fn p3_f4_python_ordinary_extern_unaffected_both_routes() {
+    if !python_or_skip() {
+        return;
+    }
     let source = r#"
 دالة رئيسية() -> عدد {
     متغير ن: نص = "abc"
@@ -763,6 +827,9 @@ fn p3_f4_python_ordinary_extern_unaffected_both_routes() {
 // ─── Control 12: shim-allocated string result, Shahin-released (O2) ───────
 #[test]
 fn p3_f4_python_allocated_string_result_owned_both_routes() {
+    if !python_or_skip() {
+        return;
+    }
     let extra_c = r#"
 __declspec(dllexport) char *py_make_text(void) {
     PyObject *r = py_eval("''.join(['sha','hin'])");
