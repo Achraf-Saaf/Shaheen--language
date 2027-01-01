@@ -75,7 +75,7 @@ shipping MIR buffer. The gate is read-only analysis; it does not mutate MIR.
 T1. Verdict fabrication (Accept with missing evidence).
     Mitigation: tri-state verdict; `Unavailable` when mandatory input missing;
     no `Accept` fabricated. `overall_verdict` is a pure function of obligations.
-    Status: Verified (2026-12-30) — `overall_verdict` (line 3784) is a pure function: Failed ⇒ Reject, else Unavailable ⇒ Unavailable, else Accept. Follow-up evidence (driver/gate override equivalence): `src/main.rs` does not re-derive or assign `report.verdict`; the driver matches on the gate verdict only (main.rs:2817, 3576). Pinned by `p0_1_t1_front_end_ownership_error_gate` and `p0_1_t1_driver_gate_equivalence` (driver rejects exactly when gate Rejects, accepts exactly when gate Accepts).
+    Status: Verified (2026-12-30) — `overall_verdict` (line 3784) is a pure function: Failed ⇒ Reject, else Unavailable ⇒ Unavailable, else Accept. Follow-up evidence (driver/gate override equivalence): `src/main.rs` does not re-derive or assign `report.verdict`; both routes use one helper, `is_front_end_ownership_error`, for the front-end ownership-error predicate. Pinned by `p0_1_t1_front_end_ownership_error_gate` and `p0_1_t1_driver_gate_equivalence` (driver rejects exactly when gate Rejects, accepts exactly when gate Accepts).
 
 T2. Oracle consultation.
     Mitigation: `oracle_consulted` field is always `false` (frozen exclusion stamp).
@@ -92,12 +92,12 @@ T4. `materialized` flag spoofing (legacy path claiming `true`).
     `materialize_move_facts`; legacy sets it via `materialize_move_facts_ast`
     (`move_facts_materialized = ok`). It is `false` only if materialization
     fails, which makes UAM/MOVE `Unavailable`. Corrected in second pass.
-    Status: Verified (2026-12-30) — only two `materialized:` sites in `main.rs` (2672, 3430), both dynamic (`sema*.move_facts_materialized`), neither literal `true`. Follow-up evidence (legacy unmaterialized-carrier integration test): `t4_legacy_route_unmaterialized_carrier_is_unavailable_never_accept` in `tests/p0_1_t4_unmaterialized_carrier_gate.rs` runs the real driver on the default legacy route with the test-only fail-closed hook `SHAHIN_INJECT_UNMATERIALIZED_MOVE=1` (can only force the carrier OFF) and asserts exit 2 / `verdict=Unavailable` / `[OWNERSHIP GATE] UNAVAILABLE`, never Accept.
+    Status: Verified (2026-12-30) — only two `materialized:` sites in `main.rs` (2672, 3430), both dynamic (`sema*.move_facts_materialized`), neither literal `true`. Follow-up evidence: `t4_unmaterialized_carrier_is_unavailable_not_accept` in `tests/p0_1_t4_unmaterialized_carrier_gate.rs` proves a present-but-unmaterialized carrier yields Unavailable (not Accept) at the gate level; the production binary no longer carries a test-only injection hook. Owner adopted an automated (Claude) reviewer on 2026-12-31; this is not an independent human review; CAUTION remains in force.
 
 T5. Missing canonical table → Accept.
     Mitigation: missing `canonical` / `canonical_move` ⇒ `Unavailable`
     (`UAM_UNAVAILABLE_REASON`, `BORROW_UNAVAILABLE_REASON`, `MOVE_UNAVAILABLE_REASON`).
-    Status: Verified (2026-12-30) — `evaluate` returns `no_verdict(...)` (Unavailable) when `canonical` is `None` (line 12318).
+    Status: Verified (2026-12-30) — `evaluate` returns `no_verdict(...)` (Unavailable) when `canonical` is `None` (line 12318). Owner adopted an automated (Claude) reviewer on 2026-12-31; this is not an independent human review; CAUTION remains in force.
 
 T6. Un-anchored / stripped provenance (OGA-07, OGA-BORROW-FALSE-RECORD,
     OGA-MOVE-FALSE-MOVE, OGA-UAM-FALSE-MOVE).
@@ -122,7 +122,7 @@ T9. Cross-route verdict divergence.
     Mitigation: documented difference (materialized flag); arena is the production
     route. Legacy route reports UAM/MOVE `Unavailable`.
     Residual risk: route selection must be unambiguous and not user-controllable.
-    Status: Verified (2026-12-31) — `use_arena = raw_args.contains("--arena")` (main.rs:1247); default legacy; conflicting `--arena`/`--legacy` under `--pkg` rejected. Route-parity evidence in `tests/p0_1_t9_route_parity.rs` runs the driver on the default route, explicit `--legacy`, and `--arena`: Accept fixtures (`simple_test.sha`, `b23_probe_borrow`, `b23_probe_field_borrow`, `b23_probe_move`, `b23_probe_ambig`, `b23_probe_str`, `compiler/lexer_state.sha`; verdict Accept, exit 0), Reject fixture (`gate_reject_double_release.sha`; verdict Reject, exit 1), Unavailable fixture (`src/stdlib/مجموعات.sha` with `--force`; verdict Unavailable, exit 2), and a use-after-move guard (both routes reject, exit 1, never Accept) all agree across routes; `--compare` reports `VERDICT AXIS AGREES` / `same=true` on the parity fixtures. Controlled rollout plan is documented in `T9-CONTROLLED-ROLLOUT-PLAN.md`: shadow parity gate (legacy default), arena canary evidence, default flip to arena after zero unexplained divergences across two release certifications, then legacy sunset after one release cycle with rollback to legacy on any divergence. Until the flip, the materialized-flag difference is documented and an unmaterialized carrier reports UAM/MOVE Unavailable.
+    Status: Verified (2026-12-31) — `use_arena = raw_args.contains("--arena")` (main.rs:1247); default legacy; conflicting `--arena` and `--legacy` are rejected at top level and under `--pkg`. Route-parity evidence in `tests/p0_1_t9_route_parity.rs` runs the driver on the default route, explicit `--legacy`, and `--arena`: Accept fixtures (`simple_test.sha`, `b23_probe_borrow`, `b23_probe_field_borrow`, `b23_probe_move`, `b23_probe_ambig`, `b23_probe_str`, `compiler/lexer_state.sha`; verdict Accept, exit 0), Reject fixture (`gate_reject_double_release.sha`; verdict Reject, exit 1), Unavailable fixture (`src/stdlib/مجموعات.sha` with `--force`; verdict Unavailable, exit 2), and a use-after-move guard (both routes reject, exit 1, never Accept) all agree across routes; `--compare` reports `VERDICT AXIS AGREES` / `same=true` on the parity fixtures. Controlled rollout plan is documented in `T9-CONTROLLED-ROLLOUT-PLAN.md`: shadow parity gate (legacy default), arena canary evidence, default flip to arena after zero unexplained divergences across two release certifications, then legacy sunset after one release cycle with rollback to legacy on any divergence. Until the flip, the materialized-flag difference is documented and an unmaterialized carrier reports UAM/MOVE Unavailable.
 
 T10. TOCTOU: MIR mutated after the gate.
     Risk: if optimization/codegen mutates MIR after evaluation, the verdict no
@@ -179,13 +179,11 @@ T16. Unanchored allocator handles (DBLFREE release axis).
   regression could silently accept programs on the legacy route. Update
   (2026-12-30): the legacy route materializes successfully for normal
   programs, so no program in the repo triggers `Unavailable` on that route.
-  The `Unavailable` invariant (unmaterialized carrier ⇒ `Unavailable`) is
-  therefore covered by the gate-level unit test
+  The   `Unavailable` invariant (unmaterialized carrier ⇒ `Unavailable`) is
+  therefore covered by the gate-level tests
   `path_b_unmaterialized_move_carrier_is_unavailable_never_satisfied` in
-  `src/ownership_gate.rs` and by the legacy-route integration test
-  `t4_legacy_route_unmaterialized_carrier_is_unavailable_never_accept` in
-  `tests/p0_1_t4_unmaterialized_carrier_gate.rs` (test-only fail-closed hook
-  `SHAHIN_INJECT_UNMATERIALIZED_MOVE=1`). Status: covered by unit + integration tests.
+  `src/ownership_gate.rs` and `t4_unmaterialized_carrier_is_unavailable_not_accept`
+  in `tests/p0_1_t4_unmaterialized_carrier_gate.rs`. Status: covered by gate-level tests.
 - Synthetic test cases hardcode `materialized: true`; production wiring must
   not copy that. Mitigation: audit all `materialized:` literals in `src/`.
 
@@ -238,12 +236,10 @@ recorded (all tests pass):
   and `tests/p0_1_t1_driver_gate_equivalence.rs` — the driver consumes
   `report.verdict` without re-deriving/overriding it; rejects exactly when the
   gate Rejects and accepts exactly when the gate Accepts.
-- T4 (legacy unmaterialized-carrier integration test): `tests/p0_1_t4_unmaterialized_carrier_gate.rs`
-  — `t4_legacy_route_unmaterialized_carrier_is_unavailable_never_accept` runs
-  the real driver on the default legacy route with the test-only fail-closed
-  hook `SHAHIN_INJECT_UNMATERIALIZED_MOVE=1`; exit 2 / `verdict=Unavailable` /
-  `[OWNERSHIP GATE] UNAVAILABLE`, never Accept. The hook can only force the
-  carrier OFF (fail-closed), never ON.
+- T4 (unmaterialized carrier, gate level): `tests/p0_1_t4_unmaterialized_carrier_gate.rs`
+  — `t4_unmaterialized_carrier_is_unavailable_not_accept` proves a present-but-
+  unmaterialized carrier yields Unavailable (not Accept). The production binary
+  no longer carries a test-only injection hook.
 - T8 (whole-local sweep no-op semantic justification): justification at
   `src/ownership_gate.rs:4156-4166`; `tests/p0_1_t8_sweep_noop_semantics.rs`
   pins Accept + `whole-local sweep no-op honored`; negative controls
