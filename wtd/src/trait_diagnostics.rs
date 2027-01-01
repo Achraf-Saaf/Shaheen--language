@@ -375,22 +375,7 @@ impl From<&crate::trait_checker::CoherenceError> for TraitDiagnostic {
 
 // ── Error codes (Type category) ──
 
-mod codes {
-    use crate::diagnostic::ErrorCode;
-
-    pub const TRAIT_NOT_IMPLEMENTED: ErrorCode = ErrorCode::type_error(1);
-    pub const TRAIT_MISSING_BOUND: ErrorCode = ErrorCode::type_error(2);
-    pub const TRAIT_MISSING_METHOD: ErrorCode = ErrorCode::type_error(3);
-    pub const TRAIT_SUPER_NOT_IMPLEMENTED: ErrorCode = ErrorCode::type_error(4);
-    pub const TRAIT_DUPLICATE_IMPL: ErrorCode = ErrorCode::type_error(5);
-    pub const TRAIT_OVERLAPPING_IMPL: ErrorCode = ErrorCode::type_error(6);
-    pub const TRAIT_ASSOC_TYPE_MISSING: ErrorCode = ErrorCode::type_error(7);
-    pub const TRAIT_ASSOC_TYPE_MISMATCH: ErrorCode = ErrorCode::type_error(8);
-    pub const TRAIT_METHOD_RESOLUTION_FAILED: ErrorCode = ErrorCode::type_error(9);
-    pub const TRAIT_UNRESOLVED_CALL: ErrorCode = ErrorCode::type_error(10);
-    pub const TRAIT_COHERENCE_VIOLATION: ErrorCode = ErrorCode::type_error(11);
-    pub const TRAIT_AMBIGUOUS_CALL: ErrorCode = ErrorCode::type_error(12);
-}
+use crate::diagnostic::error_codes as codes;
 
 // ── Tests ──
 

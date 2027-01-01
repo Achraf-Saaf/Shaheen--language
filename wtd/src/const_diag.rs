@@ -17,45 +17,34 @@
 // ═══════════════════════════════════════════════════════════════════════
 
 use crate::const_eval::ConstError;
-use crate::diagnostic::{DiagnosticCategory, ErrorCode};
+use crate::diagnostic::{DiagnosticCategory, ErrorCode, error_codes};
 
 // ── The fixed code table (RFC C2 §7) ───────────────────────────────────
-
-/// E20013 — the expression is not a const expression.
-pub const E_NOT_CONST: u16 = 13;
-/// E20014 — unsigned (u64) overflow/underflow during const evaluation.
-pub const E_OVERFLOW: u16 = 14;
-/// E20015 — division or remainder by zero.
-pub const E_DIVISION_BY_ZERO: u16 = 15;
-/// E20016 — unknown name in a const expression.
-pub const E_UNKNOWN_NAME: u16 = 16;
-/// E20017 — type mismatch / invalid operation in a const expression.
-pub const E_INVALID_OPERATION: u16 = 17;
 
 /// The full C2 diagnostic code table: (code, category, role).
 pub const C2_CODE_TABLE: &[(u16, DiagnosticCategory, &str)] = &[
     (
-        E_NOT_CONST,
+        error_codes::CONST_NOT_CONST_EXPR.code,
         DiagnosticCategory::Type,
         "not a const expression",
     ),
     (
-        E_OVERFLOW,
+        error_codes::CONST_OVERFLOW.code,
         DiagnosticCategory::Type,
         "u64 overflow/underflow",
     ),
     (
-        E_DIVISION_BY_ZERO,
+        error_codes::CONST_DIVISION_BY_ZERO.code,
         DiagnosticCategory::Type,
         "division/remainder by zero",
     ),
     (
-        E_UNKNOWN_NAME,
+        error_codes::CONST_UNKNOWN_NAME.code,
         DiagnosticCategory::Type,
         "unknown name in const expression",
     ),
     (
-        E_INVALID_OPERATION,
+        error_codes::CONST_INVALID_OPERATION.code,
         DiagnosticCategory::Type,
         "type mismatch / invalid operation",
     ),
@@ -64,12 +53,12 @@ pub const C2_CODE_TABLE: &[(u16, DiagnosticCategory, &str)] = &[
 /// Map a `ConstError` produced by the const-eval engine to its stable code.
 pub fn const_error_to_code(err: &ConstError) -> ErrorCode {
     match err {
-        ConstError::NotConstExpression => ErrorCode::type_error(E_NOT_CONST),
-        ConstError::Overflow => ErrorCode::type_error(E_OVERFLOW),
-        ConstError::DivisionByZero => ErrorCode::type_error(E_DIVISION_BY_ZERO),
-        ConstError::UnknownConstant(_) => ErrorCode::type_error(E_UNKNOWN_NAME),
+        ConstError::NotConstExpression => error_codes::CONST_NOT_CONST_EXPR,
+        ConstError::Overflow => error_codes::CONST_OVERFLOW,
+        ConstError::DivisionByZero => error_codes::CONST_DIVISION_BY_ZERO,
+        ConstError::UnknownConstant(_) => error_codes::CONST_UNKNOWN_NAME,
         ConstError::InvalidOperation | ConstError::TypeMismatch => {
-            ErrorCode::type_error(E_INVALID_OPERATION)
+            error_codes::CONST_INVALID_OPERATION
         }
     }
 }
@@ -115,27 +104,27 @@ mod tests {
     fn test_c2_d6_error_to_code_mapping() {
         assert_eq!(
             const_error_to_code(&ConstError::NotConstExpression),
-            ErrorCode::type_error(13)
+            error_codes::CONST_NOT_CONST_EXPR
         );
         assert_eq!(
             const_error_to_code(&ConstError::Overflow),
-            ErrorCode::type_error(14)
+            error_codes::CONST_OVERFLOW
         );
         assert_eq!(
             const_error_to_code(&ConstError::DivisionByZero),
-            ErrorCode::type_error(15)
+            error_codes::CONST_DIVISION_BY_ZERO
         );
         assert_eq!(
             const_error_to_code(&ConstError::UnknownConstant("ي".to_string())),
-            ErrorCode::type_error(16)
+            error_codes::CONST_UNKNOWN_NAME
         );
         assert_eq!(
             const_error_to_code(&ConstError::InvalidOperation),
-            ErrorCode::type_error(17)
+            error_codes::CONST_INVALID_OPERATION
         );
         assert_eq!(
             const_error_to_code(&ConstError::TypeMismatch),
-            ErrorCode::type_error(17)
+            error_codes::CONST_INVALID_OPERATION
         );
     }
 

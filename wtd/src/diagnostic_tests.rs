@@ -130,14 +130,6 @@ mod tests {
     }
 
     #[test]
-    fn test_explainer_with_path() {
-        let explainer = ErrorExplainer::with_docs_path("docs/errors");
-        // docs_path is private; skipping direct field access
-        // assert_eq!(explainer.docs_path, "docs/errors");
-        let _ = explainer;
-    }
-
-    #[test]
     fn test_error_code_formatting_uppercase() {
         let code = "e20001";
         let filename = format!("{}.md", code.to_uppercase());

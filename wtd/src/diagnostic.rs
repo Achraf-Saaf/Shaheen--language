@@ -590,6 +590,107 @@ pub mod error_codes {
 
     // Compiler internal errors (C1000-C1999)
     pub const COMPILER_MISSING_SIGNATURE: ErrorCode = ErrorCode::compiler(1);
+
+    // Type errors (E2000-E2999, type_error category)
+    // Trait diagnostics
+    pub const TRAIT_NOT_IMPLEMENTED: ErrorCode = ErrorCode::type_error(1);
+    pub const TRAIT_MISSING_BOUND: ErrorCode = ErrorCode::type_error(2);
+    pub const TRAIT_MISSING_METHOD: ErrorCode = ErrorCode::type_error(3);
+    pub const TRAIT_SUPER_NOT_IMPLEMENTED: ErrorCode = ErrorCode::type_error(4);
+    pub const TRAIT_DUPLICATE_IMPL: ErrorCode = ErrorCode::type_error(5);
+    pub const TRAIT_OVERLAPPING_IMPL: ErrorCode = ErrorCode::type_error(6);
+    pub const TRAIT_ASSOC_TYPE_MISSING: ErrorCode = ErrorCode::type_error(7);
+    pub const TRAIT_ASSOC_TYPE_MISMATCH: ErrorCode = ErrorCode::type_error(8);
+    pub const TRAIT_METHOD_RESOLUTION_FAILED: ErrorCode = ErrorCode::type_error(9);
+    pub const TRAIT_UNRESOLVED_CALL: ErrorCode = ErrorCode::type_error(10);
+    pub const TRAIT_COHERENCE_VIOLATION: ErrorCode = ErrorCode::type_error(11);
+    pub const TRAIT_AMBIGUOUS_CALL: ErrorCode = ErrorCode::type_error(12);
+    // Const diagnostics (E20013-E20017)
+    pub const CONST_NOT_CONST_EXPR: ErrorCode = ErrorCode::type_error(13);
+    pub const CONST_OVERFLOW: ErrorCode = ErrorCode::type_error(14);
+    pub const CONST_DIVISION_BY_ZERO: ErrorCode = ErrorCode::type_error(15);
+    pub const CONST_UNKNOWN_NAME: ErrorCode = ErrorCode::type_error(16);
+    pub const CONST_INVALID_OPERATION: ErrorCode = ErrorCode::type_error(17);
+
+    pub const ALL: &[ErrorCode] = &[
+        PARSE_UNEXPECTED_TOKEN,
+        PARSE_INVALID_SYNTAX,
+        PARSE_UNEXPECTED_EOF,
+        PARSE_INVALID_ESCAPE,
+        PARSE_INVALID_NUMBER,
+        SEM_UNDEFINED_VARIABLE,
+        SEM_ALREADY_DEFINED,
+        SEM_TYPE_MISMATCH,
+        SEM_INVALID_OPERATION,
+        SEM_INVALID_ARGUMENT,
+        SEM_RETURN_OUTSIDE_FUNCTION,
+        SEM_INVALID_BREAK,
+        SEM_INVALID_CONTINUE,
+        SEM_MISSING_RETURN_VALUE,
+        SEM_INVALID_FUNCTION_CALL,
+        SEM_INVALID_SWITCH,
+        SEM_DUPLICATE_CASE,
+        SEM_DUPLICATE_IMPL,
+        SEM_UNKNOWN_FUNCTION,
+        SEM_GENERIC_INFERENCE,
+        SEM_UNSUPPORTED_STDLIB,
+        SEM_UNSUPPORTED_ASYNC,
+        OBJECT_SAFETY_GENERIC_METHOD,
+        OBJECT_SAFETY_SELF_BY_VALUE,
+        OBJECT_SAFETY_SELF_RETURN,
+        OBJECT_SAFETY_ASSOCIATED_TYPE,
+        OWN_CANNOT_MOVE,
+        OWN_CANNOT_BORROW,
+        OWN_USE_AFTER_MOVE,
+        OWN_CANNOT_DEREFERENCE,
+        OWN_INVALID_TYPE_CAST,
+        OWN_OPTIONAL_UNWRAP_REQUIRED,
+        OWN_INVALID_INDEX,
+        OWN_INDEX_OUT_OF_BOUNDS,
+        OWN_DIVISION_BY_ZERO,
+        OWN_MISSING_SIGNATURE,
+        OWN_FFI_ABI_MISMATCH,
+        OWN_UNSUPPORTED_ASSIGNMENT_TARGET,
+        OWN_DANGLING_REFERENCE,
+        MIR_INVALID_BLOCK,
+        MIR_INVALID_TERMINATOR,
+        MIR_INVALID_PLACE,
+        MIR_INVALID_RVALUE,
+        MIR_UNSUPPORTED_ASSIGNMENT_TARGET,
+        MIR_MISSING_RETURN,
+        MIR_UNRESOLVED_METHOD_RETURN,
+        MIR_TAIL_RETURN_NOT_TRANSFERRED,
+        MIR_UNSUPPORTED_BORROW_PLACE,
+        MIR_UNSUPPORTED_OPTION_INSTANCE,
+        MIR_UNSUPPORTED_IF_LET_PATTERN,
+        MIR_ARRAY_PUSH_ALIAS,
+        BACKEND_LLVM_ERROR,
+        BACKEND_CODEGEN_ERROR,
+        BACKEND_LINK_ERROR,
+        LINT_UNUSED_VARIABLE,
+        LINT_UNUSED_FUNCTION,
+        LINT_DEAD_CODE,
+        LINT_UNUSED_BORROW,
+        COMPILER_MISSING_SIGNATURE,
+        TRAIT_NOT_IMPLEMENTED,
+        TRAIT_MISSING_BOUND,
+        TRAIT_MISSING_METHOD,
+        TRAIT_SUPER_NOT_IMPLEMENTED,
+        TRAIT_DUPLICATE_IMPL,
+        TRAIT_OVERLAPPING_IMPL,
+        TRAIT_ASSOC_TYPE_MISSING,
+        TRAIT_ASSOC_TYPE_MISMATCH,
+        TRAIT_METHOD_RESOLUTION_FAILED,
+        TRAIT_UNRESOLVED_CALL,
+        TRAIT_COHERENCE_VIOLATION,
+        TRAIT_AMBIGUOUS_CALL,
+        CONST_NOT_CONST_EXPR,
+        CONST_OVERFLOW,
+        CONST_DIVISION_BY_ZERO,
+        CONST_UNKNOWN_NAME,
+        CONST_INVALID_OPERATION,
+    ];
+
 }
 
 #[cfg(test)]
