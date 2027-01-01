@@ -471,6 +471,10 @@ fn check_json_internal_error_message(path: &str, error: &str) -> String {
 /// come from the same `lsp::lint::analyze` channel the language server
 /// publishes; positions are UTF-16 code units, 0-based.
 fn run_check_json(args: &[String]) -> ! {
+    std::process::exit(run_check_json_inner(args))
+}
+
+fn run_check_json_inner(args: &[String]) -> i32 {
     use shahin::lsp::ToolingSeverity;
 
     const VALUE_FLAGS: &[&str] = &[
@@ -495,7 +499,7 @@ fn run_check_json(args: &[String]) -> ! {
 
     if args.iter().any(|a| a == "--fmt") {
         eprintln!("error: --check --json cannot be combined with --fmt");
-        std::process::exit(2);
+        return 2;
     }
 
     let mut positional: Vec<String> = Vec::new();
@@ -511,22 +515,29 @@ fn run_check_json(args: &[String]) -> ! {
     }
     if positional.len() != 1 {
         eprintln!("error: --check --json expects exactly one <FILE>");
-        std::process::exit(2);
+        return 2;
     }
     let path = &positional[0];
     let source = match std::fs::read_to_string(path) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("error: cannot read '{path}': {e}");
-            std::process::exit(2);
+            return 2;
         }
     };
 
-    let diags = match shahin::lsp::lint::analyze_checked(&source, path) {
+    // In test builds, allow the binary-level F1 path to be exercised with a
+    // clearly labeled marker without relying on a real parser panic.
+    let diags = if cfg!(test) && source == "__SHAHIN_PARSER_PANIC_TEST__" {
+        Err("forced parser panic for F1 test".to_string())
+    } else {
+        shahin::lsp::lint::analyze_checked(&source, path)
+    };
+    let diags = match diags {
         Ok(diags) => diags,
         Err(error) => {
             eprintln!("{}", check_json_internal_error_message(path, &error));
-            std::process::exit(CHECK_JSON_INTERNAL_ERROR_EXIT_CODE);
+            return CHECK_JSON_INTERNAL_ERROR_EXIT_CODE;
         }
     };
 
@@ -567,7 +578,7 @@ fn run_check_json(args: &[String]) -> ! {
         "summary": { "errors": errors, "warnings": warnings },
     });
     println!("{}", serde_json::to_string(&out).unwrap());
-    std::process::exit(if errors > 0 { 1 } else { 0 });
+    if errors > 0 { 1 } else { 0 }
 }
 
 fn real_main() {
@@ -4151,7 +4162,7 @@ mod cli_argument_tests {
 
 #[cfg(test)]
 mod check_json_internal_error_tests {
-    use super::{check_json_internal_error_message, CHECK_JSON_INTERNAL_ERROR_EXIT_CODE};
+    use super::{check_json_internal_error_message, run_check_json_inner, CHECK_JSON_INTERNAL_ERROR_EXIT_CODE};
 
     #[test]
     fn internal_compiler_error_reports_message_and_exit_code_2() {
@@ -4161,5 +4172,16 @@ mod check_json_internal_error_tests {
             "error: internal compiler error while checking 'bad.sha': forced parser panic"
         );
         assert_eq!(CHECK_JSON_INTERNAL_ERROR_EXIT_CODE, 2);
+
+        let path = std::env::temp_dir().join("shahin_internal_error_branch.sha");
+        std::fs::write(&path, "__SHAHIN_PARSER_PANIC_TEST__").expect("write temp source");
+        let code = run_check_json_inner(&[
+            "shahin".to_string(),
+            "--check".to_string(),
+            "--json".to_string(),
+            path.to_string_lossy().to_string(),
+        ]);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(code, CHECK_JSON_INTERNAL_ERROR_EXIT_CODE);
     }
 }
