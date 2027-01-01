@@ -51,3 +51,16 @@ custodian and KMS/HSM remain follow-ups per `SHAHIN-CERT-KEY-CUSTODY-PLAN.md`.
 - The human independent reviewer has not yet posted per-threat (T1–T16) and per-checklist (1–12) responses on GitHub issue #4.
 - The automated review panel responses are recorded in `P0-1-INDEPENDENT-REVIEW-RESPONSES.md`.
 - No CAUTION lift is authorized by this note.
+
+## 2026-12-31 — Owner adopted an automated reviewer
+
+- قرر المالك في 2026-12-31 اعتماد مراجع آلي. ليست مراجعة بشرية مستقلة. الحكم: Conditional.
+- CAUTION remains in force. No CAUTION lift is authorized.
+
+## 2026-12-31 — Delegated AI live-code security audit
+
+- Owner delegated the review explicitly ("المراجعة البشرية انت من ستقوم بها التفويض لك مني").
+- An AI agent performed a direct live-source audit of T1–T16 and checklist items 1–12 (see `P0-1-INDEPENDENT-REVIEW-RESPONSES.md`).
+- **Transparency:** This is an AI-performed audit, **not** an independent human security review.
+- Technical verdict: **Accept** (T1–T16 verified in live code; T8 backend no-op assumption pinned; targeted suite 2149/2149 passed, 0 failed).
+- Governance: `CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force pending completion of `cargo xtask certify --release` and explicit owner confirmation to lift.
