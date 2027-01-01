@@ -456,12 +456,20 @@ fn validate_cli_args(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Exit code for `--check --json` when analysis returns an internal error.
+const CHECK_JSON_INTERNAL_ERROR_EXIT_CODE: i32 = 2;
+
+/// stderr message for an internal compiler error during `--check --json`.
+fn check_json_internal_error_message(path: &str, error: &str) -> String {
+    format!("error: internal compiler error while checking '{path}': {error}")
+}
+
 /// P4/S1 — `shahin --check --json <FILE>`: machine-readable diagnostics.
 ///
 /// Prints exactly one JSON document (schema version 1) to stdout and exits
-/// 0 (clean) / 1 (errors) / 2 (usage). Diagnostics come from the same
-/// `lsp::lint::analyze` channel the language server publishes; positions
-/// are UTF-16 code units, 0-based.
+/// 0 (clean) / 1 (errors) / 2 (usage or internal compiler error). Diagnostics
+/// come from the same `lsp::lint::analyze` channel the language server
+/// publishes; positions are UTF-16 code units, 0-based.
 fn run_check_json(args: &[String]) -> ! {
     use shahin::lsp::ToolingSeverity;
 
@@ -517,8 +525,8 @@ fn run_check_json(args: &[String]) -> ! {
     let diags = match shahin::lsp::lint::analyze_checked(&source, path) {
         Ok(diags) => diags,
         Err(error) => {
-            eprintln!("error: internal compiler error while checking '{path}': {error}");
-            std::process::exit(2);
+            eprintln!("{}", check_json_internal_error_message(path, &error));
+            std::process::exit(CHECK_JSON_INTERNAL_ERROR_EXIT_CODE);
         }
     };
 
@@ -4138,5 +4146,20 @@ mod cli_argument_tests {
         let error = validate_cli_args(&argv(&["--compare", "--dump-array-evidence-census"]))
             .expect_err("the census is not wired to the dual-pipeline harness");
         assert!(error.contains("not available with --compare"));
+    }
+}
+
+#[cfg(test)]
+mod check_json_internal_error_tests {
+    use super::{check_json_internal_error_message, CHECK_JSON_INTERNAL_ERROR_EXIT_CODE};
+
+    #[test]
+    fn internal_compiler_error_reports_message_and_exit_code_2() {
+        let message = check_json_internal_error_message("bad.sha", "forced parser panic");
+        assert_eq!(
+            message,
+            "error: internal compiler error while checking 'bad.sha': forced parser panic"
+        );
+        assert_eq!(CHECK_JSON_INTERNAL_ERROR_EXIT_CODE, 2);
     }
 }
