@@ -64,3 +64,13 @@ custodian and KMS/HSM remain follow-ups per `SHAHIN-CERT-KEY-CUSTODY-PLAN.md`.
 - **Transparency:** This is an AI-performed audit, **not** an independent human security review.
 - Technical verdict: **Accept** (T1–T16 verified in live code; T8 backend no-op assumption pinned; targeted suite 2149/2149 passed, 0 failed).
 - Governance: `CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force pending completion of `cargo xtask certify --release` and explicit owner confirmation to lift.
+
+## 2027-01-01 — `cargo xtask certify --release` run
+
+- Command: `cargo xtask certify --release` (run from `wtd/` on the DEV machine, Windows).
+- Result: **exit 0 — PASS**, Certification Level **6 — Production Grade**.
+- Scores: Trust 100.00/100, Security 100.00/100, Stability 100.00/100, Reliability 100.00/100.
+- All 20 checks passed: build, unit tests, ownership/security master gate, golden, invariant audit, pipeline validator, runtime ABI, determinism, security, memory model, full cargo test suite (unit + integration + doc), stress tests, UTF-8 diagnostics, LLVM validation, runtime verification, self-host, bootstrap, reproducible build, specification.
+- Certificate: `certs/CERTIFICATE.json` (mode `release`, platform `windows-x86_64`, LLVM `18.1.0`, compiler `0.1.0`, git commit `b248ccff`, `git_dirty: true` because the working tree had uncommitted changes at run time). History entry: `certs/history/2027-01-01.json`. The `certs/` files are generated and not tracked by git.
+- **Signing note:** `SHAHIN_CERT_KEY` was not set in the shell that ran the certification. The certificate is recorded as unsigned (`hmac_sha256:unsigned mode=release`). This run is not a production-signed certificate. A signed certificate needs a re-run with `SHAHIN_CERT_KEY` set.
+- **CAUTION remains in force.** This entry records the certification result only. It does not lift `CAUTION`. The lift still needs the explicit confirmation of the project owner.
