@@ -45,6 +45,31 @@ pub fn analyze(source: &str, uri: &str) -> Vec<ToolingDiagnostic> {
     })
 }
 
+/// Fallible variant of [`analyze`] used by CLI channels that must report an
+/// internal compiler error instead of swallowing a panic.
+pub fn analyze_checked(source: &str, uri: &str) -> Result<Vec<ToolingDiagnostic>, String> {
+    let source_owned = source.to_owned();
+    let uri_owned = uri.to_owned();
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        #[cfg(test)]
+        if source_owned == "__SHAHIN_PARSER_PANIC_TEST__" {
+            panic!("forced parser panic for F1 test");
+        }
+        crate::with_compiler_stack(move || analyze_inner(&source_owned, &uri_owned))
+    }))
+    .map_err(panic_payload_to_string)
+}
+
+fn panic_payload_to_string(payload: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(msg) = payload.downcast_ref::<&'static str>() {
+        (*msg).to_string()
+    } else if let Some(msg) = payload.downcast_ref::<String>() {
+        msg.clone()
+    } else {
+        "internal compiler panic".to_string()
+    }
+}
+
 /// Resolver that turns arena byte spans into 1-based line/byte-column tuples.
 struct ManagerResolver<'a> {
     sm: &'a SourceManager,
@@ -399,6 +424,18 @@ mod tests {
         assert_eq!(
             d.range.end_character, 21,
             "the span must cover `5 + \"مرحبا\"`"
+        );
+    }
+
+    /// F1: a parser panic surfaces as `Err` from `analyze_checked` instead of
+    /// being swallowed. Uses a clearly labeled test-only marker.
+    #[test]
+    fn analyze_checked_surfaces_panic() {
+        let err = analyze_checked("__SHAHIN_PARSER_PANIC_TEST__", "test.sha")
+            .expect_err("expected Err for forced parser panic");
+        assert!(
+            err.contains("forced parser panic"),
+            "expected panic message in error, got: {err}"
         );
     }
 }

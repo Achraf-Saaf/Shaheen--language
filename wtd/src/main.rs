@@ -514,7 +514,13 @@ fn run_check_json(args: &[String]) -> ! {
         }
     };
 
-    let diags = shahin::lsp::lint::analyze(&source, path);
+    let diags = match shahin::lsp::lint::analyze_checked(&source, path) {
+        Ok(diags) => diags,
+        Err(error) => {
+            eprintln!("error: internal compiler error while checking '{path}': {error}");
+            std::process::exit(2);
+        }
+    };
 
     let mut errors = 0usize;
     let mut warnings = 0usize;
