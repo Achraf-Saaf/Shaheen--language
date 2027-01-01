@@ -18,11 +18,11 @@ crate-type = ["staticlib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "=2.11.3", features = ["wry"] }
-tauri-plugin-opener = "=2.5.4"
+tauri = { version = "2", features = ["wry"] }
+tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tauri-plugin-dialog = "=2.7.3"
+tauri-plugin-dialog = "2"
 
 
 # Keep this crate out of the repository-root workspace (the root
