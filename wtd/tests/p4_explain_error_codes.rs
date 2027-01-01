@@ -4,11 +4,31 @@
 //! without a markdown file) and that `--list-errors` advertises them, even when
 //! the compiler is invoked from a directory that does not contain docs/errors.
 
+use std::path::Path;
 use std::process::Command;
 use tempfile::tempdir;
 
 fn shahin() -> Command {
     Command::new(env!("CARGO_BIN_EXE_shahin"))
+}
+
+fn listed_error_codes() -> Vec<String> {
+    let dir = tempdir().expect("tempdir");
+    let out = shahin()
+        .arg("--list-errors")
+        .current_dir(dir.path())
+        .output()
+        .expect("spawn shahin");
+    assert_eq!(out.status.code(), Some(0), "{:?}", out);
+    let text = String::from_utf8_lossy(&out.stdout);
+    let codes: Vec<String> = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("  - "))
+        .map(|code| code.trim().to_string())
+        .filter(|code| !code.is_empty())
+        .collect();
+    assert!(!codes.is_empty(), "--list-errors listed no codes:\n{text}");
+    codes
 }
 
 #[test]
@@ -110,6 +130,61 @@ fn explain_fallback_code_works_outside_repo() {
     assert!(text.contains("E10001"), "{text}");
     assert!(text.contains("▶ Description"), "{text}");
     assert!(text.contains("▶ Fix"), "{text}");
+}
+
+#[test]
+fn every_listed_code_can_be_explained() {
+    let dir = tempdir().expect("tempdir");
+    for code in listed_error_codes() {
+        let out = shahin()
+            .args(["--explain", &code])
+            .current_dir(dir.path())
+            .output()
+            .expect("spawn shahin");
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "--list-errors lists {code}, but --explain {code} failed: {:?}",
+            out
+        );
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            text.contains(&code),
+            "--explain {code} output does not name the code:\n{text}"
+        );
+    }
+}
+
+#[test]
+fn every_explained_code_is_listed() {
+    let listed = listed_error_codes();
+
+    for code in shahin::diagnostic::error_codes::ALL {
+        let code = code.as_str();
+        assert!(
+            listed.iter().any(|c| c.as_str() == code),
+            "registered code {code} is explainable but missing from --list-errors"
+        );
+    }
+
+    let docs_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/errors");
+    for entry in std::fs::read_dir(&docs_dir).expect("read docs/errors") {
+        let path = entry.expect("read docs/errors entry").path();
+        if path.extension().map_or(false, |ext| ext == "md") {
+            let stem = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .expect("doc file name");
+            if stem.eq_ignore_ascii_case("README") {
+                continue;
+            }
+            let code = stem.to_uppercase();
+            assert!(
+                listed.iter().any(|c| c == &code),
+                "doc docs/errors/{stem}.md is explainable but {code} is missing from --list-errors"
+            );
+        }
+    }
 }
 
 #[test]
