@@ -74,3 +74,13 @@ custodian and KMS/HSM remain follow-ups per `SHAHIN-CERT-KEY-CUSTODY-PLAN.md`.
 - Certificate: `certs/CERTIFICATE.json` (mode `release`, platform `windows-x86_64`, LLVM `18.1.0`, compiler `0.1.0`, git commit `b248ccff`, `git_dirty: true` because the working tree had uncommitted changes at run time). History entry: `certs/history/2027-01-01.json`. The `certs/` files are generated and not tracked by git.
 - **Signing note:** `SHAHIN_CERT_KEY` was not set in the shell that ran the certification. The certificate is recorded as unsigned (`hmac_sha256:unsigned mode=release`). This run is not a production-signed certificate. A signed certificate needs a re-run with `SHAHIN_CERT_KEY` set.
 - **CAUTION remains in force.** This entry records the certification result only. It does not lift `CAUTION`. The lift still needs the explicit confirmation of the project owner.
+
+## 2027-01-01 — Signed `cargo xtask certify --release` run (development key)
+
+- Command: `SHAHIN_CERT_KEY=<dev key> cargo xtask certify --release`, run from `wtd/` on the DEV machine (Windows), on a clean working tree.
+- Result: **exit 0 — PASS**, Certification Level **6 — Production Grade**.
+- All 19 checks passed (same set as the 2027-01-01 run above, including the full cargo test suite, stress, LLVM, runtime, self-host, bootstrap, reproducible build, and specification).
+- Certificate: `certs/CERTIFICATE.json` (mode `release`, platform `windows-x86_64`, LLVM `18.1.0`, compiler `0.1.0`, git commit `392bbfb6`, `git_dirty: false`). History entry: `certs/history/2027-01-01.json` (overwritten by this run). The `certs/` files are generated and not tracked by git.
+- Signature: `hmac_sha256:a803be6461a6de32cdbeffc7749cda6b78e39a71fb67c707fcf26aa9713dd73f mode=release` (written to `certs/CERTIFICATE.sig`).
+- **Signing-key note (important):** the key used for this run is a **development key** generated locally and stored in `.temp/dev-cert-key` (gitignored). Its SHA-256 fingerprint is `383abe28d13c178a8c15e4034849110f7ccec6972400739c6cc348ff38fd6165`. This is **not** the production key. The production key fingerprint recorded in `SHAHIN-CERT-KEY-CUSTODY-PLAN.md` §2 is `6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826` and lives only in the GitHub Actions secret `SHAHIN_CERT_KEY`, which I cannot read from this machine. The run proves the signing mechanism works with a real HMAC secret, but it does **not** certify a production release.
+- **CAUTION remains in force.** This entry records the signed run for the mechanism only. It does not lift `CAUTION`. The lift still needs the explicit confirmation of the project owner, and a production-signed certificate needs a run with the production key from the secret store.
