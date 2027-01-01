@@ -3,100 +3,77 @@
 // Reads and displays error explanations from docs/errors/
 // ═══════════════════════════════════════════════════════════════════════
 
-use std::fs;
-use std::path::Path;
+use crate::diagnostic::error_codes;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Error Explainer
 // ═══════════════════════════════════════════════════════════════════════
 
-pub struct ErrorExplainer {
-    docs_path: String,
+const EMBEDDED_DOCS: &[(&str, &str)] = &[
+    ("E20001", include_str!("../docs/errors/E20001.md")),
+    ("E20002", include_str!("../docs/errors/E20002.md")),
+    ("E20003", include_str!("../docs/errors/E20003.md")),
+    ("E20013", include_str!("../docs/errors/E20013.md")),
+    ("E20014", include_str!("../docs/errors/E20014.md")),
+    ("E20015", include_str!("../docs/errors/E20015.md")),
+    ("E20016", include_str!("../docs/errors/E20016.md")),
+    ("E20017", include_str!("../docs/errors/E20017.md")),
+    ("E30001", include_str!("../docs/errors/E30001.md")),
+    ("E30002", include_str!("../docs/errors/E30002.md")),
+    ("E30003", include_str!("../docs/errors/E30003.md")),
+    ("E40001", include_str!("../docs/errors/E40001.md")),
+    ("E40002", include_str!("../docs/errors/E40002.md")),
+];
+
+fn embedded_doc(code: &str) -> Option<&'static str> {
+    let code = code.to_uppercase();
+    EMBEDDED_DOCS.iter().find(|(c, _)| *c == code).map(|(_, content)| *content)
 }
+
+fn generated_explanation(code: &str) -> String {
+    format!(
+        "# {code}: شرح مولّد\n\n## Error ID\n{code}\n\n## Stage\nالمترجم\n\n## Severity\nError\n\n## Source\nمترجم شاهين\n\n## Description\nهذا شرح مولّد لرمز التشخيص المسجّل {code}.\nلا تتوفر وثيقة مفصّلة بعد.\n\n## Fix\n- راجع تشخيص المترجم وموقع المصدر المُبلغ عنه.\n- صحّح مشكلة الكود الأساسية التي يشير إليها {code}.\n\n## الاسم الثابت\n{code}\n"
+    )
+}
+
+pub struct ErrorExplainer;
 
 impl ErrorExplainer {
     pub fn new() -> Self {
-        Self {
-            docs_path: "docs/errors".to_string(),
-        }
+        Self
     }
 
-    pub fn with_docs_path(path: impl Into<String>) -> Self {
-        Self {
-            docs_path: path.into(),
-        }
-    }
-
-    /// Explain an error code by reading its markdown file
+    /// Explain an error code using embedded docs first.
     pub fn explain(&self, error_code: &str) -> Result<String, ExplainError> {
-        let filename = format!("{}.md", error_code.to_uppercase());
-        let filepath = Path::new(&self.docs_path).join(&filename);
-
-        if !filepath.exists() {
-            return Err(ExplainError::FileNotFound(error_code.to_string()));
+        let code = error_code.to_uppercase();
+        if let Some(content) = embedded_doc(&code) {
+            return Ok(content.to_string());
         }
 
-        let content = fs::read_to_string(&filepath)
-            .map_err(|e| ExplainError::ReadError(filepath.to_string_lossy().to_string(), e))?;
+        // Generated fallback for registered codes without a detailed document.
+        if error_codes::ALL.iter().any(|c| c.as_str() == code) {
+            return Ok(generated_explanation(&code));
+        }
 
-        Ok(content)
-    }
-
-    /// Check if an error code has an explanation
-    pub fn has_explanation(&self, error_code: &str) -> bool {
-        let filename = format!("{}.md", error_code.to_uppercase());
-        let filepath = Path::new(&self.docs_path).join(&filename);
-        filepath.exists()
+        Err(ExplainError::FileNotFound(error_code.to_string()))
     }
 
     /// List all available error codes with explanations
     pub fn list_available(&self) -> Result<Vec<String>, ExplainError> {
-        let docs_path = Path::new(&self.docs_path);
-
-        if !docs_path.exists() {
-            return Err(ExplainError::DocsPathNotFound(self.docs_path.clone()));
-        }
-
-        let mut error_codes = Vec::new();
-
-        let entries = fs::read_dir(docs_path)
-            .map_err(|e| ExplainError::ReadError(docs_path.to_string_lossy().to_string(), e))?;
-
-        for entry in entries {
-            let entry = entry
-                .map_err(|e| ExplainError::ReadError(docs_path.to_string_lossy().to_string(), e))?;
-            let path = entry.path();
-
-            if path.extension().map_or(false, |ext| ext == "md") {
-                if let Some(stem) = path.file_stem() {
-                    if let Some(code) = stem.to_str() {
-                        if code != "README" {
-                            error_codes.push(code.to_uppercase());
-                        }
-                    }
-                }
+        let mut codes: Vec<String> = EMBEDDED_DOCS.iter().map(|(c, _)| c.to_string()).collect();
+        for code in error_codes::ALL {
+            let s = code.as_str().to_string();
+            if !codes.contains(&s) {
+                codes.push(s);
             }
         }
 
-        error_codes.sort();
-        Ok(error_codes)
-    }
-
-    /// Get a summary of an error (first paragraph)
-    pub fn explain_summary(&self, error_code: &str) -> Result<String, ExplainError> {
-        let full = self.explain(error_code)?;
-
-        // Extract first paragraph after the title
-        let lines: Vec<&str> = full.lines().collect();
-        for (i, line) in lines.iter().enumerate() {
-            if line.starts_with("## الوصف") {
-                if let Some(next) = lines.get(i + 1) {
-                    return Ok(next.trim().to_string());
-                }
-            }
+        if codes.is_empty() {
+            return Err(ExplainError::FileNotFound("no documented codes".to_string()));
         }
 
-        Ok("No summary available".to_string())
+        codes.sort();
+        Ok(codes)
     }
 
     /// Format explanation for terminal display
@@ -164,8 +141,6 @@ impl Default for ErrorExplainer {
 #[derive(Debug)]
 pub enum ExplainError {
     FileNotFound(String),
-    DocsPathNotFound(String),
-    ReadError(String, std::io::Error),
     InvalidErrorCode(String),
 }
 
@@ -175,12 +150,6 @@ impl std::fmt::Display for ExplainError {
             ExplainError::FileNotFound(code) => {
                 write!(f, "Error explanation not found for code: {}", code)
             }
-            ExplainError::DocsPathNotFound(path) => {
-                write!(f, "Error documentation path not found: {}", path)
-            }
-            ExplainError::ReadError(path, e) => {
-                write!(f, "Failed to read error documentation from {}: {}", path, e)
-            }
             ExplainError::InvalidErrorCode(code) => {
                 write!(f, "Invalid error code format: {}", code)
             }
@@ -188,14 +157,7 @@ impl std::fmt::Display for ExplainError {
     }
 }
 
-impl std::error::Error for ExplainError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            ExplainError::ReadError(_, e) => Some(e),
-            _ => None,
-        }
-    }
-}
+impl std::error::Error for ExplainError {}
 
 // ═══════════════════════════════════════════════════════════════════════
 // Explain by Compiler Stage
@@ -281,14 +243,7 @@ mod tests {
 
     #[test]
     fn test_explainer_new() {
-        let explainer = ErrorExplainer::new();
-        assert_eq!(explainer.docs_path, "docs/errors");
-    }
-
-    #[test]
-    fn test_explainer_with_path() {
-        let explainer = ErrorExplainer::with_docs_path("custom/path");
-        assert_eq!(explainer.docs_path, "custom/path");
+        let _explainer = ErrorExplainer::new();
     }
 
     #[test]
