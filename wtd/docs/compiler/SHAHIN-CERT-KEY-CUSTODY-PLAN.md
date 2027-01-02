@@ -68,7 +68,9 @@ No key material is committed to the repository.
   workflow run 53285384294 printed its SHA-256 fingerprint without printing the
   key:
   `144b4560188b14b8c749f7a2290f3a7d5983f4ffa61e121621f73d1180b55e5f`.
-  This is the current production-key fingerprint. The run passed
+  This is the current production-key fingerprint.
+  CI expected fingerprint: `144b4560188b14b8c749f7a2290f3a7d5983f4ffa61e121621f73d1180b55e5f`.
+  The run passed
   (`Overall: PASS`, `Level 6 — Production Grade`). The previous fingerprint
   `6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826` is
   retired as of this rotation.
@@ -236,6 +238,8 @@ Until items 1–6 are met, the signature is evidence of the mechanism only.
 9. Keep the old key available for 30 days, then delete it.
 10. Update `SHAHIN-CERT-KEY-ROTATION-DUE.txt` with the new due date (90 days
     after rotation).
+11. Update the `CI expected fingerprint:` marker in this plan so the workflow
+    check stays in sync.
 
 ## 9. What this plan does not do
 

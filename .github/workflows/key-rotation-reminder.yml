@@ -55,5 +55,6 @@ Use the checklist in \`docs/compiler/SHAHIN-CERT-KEY-CUSTODY-PLAN.md\` section 1
 8. Commit and push the doc changes.
 9. Keep the old key available for 30 days, then delete it.
 10. Update \`docs/compiler/SHAHIN-CERT-KEY-ROTATION-DUE.txt\` with the new due date (90 days after rotation).
+11. Update the \`CI expected fingerprint:\` marker in \`SHAHIN-CERT-KEY-CUSTODY-PLAN.md\`.
 
 CAUTION remains in force. This reminder does not lift CAUTION."
