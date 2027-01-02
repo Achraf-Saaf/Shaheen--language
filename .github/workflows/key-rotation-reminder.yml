@@ -18,8 +18,10 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Calculate days until rotation due date
-        id: calc
+      - name: Calculate days and check for an existing reminder issue
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           due=$(tr -d '[:space:]' < docs/compiler/SHAHIN-CERT-KEY-ROTATION-DUE.txt)
           echo "due=$due" >> "$GITHUB_OUTPUT"
@@ -27,21 +29,15 @@ jobs:
           now_epoch=$(date -u +%s)
           days=$(( (due_epoch - now_epoch) / 86400 ))
           echo "days=$days" >> "$GITHUB_OUTPUT"
-
-      - name: Check for an existing open reminder issue
-        id: existing
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          count=$(gh issue list --state open --search "Production signing-key rotation due ${{ steps.calc.outputs.due }}" --json number --jq 'length')
+          count=$(gh issue list --state open --search "Production signing-key rotation due $due" --json number --jq 'length')
           echo "count=$count" >> "$GITHUB_OUTPUT"
 
       - name: Open a tracking issue before the due date
-        if: ${{ steps.calc.outputs.days <= 7 && steps.calc.outputs.days >= 0 && steps.existing.outputs.count == '0' }}
+        if: ${{ steps.check.outputs.days <= 7 && steps.check.outputs.days >= 0 && steps.check.outputs.count == '0' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          due="${{ steps.calc.outputs.due }}"
+          due="${{ steps.check.outputs.due }}"
           body_file="$(mktemp)"
           {
             echo "Production signing-key rotation is due on ${due}."
