@@ -11,9 +11,6 @@ permissions:
 jobs:
   remind:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: wtd
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -23,7 +20,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          due=$(tr -d '[:space:]' < docs/compiler/SHAHIN-CERT-KEY-ROTATION-DUE.txt)
+          due=$(tr -d '[:space:]' < wtd/docs/compiler/SHAHIN-CERT-KEY-ROTATION-DUE.txt)
           echo "due=$due" >> "$GITHUB_OUTPUT"
           due_epoch=$(date -d "$due" +%s)
           now_epoch=$(date -u +%s)
@@ -42,7 +39,7 @@ jobs:
           {
             echo "Production signing-key rotation is due on ${due}."
             echo
-            echo "Use the checklist in docs/compiler/SHAHIN-CERT-KEY-CUSTODY-PLAN.md section 10:"
+            echo "Use the checklist in wtd/docs/compiler/SHAHIN-CERT-KEY-CUSTODY-PLAN.md section 10:"
             echo
             echo "1. Generate a new key in the secret manager."
             echo "2. Store the old key in a separate secret (SHAHIN_CERT_KEY_PREVIOUS) for 30 days."
