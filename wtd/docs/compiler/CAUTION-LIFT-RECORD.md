@@ -123,6 +123,8 @@ custodian and KMS/HSM remain follow-ups per `SHAHIN-CERT-KEY-CUSTODY-PLAN.md`.
 - The project owner confirmed in chat on 2027-01-02: "I confirm that CAUTION can be lifted".
 - Status changed to `CAUTION LIFTED`. This lift is based on the four gate conditions above and the repository-secret-signed release certification recorded in this file (GitHub Actions run 53229481318, commit `2aba9eb31e2a03694f4add1ece8cd8751d77e6f7`, signature `hmac_sha256:31f037e345f1705c141f4bc7e9964da5ef606650adcc20fdb3d9cf6d2d430f2d mode=release`, `git_dirty: false`). The production-key fingerprint is still unconfirmed.
 - Open custody follow-ups remain as recorded in `SHAHIN-CERT-KEY-CUSTODY-PLAN.md`: separate/backup custodian and KMS/HSM migration.
+- What the lift covers: the four gate conditions in section 5, the repository-secret-signed release certification, and the owner approval sentence.
+- What the lift does not cover: item 12 of `P0-1-INDEPENDENT-REVIEW-PACKET.md` remains Open pending a human independent reviewer. AI-assisted review does not count. The lift does not authorize any further CAUTION lift or a claim that human review is complete.
 
 ## 2027-01-02 — `production-certify.yml` local check
 
