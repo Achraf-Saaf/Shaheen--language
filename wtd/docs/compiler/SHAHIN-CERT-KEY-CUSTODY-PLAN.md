@@ -265,6 +265,12 @@ Until items 1–6 are met, the signature is evidence of the mechanism only.
 12. Update the `CI expected fingerprint:` marker in this plan so the workflow
     check stays in sync.
 
+### Copying the current key before rotation
+
+Before overwriting `SHAHIN_CERT_KEY`, create `SHAHIN_CERT_KEY_PREVIOUS` with
+the current key value. Use the GitHub repository settings UI or a trusted
+secret manager. Do not print the key value in a terminal or commit it.
+
 ## 9. What this plan does not do
 
 - It does not generate or store the production key. The custodian generates
