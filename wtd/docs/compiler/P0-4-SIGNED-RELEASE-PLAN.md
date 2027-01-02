@@ -293,7 +293,10 @@ independent repeat of the B28 chain on the same sources).
   It printed only the hash; the key bytes were not printed.
 - Expected production fingerprint:
   `6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826`.
-  **Match: yes.** The production-key fingerprint is now confirmed.
+  **Match: yes** for the run that printed it. Fingerprint `6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826`
+  is **retired** by the 2027-01-02 key rotation. The current production-key
+  fingerprint is `144b4560188b14b8c749f7a2290f3a7d5983f4ffa61e121621f73d1180b55e5f`
+  (run 53285384294).
 
 - Earlier repository-secret run 53266706890 (commit
   `cd1532c6b7b5ebfca6d143ce3deb8ae82bbae03b`) also passed with signature
