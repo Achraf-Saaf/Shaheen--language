@@ -39,22 +39,27 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           due="${{ steps.calc.outputs.due }}"
+          body_file="$(mktemp)"
+          {
+            echo "Production signing-key rotation is due on ${due}."
+            echo
+            echo "Use the checklist in docs/compiler/SHAHIN-CERT-KEY-CUSTODY-PLAN.md section 10:"
+            echo
+            echo "1. Generate a new key in the secret manager."
+            echo "2. Store the old key in a separate secret (SHAHIN_CERT_KEY_PREVIOUS) for 30 days."
+            echo "3. Set SHAHIN_CERT_KEY to the new key without overwriting the old key until the new run passes."
+            echo "4. Run .github/workflows/production-certify.yml on main."
+            echo "5. Copy the printed SHAHIN_CERT_KEY SHA-256 fingerprint from the workflow log."
+            echo "6. Confirm the run passes with Overall: PASS, Level 6, and a non-unsigned mode=release signature."
+            echo "7. Update the custody plan and mark the previous fingerprint retired."
+            echo "8. Update P0-4-SIGNED-RELEASE-PLAN.md and CAUTION-LIFT-RECORD.md."
+            echo "9. Commit and push the doc changes."
+            echo "10. Keep the old key available for 30 days, then delete it."
+            echo "11. Update SHAHIN-CERT-KEY-ROTATION-DUE.txt with the new due date."
+            echo "12. Update the CI expected fingerprint marker."
+            echo
+            echo "CAUTION remains in force. This reminder does not lift CAUTION."
+          } > "$body_file"
           gh issue create \
-            --title "Production signing-key rotation due $due" \
-            --body "Production signing-key rotation is due on $due.
-
-Use the checklist in \`docs/compiler/SHAHIN-CERT-KEY-CUSTODY-PLAN.md\` section 10:
-
-1. Generate a new key in the secret manager.
-2. Set \`SHAHIN_CERT_KEY\` to the new key without overwriting the old key until the new run passes.
-3. Run \`.github/workflows/production-certify.yml\` on \`main\`.
-4. Copy the printed \`SHAHIN_CERT_KEY SHA-256 fingerprint: <hash>\` from the workflow log.
-5. Confirm the run passes with \`Overall: PASS\`, \`Level 6 — Production Grade\`, and a non-unsigned \`mode=release\` signature.
-6. Update the custody plan: add the new fingerprint, and mark the previous fingerprint as retired with the rotation date.
-7. Update \`P0-4-SIGNED-RELEASE-PLAN.md\` and \`CAUTION-LIFT-RECORD.md\` with the run commit, signature, and fingerprint result.
-8. Commit and push the doc changes.
-9. Keep the old key available for 30 days, then delete it.
-10. Update \`docs/compiler/SHAHIN-CERT-KEY-ROTATION-DUE.txt\` with the new due date (90 days after rotation).
-11. Update the \`CI expected fingerprint:\` marker in \`SHAHIN-CERT-KEY-CUSTODY-PLAN.md\`.
-
-CAUTION remains in force. This reminder does not lift CAUTION."
+            --title "Production signing-key rotation due ${due}" \
+            --body-file "$body_file"
