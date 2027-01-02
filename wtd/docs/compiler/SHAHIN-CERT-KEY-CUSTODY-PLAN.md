@@ -45,6 +45,16 @@ No key material is committed to the repository.
 
 ## 11. Backup custodian and KMS/HSM migration
 
+### Prerequisites checklist (before migration can start)
+
+- [ ] Google Cloud project created and Cloud KMS enabled.
+- [ ] Key ring created in the chosen region.
+- [ ] Symmetric signing key created in the key ring.
+- [ ] Service account created with `cloudkms.cryptoKeyVersions.useToSign` only.
+- [ ] GitHub secret `GCP_KMS_SERVICE_ACCOUNT` set with the service account key.
+- [ ] GitHub secret or variable set with the KMS key resource name.
+- [ ] Backup custodian named (currently project owner, interim).
+
 - **Backup custodian (interim):** Project owner. This is an interim assignment
   until a separate Release Engineering Lead is named. The backup custodian can
   perform production certification when the primary custodian is unavailable.
