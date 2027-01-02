@@ -90,7 +90,7 @@ until item 12 (second reviewer) is closed.
 | 6 | Gate ordering | Done |
 | 7 | Gate read-only | Done |
 | 8 | Diagnostics reporting-only | Done (by contract) |
-| 9 | Route selection not user-controllable | Done |
+| 9 | Route selection caller-selectable; every route fails closed | Done |
 | 10 | Unregistered types ⇒ `Unavailable` | Done |
 | 11 | Unanchored handles ⇒ coverage only | Done |
 | 12 | Second reviewer | Done (F10 closed — independent review panel, overall Conditional) |
