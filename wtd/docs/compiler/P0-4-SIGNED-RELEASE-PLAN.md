@@ -269,10 +269,28 @@ independent repeat of the B28 chain on the same sources).
 - Certificate artifacts: `certs/CERTIFICATE.json` and history entry
   `certs/history/2027-01-02.json`, from the workflow artifact
   `production-certificate`; these files are not tracked by git.
-- Key fingerprint: **unconfirmed**. The secret value is not readable from this
-  machine, so the key bytes could not be hashed. The value
+- Key fingerprint: **unconfirmed** by this run. The secret value is not readable
+  from this machine, so the key bytes could not be hashed. The value
   `6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826` in §5.7 and
-  `SHAHIN-CERT-KEY-CUSTODY-PLAN.md` §2 is an earlier record; this run did not
-  confirm it.
+  `SHAHIN-CERT-KEY-CUSTODY-PLAN.md` §2 is an earlier record. Confirmed later by
+  run 53261278928 (§5.9).
 - `CAUTION` was lifted on 2027-01-02 per project owner confirmation (see
   `CAUTION-LIFT-RECORD.md`).
+
+### 5.9 Production fingerprint confirmation run (2027-01-02) — PASS
+
+- Workflow: `.github/workflows/production-certify.yml` (manual `workflow_dispatch`
+  only). Run 53261278928 on `windows-latest`, ref `main`; URL:
+  https://github.com/Achraf-Saaf/Shaheen-language/actions/runs/53261278928.
+- Certified release commit:
+  `cd1532c6b7b5ebfca6d143ce3deb8ae82bbae03b`; `git_dirty: false`.
+- Exit code: **0**. `Overall: PASS`, `Level 6 — Production Grade`; all 19 checks
+  passed; mode `release`, platform `windows-x86_64`.
+- Signature (`certs/CERTIFICATE.sig`):
+  `hmac_sha256:35ca5e4092ab73a5f134bcf2b0933986c163a62fbba995e124248ec8377358b6 mode=release`.
+- Fingerprint step printed:
+  `SHAHIN_CERT_KEY SHA-256 fingerprint: 6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826`.
+  It printed only the hash; the key bytes were not printed.
+- Expected production fingerprint:
+  `6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826`.
+  **Match: yes.** The production-key fingerprint is now confirmed.

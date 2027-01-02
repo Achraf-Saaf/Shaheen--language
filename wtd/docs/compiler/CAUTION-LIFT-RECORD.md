@@ -134,3 +134,13 @@ custodian and KMS/HSM remain follow-ups per `SHAHIN-CERT-KEY-CUSTODY-PLAN.md`.
   - Non-empty secret, stub wrote `hmac_sha256:abc123 mode=release`: exit 0.
   - Non-empty secret, stub wrote an unexpected signature format: exit 1, message `Unexpected certificate signature format.`.
 - Scope note: this check covers YAML syntax and the fail-closed script logic only. It did not run `cargo xtask certify --release` and did not use the production secret.
+
+## 2027-01-02 — Production fingerprint confirmation run (GitHub Actions)
+
+- Workflow: `.github/workflows/production-certify.yml` (manual `workflow_dispatch` only). Run 53261278928 on `windows-latest`, ref `main`, commit `cd1532c6b7b5ebfca6d143ce3deb8ae82bbae03b`; URL: https://github.com/Achraf-Saaf/Shaheen-language/actions/runs/53261278928.
+- Result: **exit 0 — PASS**, Certification Level **6 — Production Grade**.
+- All 19 checks passed; certificate mode `release`, platform `windows-x86_64`, `git_dirty: false`.
+- Signature (`certs/CERTIFICATE.sig`): `hmac_sha256:35ca5e4092ab73a5f134bcf2b0933986c163a62fbba995e124248ec8377358b6 mode=release`.
+- Fingerprint step output: `SHAHIN_CERT_KEY SHA-256 fingerprint: 6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826`. The step prints only the SHA-256 hash; the key bytes were not printed.
+- Expected production fingerprint (from `SHAHIN-CERT-KEY-CUSTODY-PLAN.md` §2): `6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826`. **Match: yes.**
+- This confirms the production-key fingerprint for the repository secret `SHAHIN_CERT_KEY` used by the GitHub Actions certification runs.
