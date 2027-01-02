@@ -28,6 +28,18 @@ jobs:
         with:
           working-directory: wtd
 
+      - name: Print SHA-256 fingerprint of production signing key
+        env:
+          SHAHIN_CERT_KEY: ${{ secrets.SHAHIN_CERT_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SHAHIN_CERT_KEY:-}" ]; then
+            echo "SHAHIN_CERT_KEY secret is empty; cannot compute fingerprint." >&2
+            exit 1
+          fi
+          fingerprint="$(printf '%s' "$SHAHIN_CERT_KEY" | sha256sum | awk '{print $1}')"
+          echo "SHAHIN_CERT_KEY SHA-256 fingerprint: $fingerprint"
+
       - name: Run production-signed release certification
         env:
           SHAHIN_CERT_KEY: ${{ secrets.SHAHIN_CERT_KEY }}
