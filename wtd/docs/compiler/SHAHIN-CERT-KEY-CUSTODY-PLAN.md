@@ -50,6 +50,8 @@ No key material is committed to the repository.
   perform production certification when the primary custodian is unavailable.
 - **Selected KMS/HSM provider:** Google Cloud KMS. Provider configuration is
   not complete yet.
+- **Backup custodian (current):** project owner (interim).
+- **KMS key resource name:** not configured.
 - **Concrete migration (Google Cloud KMS):**
   1. Create a Google Cloud project and enable Cloud KMS.
   2. Create a key ring and a symmetric encryption key for signing.
