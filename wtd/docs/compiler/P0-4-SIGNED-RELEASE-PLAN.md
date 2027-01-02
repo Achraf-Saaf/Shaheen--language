@@ -251,3 +251,28 @@ independent repeat of the B28 chain on the same sources).
   `wtd/shahin.toml` with content hash identical to `HEAD`.
 - `CAUTION` remains in force. Separate custodian/backup custodian and KMS/HSM
   upgrade remain follow-ups; custody is single-person (interim custodian).
+
+### 5.8 GitHub Actions repository-secret-signed release (2027-01-02) — PASS
+
+- Workflow: `.github/workflows/production-certify.yml` (manual `workflow_dispatch`
+  only). Run 53229481318 on `windows-latest`, ref `main`; URL:
+  https://github.com/Achraf-Saaf/Shaheen-language/actions/runs/53229481318.
+- Signing: the workflow passed the GitHub Actions repository secret
+  `SHAHIN_CERT_KEY` to `cargo xtask certify --release` and failed on an empty
+  secret or an unsigned certificate. The key bytes were not read or printed.
+- Exit code: **0**. `Overall: PASS`, `Level 6 — Production Grade`.
+- All 19 checks passed; full cargo test suite: 5228 tests.
+- Certified release commit:
+  `2aba9eb31e2a03694f4add1ece8cd8751d77e6f7`; `git_dirty: false`.
+- Signature (`certs/CERTIFICATE.sig`):
+  `hmac_sha256:31f037e345f1705c141f4bc7e9964da5ef606650adcc20fdb3d9cf6d2d430f2d mode=release`.
+- Certificate artifacts: `certs/CERTIFICATE.json` and history entry
+  `certs/history/2027-01-02.json`, from the workflow artifact
+  `production-certificate`; these files are not tracked by git.
+- Key fingerprint: **unconfirmed**. The secret value is not readable from this
+  machine, so the key bytes could not be hashed. The value
+  `6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826` in §5.7 and
+  `SHAHIN-CERT-KEY-CUSTODY-PLAN.md` §2 is an earlier record; this run did not
+  confirm it.
+- `CAUTION` was lifted on 2027-01-02 per project owner confirmation (see
+  `CAUTION-LIFT-RECORD.md`).

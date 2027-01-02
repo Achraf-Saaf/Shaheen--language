@@ -106,7 +106,7 @@ custodian and KMS/HSM remain follow-ups per `SHAHIN-CERT-KEY-CUSTODY-PLAN.md`.
 - **Signing-key note (important):** the key used for this run is the same **development key** as the previous signed runs (`.temp/dev-cert-key`, gitignored; SHA-256 fingerprint `383abe28d13c178a8c15e4034849110f7ccec6972400739c6cc348ff38fd6165`). This is **not** the production key. The production key fingerprint recorded in `SHAHIN-CERT-KEY-CUSTODY-PLAN.md` §2 is `6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826` and lives only in the GitHub Actions secret `SHAHIN_CERT_KEY`. The run proves the signing mechanism works with a real HMAC secret, but it does **not** certify a production release.
 - **CAUTION remains in force.** This entry records the signed run for the mechanism only. It does not lift `CAUTION`. The lift still needs the explicit confirmation of the project owner, and a production-signed certificate needs a run with the production key from the secret store.
 
-## 2027-01-02 — Production-signed `cargo xtask certify --release` run (GitHub Actions)
+## 2027-01-02 — Repository-secret-signed `cargo xtask certify --release` run (GitHub Actions)
 
 - Workflow: `.github/workflows/production-certify.yml` (manual `workflow_dispatch` only). Run 53229481318 on `windows-latest`, ref `main`; URL: https://github.com/Achraf-Saaf/Shaheen-language/actions/runs/53229481318.
 - Signing: the workflow passes the repository secret `SHAHIN_CERT_KEY` to `cargo xtask certify --release` and fails if the secret is empty or if the certificate is unsigned. The key bytes were not read or printed by this run.
@@ -115,11 +115,22 @@ custodian and KMS/HSM remain follow-ups per `SHAHIN-CERT-KEY-CUSTODY-PLAN.md`.
 - All 19 checks passed: build, unit tests (2081), ownership/security master gate (7), golden, invariant audit, pipeline validator, runtime ABI, determinism, security, memory model, full cargo test suite (5228 tests), stress tests (13), UTF-8 diagnostics, LLVM validation, runtime verification, self-host, bootstrap, reproducible build, specification.
 - Certificate: `certs/CERTIFICATE.json` (mode `release`, platform `windows-x86_64`, LLVM `18.1.0`, compiler `0.1.0`, git commit `2aba9eb31e2a03694f4add1ece8cd8751d77e6f7`, `git_dirty: false`). History entry: `certs/history/2027-01-02.json`. The certificate files are CI artifacts (workflow artifact `production-certificate`, run 53229481318) and are not tracked by git.
 - Signature (`certs/CERTIFICATE.sig`): `hmac_sha256:31f037e345f1705c141f4bc7e9964da5ef606650adcc20fdb3d9cf6d2d430f2d mode=release`.
-- **Signing-key note:** the signature was produced with the GitHub Actions repository secret `SHAHIN_CERT_KEY`. Per `SHAHIN-CERT-KEY-CUSTODY-PLAN.md` §2, the production key fingerprint is `6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826`. The secret value is not readable from this machine, so the fingerprint could not be recomputed locally; this run confirms the secret-signed CI path works and produces a non-unsigned `mode=release` signature.
-- **CAUTION remains in force.** This entry records the production-signed certification result only. It does not lift `CAUTION`. The lift still needs the explicit confirmation of the project owner.
+- **Signing-key note:** the signature was produced with the GitHub Actions repository secret `SHAHIN_CERT_KEY`. The secret value was not readable from this machine, so the key bytes could not be fingerprinted. The production-key fingerprint is still unconfirmed. The value in `SHAHIN-CERT-KEY-CUSTODY-PLAN.md` §2 (`6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826`) is an earlier record; this run did not confirm it. This run confirms that the repository-secret CI path works and produces a non-unsigned `mode=release` signature.
+- **CAUTION remains in force.** This entry records the repository-secret-signed certification result only. It does not lift `CAUTION`. The lift still needs the explicit confirmation of the project owner.
 
 ## 2027-01-02 — CAUTION lifted
 
 - The project owner confirmed in chat on 2027-01-02: "I confirm that CAUTION can be lifted".
-- Status changed to `CAUTION LIFTED`. This lift is based on the four gate conditions above and the production-signed release certification recorded in this file (GitHub Actions run 53229481318, commit `2aba9eb31e2a03694f4add1ece8cd8751d77e6f7`, signature `hmac_sha256:31f037e345f1705c141f4bc7e9964da5ef606650adcc20fdb3d9cf6d2d430f2d mode=release`, `git_dirty: false`).
+- Status changed to `CAUTION LIFTED`. This lift is based on the four gate conditions above and the repository-secret-signed release certification recorded in this file (GitHub Actions run 53229481318, commit `2aba9eb31e2a03694f4add1ece8cd8751d77e6f7`, signature `hmac_sha256:31f037e345f1705c141f4bc7e9964da5ef606650adcc20fdb3d9cf6d2d430f2d mode=release`, `git_dirty: false`). The production-key fingerprint is still unconfirmed.
 - Open custody follow-ups remain as recorded in `SHAHIN-CERT-KEY-CUSTODY-PLAN.md`: separate/backup custodian and KMS/HSM migration.
+
+## 2027-01-02 — `production-certify.yml` local check
+
+- File checked: `.github/workflows/production-certify.yml` (same content as commit `2aba9eb3`); 72 lines, LF line endings, no CRLF.
+- YAML syntax: parsed with PyYAML 6.0.5 (`yaml.safe_load`). Result: valid mapping, job `certify-release` present, manual trigger present (`workflow_dispatch`).
+- Unsigned-secret failure path: ran the workflow `run` block in a local Git Bash test with a stub `cargo` (no real certification and no real key).
+  - Empty `SHAHIN_CERT_KEY`: exit 1, stub `cargo` was not called, message `SHAHIN_CERT_KEY secret is empty; refusing to run an unsigned release certification.`.
+  - Non-empty secret, stub wrote `hmac_sha256:unsigned mode=release`: exit 1, message `Certificate is unsigned; failing the production certification.`.
+  - Non-empty secret, stub wrote `hmac_sha256:abc123 mode=release`: exit 0.
+  - Non-empty secret, stub wrote an unexpected signature format: exit 1, message `Unexpected certificate signature format.`.
+- Scope note: this check covers YAML syntax and the fail-closed script logic only. It did not run `cargo xtask certify --release` and did not use the production secret.
