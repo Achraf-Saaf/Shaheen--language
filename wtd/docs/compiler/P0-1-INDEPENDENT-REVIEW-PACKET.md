@@ -1,6 +1,6 @@
 # Independent Review Packet — P0 Condition 1 (Ownership Gate Threat Model)
 
-Status: `CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force.
+Status: `CAUTION LIFTED` (project owner confirmed the lift on 2027-01-02). Item 12 remains `Open` pending a human independent reviewer for additional assurance.
 This packet is for an **independent** reviewer. The project owner's sign-off
 (2026-12-30) does not satisfy independence.
 
@@ -113,6 +113,6 @@ Fill in and return. Do not leave any field blank.
 
 ## 8. What does NOT lift CAUTION
 
-Even after independent sign-off on item 12, CAUTION stays in force until the
-user writes the exact approval sentence in `CAUTION-LIFT-RECORD.md`. Do not
-lift CAUTION on your own.
+CAUTION was lifted on 2027-01-02 when the project owner wrote the exact
+approval sentence in `CAUTION-LIFT-RECORD.md`. Item 12 remains `Open` pending
+a human independent reviewer for additional assurance.
