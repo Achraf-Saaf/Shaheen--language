@@ -192,8 +192,10 @@ Until items 1–6 are met, the signature is evidence of the mechanism only.
 - Last rotation: 2027-01-02 (CI run 53285384294; new fingerprint
   `144b4560188b14b8c749f7a2290f3a7d5983f4ffa61e121621f73d1180b55e5f`).
 - Next scheduled rotation due: 2027-04-02 (90 days after the last rotation).
-- Reminder: create a tracking issue or calendar entry at least 7 days before the
-  due date.
+  The due date is stored in `SHAHIN-CERT-KEY-ROTATION-DUE.txt`.
+- Automated reminder: `.github/workflows/key-rotation-reminder.yml` runs daily
+  and opens a tracking issue 7 days before the due date. It does not lift
+  CAUTION.
 
 ### Checklist for recording a new fingerprint
 
@@ -211,6 +213,8 @@ Until items 1–6 are met, the signature is evidence of the mechanism only.
    run commit, signature, and fingerprint result.
 8. Commit and push the doc changes.
 9. Keep the old key available for 30 days, then delete it.
+10. Update `SHAHIN-CERT-KEY-ROTATION-DUE.txt` with the new due date (90 days
+    after rotation).
 
 ## 9. What this plan does not do
 
