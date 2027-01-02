@@ -262,8 +262,8 @@ Until items 1–6 are met, the signature is evidence of the mechanism only.
 10. Keep the old key available for 30 days, then delete it.
 11. Update `SHAHIN-CERT-KEY-ROTATION-DUE.txt` with the new due date (90 days
     after rotation).
-12. Update the `CI expected fingerprint:` marker in this plan so the workflow
-    check stays in sync.
+12. Update `docs/compiler/SHAHIN-CERT-KEY-FINGERPRINT.txt` with the new
+    fingerprint so the workflow check stays in sync.
 
 ### Copying the current key before rotation
 
