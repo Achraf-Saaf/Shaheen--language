@@ -322,3 +322,21 @@ independent repeat of the B28 chain on the same sources).
   **Match: yes.**
 - Previous fingerprint `6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826`
   is now retired (key rotated 2027-01-02).
+
+
+### 5.11 Production-signed release with fingerprint-file check (2027-01-02) — PASS
+
+- Workflow: `.github/workflows/production-certify.yml` (manual `workflow_dispatch`
+  only). Run 53299539603 on `windows-latest`, ref `main`; URL:
+  https://github.com/Achraf-Saaf/Shaheen-language/actions/runs/53299539603.
+- Certified release commit:
+  `498809fcca39477a1d5a7e0e29da7a8e254a3b85`; `git_dirty: false`.
+- Exit code: **0**. `Overall: PASS`, `Level 6 — Production Grade`.
+- Signature (`certs/CERTIFICATE.sig`):
+  `hmac_sha256:1d0d3e32a9b19cc0796ea17882d2be32409cc11ebe8c519be844d265c2a213f7 mode=release`.
+- Fingerprint step printed:
+  `SHAHIN_CERT_KEY SHA-256 fingerprint: 144b4560188b14b8c749f7a2290f3a7d5983f4ffa61e121621f73d1180b55e5f`.
+  It printed only the hash; the key bytes were not printed.
+- Expected production fingerprint (from `SHAHIN-CERT-KEY-FINGERPRINT.txt`):
+  `144b4560188b14b8c749f7a2290f3a7d5983f4ffa61e121621f73d1180b55e5f`.
+  **Match: yes.**

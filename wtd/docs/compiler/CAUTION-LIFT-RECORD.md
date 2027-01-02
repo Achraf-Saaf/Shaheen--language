@@ -171,3 +171,19 @@ custodian and KMS/HSM remain follow-ups per `SHAHIN-CERT-KEY-CUSTODY-PLAN.md`.
   `hmac_sha256:9900d9f988baeddd12850261830000316cb7f48e20fe3d839580f836ef6f03d2 mode=release`.
 - CAUTION remains in force. CAUTION is governed by the human-review requirement
   in `P0-1-INDEPENDENT-REVIEW-PACKET.md` and is not lifted by this record.
+
+
+## 2027-01-02 — Production-certify run 53299539603 (fingerprint-file check)
+
+- Run: 53299539603, ref `main`, commit `498809fcca39477a1d5a7e0e29da7a8e254a3b85`.
+- Result: **exit 0 — PASS**, Certification Level **6 — Production Grade**.
+- Signature (`certs/CERTIFICATE.sig`):
+  `hmac_sha256:1d0d3e32a9b19cc0796ea17882d2be32409cc11ebe8c519be844d265c2a213f7 mode=release`.
+- Fingerprint step printed:
+  `SHAHIN_CERT_KEY SHA-256 fingerprint: 144b4560188b14b8c749f7a2290f3a7d5983f4ffa61e121621f73d1180b55e5f`.
+- Expected fingerprint (from `SHAHIN-CERT-KEY-FINGERPRINT.txt`):
+  `144b4560188b14b8c749f7a2290f3a7d5983f4ffa61e121621f73d1180b55e5f`.
+  **Match: yes.**
+- This entry records the certification result only. It does not change the CAUTION
+  status. CAUTION remains lifted per the owner approval sentence, and item 12
+  remains Open pending a human independent reviewer.
