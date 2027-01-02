@@ -95,7 +95,7 @@ selectable route must fail closed.
 - Item 9: Done — route selection is caller-selectable via `--arena`/`--legacy`; conflicting flags are rejected and every selectable route fails closed (main.rs:1247).
 - Item 10: Done — unregistered types yield Unavailable.
 - Item 11: Done — unanchored handles are coverage only.
-- Item 12: Open — pending a human independent reviewer. The automated review panel does not satisfy the independence requirement.
+- Item 12: Open — pending a human independent reviewer posting per-threat and per-checklist responses on GitHub issue #4. Closes only when those responses are posted.
 
 ## C. Overall verdict
 
@@ -124,7 +124,7 @@ Overall: Accept
 
 ## F. Status
 
-- Item 12: Open — pending a human independent reviewer. The automated review panel does not satisfy the independence requirement.
+- Item 12: Open — pending a human independent reviewer posting per-threat and per-checklist responses on GitHub issue #4. Closes only when those responses are posted.
 - CAUTION: in force. Not lifted by this document. A human independent reviewer may still be desired for additional assurance; the automated panel is independent of the author and of the gate code.
 ## 2026-12-31 — AI-generated draft posted
 

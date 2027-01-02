@@ -59,7 +59,8 @@ T16 Unanchored allocator handles — coverage only, never changes verdict.
 Items 1–11 are marked Done with evidence in the threat model §6. Item 9:
 route selection is caller-selectable via `--arena`/`--legacy`; conflicting
 flags are rejected and every selectable route fails closed. Item 12 is Open
-pending independent sign-off.
+pending a human independent reviewer posting per-threat and per-checklist
+responses on GitHub issue #4.
 
 ## 6. Verification commands
 
@@ -116,4 +117,4 @@ Fill in and return. Do not leave any field blank.
 CAUTION remains in force. The owner approval sentence was recorded on
 2027-01-02, but CAUTION is not lifted until a human independent reviewer
 posts per-threat and per-checklist responses on GitHub issue #4. Item 12
-remains `Open`. AI-assisted review does not count.
+remains `Open` pending those responses. AI-assisted review does not count.
