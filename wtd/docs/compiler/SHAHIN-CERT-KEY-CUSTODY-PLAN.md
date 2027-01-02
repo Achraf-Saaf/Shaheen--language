@@ -45,8 +45,9 @@ No key material is committed to the repository.
 
 ## 11. Backup custodian and KMS/HSM migration
 
-- **Backup custodian (role):** To be named. This role must be able to perform
-  production certification when the primary custodian is unavailable.
+- **Backup custodian (interim):** Project owner. This is an interim assignment
+  until a separate Release Engineering Lead is named. The backup custodian can
+  perform production certification when the primary custodian is unavailable.
 - **Current storage:** GitHub Actions encrypted repository secret
   `SHAHIN_CERT_KEY` (interim, software-backed).
 - **Target storage:** a KMS or HSM-backed key, accessed by GitHub Actions
@@ -60,7 +61,8 @@ No key material is committed to the repository.
      key and to print only the key fingerprint.
   5. Run the certification workflow and record the new fingerprint.
   6. Keep the GitHub secret available for rollback for 30 days, then remove it.
-- Status: not started. No KMS/HSM provider is configured yet.
+- Status: interim backup custodian assigned. KMS/HSM migration not started; no
+  KMS/HSM provider is configured yet.
 - **Key rotated (2027-01-02).** A new production key was generated and stored
   in the GitHub Actions encrypted repository secret `SHAHIN_CERT_KEY`. The
   workflow run 53285384294 printed its SHA-256 fingerprint without printing the
