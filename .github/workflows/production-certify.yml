@@ -39,9 +39,9 @@ jobs:
           fi
           fingerprint="$(printf '%s' "$SHAHIN_CERT_KEY" | sha256sum | awk '{print $1}')"
           echo "SHAHIN_CERT_KEY SHA-256 fingerprint: $fingerprint"
-          expected="$(grep -o 'CI expected fingerprint: `[0-9a-f]\{64\}`' docs/compiler/SHAHIN-CERT-KEY-CUSTODY-PLAN.md | head -n 1 | grep -o '[0-9a-f]\{64\}')"
+          expected="$(tr -d '[:space:]' < docs/compiler/SHAHIN-CERT-KEY-FINGERPRINT.txt)"
           if [ -z "$expected" ]; then
-            echo "Could not read the expected fingerprint from SHAHIN-CERT-KEY-CUSTODY-PLAN.md." >&2
+            echo "Could not read the expected fingerprint from SHAHIN-CERT-KEY-FINGERPRINT.txt." >&2
             exit 1
           fi
           echo "Documented fingerprint: $expected"
