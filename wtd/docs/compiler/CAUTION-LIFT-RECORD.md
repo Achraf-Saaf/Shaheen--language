@@ -152,3 +152,20 @@ custodian and KMS/HSM remain follow-ups per `SHAHIN-CERT-KEY-CUSTODY-PLAN.md`.
 - Fingerprint step output: `SHAHIN_CERT_KEY SHA-256 fingerprint: 6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826`. The step prints only the SHA-256 hash; the key bytes were not printed.
 - Expected production fingerprint (from `SHAHIN-CERT-KEY-CUSTODY-PLAN.md` §2): `6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826`. **Match: yes.**
 - This confirms the production-key fingerprint for the repository secret `SHAHIN_CERT_KEY` used by the GitHub Actions certification runs.
+
+## 2027-01-02 — Production key rotation (post-rotation certification)
+
+- The production signing key was rotated on 2027-01-02. The GitHub Actions secret
+  `SHAHIN_CERT_KEY` now holds the new key.
+- CI run 53285384294 (`.github/workflows/production-certify.yml`, ref `main`,
+  commit `9d0fee4fe16297927a4fa745bbbbdffb56b140f3`) passed: exit 0,
+  `Overall: PASS`, `Level 6 — Production Grade`.
+- New production-key fingerprint:
+  `144b4560188b14b8c749f7a2290f3a7d5983f4ffa61e121621f73d1180b55e5f`.
+  Printed fingerprint matches expected fingerprint. **Match: yes.**
+- Retired previous fingerprint:
+  `6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826`.
+- Certificate signature:
+  `hmac_sha256:9900d9f988baeddd12850261830000316cb7f48e20fe3d839580f836ef6f03d2 mode=release`.
+- CAUTION remains in force. CAUTION is governed by the human-review requirement
+  in `P0-1-INDEPENDENT-REVIEW-PACKET.md` and is not lifted by this record.
