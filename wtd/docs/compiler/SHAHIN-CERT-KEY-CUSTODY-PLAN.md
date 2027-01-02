@@ -50,6 +50,15 @@ No key material is committed to the repository.
   perform production certification when the primary custodian is unavailable.
 - **Selected KMS/HSM provider:** Google Cloud KMS. Provider configuration is
   not complete yet.
+- **Concrete migration (Google Cloud KMS):**
+  1. Create a Google Cloud project and enable Cloud KMS.
+  2. Create a key ring and a symmetric encryption key for signing.
+  3. Add a service account with `cloudkms.cryptoKeyVersions.useToSign` only.
+  4. Store the service account key in GitHub Actions as a secret.
+  5. Update `.github/workflows/production-certify.yml` to sign with Cloud KMS
+     and print only the key fingerprint.
+  6. Run the certification workflow and record the new fingerprint.
+  7. Keep the GitHub secret available for rollback for 30 days, then remove it.
 - **Current storage:** GitHub Actions encrypted repository secret
   `SHAHIN_CERT_KEY` (interim, software-backed).
 - **Target storage:** a KMS or HSM-backed key, accessed by GitHub Actions
