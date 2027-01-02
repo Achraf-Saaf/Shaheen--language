@@ -28,8 +28,12 @@ No key material is committed to the repository.
   - `e96c02afbf0520255c068123208bc1580c597941841adc76514ce205870254b0`
   - `cbf5edb861d379f7a488f81b73bd884cec5671ac75167f993884b06e055fd249`
 - **Production key generated and stored (2026-12-31).** Fingerprint
-  `6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826` is
+  `6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826` was
   stored in the GitHub Actions encrypted repository secret `SHAHIN_CERT_KEY`
+  (secret updated 2026-12-31T00:35:55Z). This fingerprint is **retired** as of
+  2027-01-02, when the key was rotated. The old key bytes were not retained
+  (the GitHub secret was overwritten), so signatures made with the retired key
+  cannot be re-verified; only its fingerprint is recorded here.
   (secret updated 2026-12-31T00:35:55Z); the key bytes are not committed and
   the local `.temp/` copy was removed after signing. The first
   production-signed release was produced with this key: commit
@@ -38,11 +42,15 @@ No key material is committed to the repository.
   `Overall: PASS`, `Level 6 — Production Grade`; recorded in
   `P0-4-SIGNED-RELEASE-PLAN.md` §5.7. Remaining custody follow-ups: a separate
   Release Engineering Lead / backup custodian and KMS/HSM migration.
-- **Fingerprint confirmed (2027-01-02).** The `production-certify.yml` workflow
-  computes and prints the SHA-256 of `SHAHIN_CERT_KEY` without printing the key.
-  Run 53261278928 printed
-  `6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826`, which
-  matches the recorded production fingerprint above.
+- **Key rotated (2027-01-02).** A new production key was generated and stored
+  in the GitHub Actions encrypted repository secret `SHAHIN_CERT_KEY`. The
+  workflow run 53285384294 printed its SHA-256 fingerprint without printing the
+  key:
+  `144b4560188b14b8c749f7a2290f3a7d5983f4ffa61e121621f73d1180b55e5f`.
+  This is the current production-key fingerprint. The run passed
+  (`Overall: PASS`, `Level 6 — Production Grade`). The previous fingerprint
+  `6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826` is
+  retired as of this rotation.
 
 ## 3. Owner (defined)
 
