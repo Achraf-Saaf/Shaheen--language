@@ -53,14 +53,23 @@ No key material is committed to the repository.
 - **Target storage:** a KMS or HSM-backed key, accessed by GitHub Actions
   through a short-lived, least-privilege credential. The key bytes must not be
   readable by CI or by humans.
+- **Signature format:** unchanged. The certificate still uses
+  `hmac_sha256:<hex> mode=release`. KMS/HSM changes only key storage and access.
+- **Backup custodian:** project owner (interim). The backup custodian can run
+  production certification if the primary custodian is unavailable.
 - **Migration steps:**
   1. Choose a KMS/HSM provider and create a key with rotation enabled.
-  2. Name the backup custodian and record both custodians here.
+  2. Record the primary and backup custodians here.
   3. Add a least-privilege CI identity that can use the key for signing only.
   4. Update `.github/workflows/production-certify.yml` to sign with the KMS/HSM
      key and to print only the key fingerprint.
   5. Run the certification workflow and record the new fingerprint.
   6. Keep the GitHub secret available for rollback for 30 days, then remove it.
+- **Rotation after migration:**
+  1. Create a new key version in the KMS/HSM.
+  2. Run the certification workflow and record the new fingerprint.
+  3. Mark the old key version retired with the rotation date.
+  4. Keep the old key version available for 30 days, then delete it.
 - Status: interim backup custodian assigned. KMS/HSM migration not started; no
   KMS/HSM provider is configured yet.
 - **Key rotated (2027-01-02).** A new production key was generated and stored
