@@ -116,6 +116,6 @@ Fill in and return. Do not leave any field blank.
 CAUTION was lifted on 2027-01-02 when the project owner wrote the exact
 approval sentence in `CAUTION-LIFT-RECORD.md`. The lift covers the four gate
 conditions, the repository-secret-signed release certification, and the owner
-approval sentence. It does not cover item 12: item 12 remains `Open` pending
-a human independent reviewer for additional assurance. AI-assisted review does
-not count.
+approval sentence. No condition blocks the lift. Item 12 remains `Open`
+pending a human independent reviewer for additional assurance only.
+AI-assisted review does not count.
