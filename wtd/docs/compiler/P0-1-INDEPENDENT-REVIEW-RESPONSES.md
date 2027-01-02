@@ -56,7 +56,8 @@ Independent findings / disagreements (consolidated):
   `T9-CONTROLLED-ROLLOUT-PLAN.md` (shadow parity gate, arena canary, default
   flip after zero unexplained divergences across two release certifications,
   legacy sunset after one release cycle, rollback on divergence). Route
-  selection remains non-user-controllable.
+  selection is caller-selectable via `--arena` and `--legacy`; every selectable
+  route must fail closed.
 
 T1, T4, T8, T9 are now resolved with concrete code, tests, and documentation. Checklist items 1–11 are Done. Item 12 is
 closed by this review (independent review performed). Overall verdict: Accept.
@@ -71,7 +72,8 @@ closed by this review (independent review performed). Overall verdict: Accept.
 - T6: Accept — OGA-07 requires a matching BorrowData record per emitted borrow.
 - T7: Accept — false-move/false-copy counts feed obligations; golden facts are not trusted as executed.
 - T8: Accept — semantic justification for the whole-local sweep no-op exemption documented at the exemption site in `src/ownership_gate.rs:4156-4166` (vacated storage after whole-local move; projection moves excluded because the root still owns remaining fields). Evidence: `p0_1_t8_sweep_noop_semantics` (Accepted, OGA-DBLFREE Satisfied, "whole-local sweep no-op honored") and negative controls `wpc_c6b_projection_move_followed_by_covering_drop_is_rejected` / `dblfree_projection_move_then_root_drop_is_r2_no_exemption` (projection moves are never exempt).
-- T9: Accept — conflicting `--arena` and `--legacy` flags are rejected; route parity evidenced by `--compare` (`regression_harness::compare_pipelines`) and by `p0_1_t9_route_parity` at the driver boundary (expanded 2026-12-31): the default route, explicit `--legacy`, and `--arena` agree on the same gate verdict and exit code across Accept fixtures (7 fixtures, exit 0), `gate_reject_double_release.sha` (Reject, exit 1), `src/stdlib/مجموعات.sha` with `--force` (Unavailable, exit 2), and a use-after-move guard (both routes exit 1, never Accept); `--compare` reports `VERDICT AXIS AGREES` / `same=true` on `simple_test.sha`, `gate_reject_double_release.sha`, `b23_probe_move.sha`, and `compiler/lexer_state.sha`. Controlled rollout plan documented in `T9-CONTROLLED-ROLLOUT-PLAN.md` (shadow parity gate, arena canary, default flip after zero unexplained divergences across two release certifications, legacy sunset after one release cycle, rollback on divergence). Route selection remains non-user-controllable.
+- T9: Accept — conflicting `--arena` and `--legacy` flags are rejected; route parity evidenced by `--compare` (`regression_harness::compare_pipelines`) and by `p0_1_t9_route_parity` at the driver boundary (expanded 2026-12-31): the default route, explicit `--legacy`, and `--arena` agree on the same gate verdict and exit code across Accept fixtures (7 fixtures, exit 0), `gate_reject_double_release.sha` (Reject, exit 1), `src/stdlib/مجموعات.sha` with `--force` (Unavailable, exit 2), and a use-after-move guard (both routes exit 1, never Accept); `--compare` reports `VERDICT AXIS AGREES` / `same=true` on `simple_test.sha`, `gate_reject_double_release.sha`, `b23_probe_move.sha`, and `compiler/lexer_state.sha`. Controlled rollout plan documented in `T9-CONTROLLED-ROLLOUT-PLAN.md` (shadow parity gate, arena canary, default flip after zero unexplained divergences across two release certifications, legacy sunset after one release cycle, rollback on divergence). Route selection is caller-selectable via `--arena` and `--legacy`; every
+selectable route must fail closed.
 - T10: Accept — gate runs after the pass pipeline on an immutable MIR reference.
 - T11: Accept — OGA-DROP audits record-to-emission and flags unresolved types.
 - T12: Accept — missing storage-lifetime markers yield Unavailable.
@@ -90,7 +92,7 @@ closed by this review (independent review performed). Overall verdict: Accept.
 - Item 6: Done — gate runs after pass pipeline, before backend.
 - Item 7: Done — gate is read-only (immutable MIR reference).
 - Item 8: Done — diagnostics never change the verdict.
-- Item 9: Done — route selection not user-controllable (main.rs:1247).
+- Item 9: Done — route selection is caller-selectable via `--arena`/`--legacy`; conflicting flags are rejected and every selectable route fails closed (main.rs:1247).
 - Item 10: Done — unregistered types yield Unavailable.
 - Item 11: Done — unanchored handles are coverage only.
 - Item 12: Done — threat catalog reviewed by an independent review panel on 2026-12-30 (this document). Overall verdict Accept; T1, T4, T8, T9 resolved with follow-up evidence (tests p0_1_t1_*, p0_1_t4_*, p0_1_t9_route_parity; T8 justification at src/ownership_gate.rs:4160).
