@@ -121,12 +121,13 @@ T9. Cross-route verdict divergence.
     could pick the route that accepts.
     Mitigation: documented difference (materialized flag); arena is the production
     route. Legacy route reports UAM/MOVE `Unavailable`.
-    Residual risk: route selection is user-controllable via `--arena` and
+    Residual risk: route selection is caller-selectable via `--arena` and
     `--legacy`; conflicting flags are rejected at top level and under `--pkg`.
-    Safety invariant: for every selectable route (default, `--legacy`,
-    `--arena`), the ownership-gate verdict and exit code agree; no route accepts
-    a program another route rejects or downgrades; an unmaterialized carrier
-    yields `Unavailable`, never `Accept`.
+    Safety invariant: every selectable route must fail closed. For every
+    selectable route (default, `--legacy`, `--arena`), the ownership-gate
+    verdict and exit code agree; no route accepts a program another route
+    rejects or downgrades; an unmaterialized carrier yields `Unavailable`,
+    never `Accept`.
     Status: Verified (2026-12-31) — `use_arena = raw_args.contains("--arena")` (main.rs:1247); default legacy; conflicting `--arena` and `--legacy` are rejected at top level and under `--pkg`. Route-parity evidence in `tests/p0_1_t9_route_parity.rs` runs the driver on the default route, explicit `--legacy`, and `--arena`: Accept fixtures (`simple_test.sha`, `b23_probe_borrow`, `b23_probe_field_borrow`, `b23_probe_move`, `b23_probe_ambig`, `b23_probe_str`, `compiler/lexer_state.sha`; verdict Accept, exit 0), Reject fixture (`gate_reject_double_release.sha`; verdict Reject, exit 1), Unavailable fixture (`src/stdlib/مجموعات.sha` with `--force`; verdict Unavailable, exit 2), and a use-after-move guard (both routes reject, exit 1, never Accept) all agree across routes; `--compare` reports `VERDICT AXIS AGREES` / `same=true` on the parity fixtures. Controlled rollout plan is documented in `T9-CONTROLLED-ROLLOUT-PLAN.md`: shadow parity gate (legacy default), arena canary evidence, default flip to arena after zero unexplained divergences across two release certifications, then legacy sunset after one release cycle with rollback to legacy on any divergence. Until the flip, the materialized-flag difference is documented and an unmaterialized carrier reports UAM/MOVE Unavailable.
 
 T10. TOCTOU: MIR mutated after the gate.
@@ -173,7 +174,7 @@ T16. Unanchored allocator handles (DBLFREE release axis).
 | 6 | Gate runs after pass pipeline, before backend (ordering) | Done | Both gate blocks sit after MIR verification and before IR conversion (`4c`); arena route inside `if use_arena`, legacy route after `inject_drop_loss_for_test` |
 | 7 | Gate is read-only (no MIR mutation) | Done | `gate.evaluate(&mir_functions)` takes an immutable reference; no mutation observed |
 | 8 | Diagnostics never change verdict | Done | Per module docs: diagnostics assembled after verdict and never change it |
-| 9 | Route selection safety invariant | Done | Route selection is user-controllable via `--arena`/`--legacy`; conflicting flags are rejected. Safety invariant: every selectable route agrees on gate verdict and exit code; no route accepts a rejected or unmaterialized program. Evidence: `tests/p0_1_t9_route_parity.rs`. |
+| 9 | Route selection safety invariant | Done | Route selection is caller-selectable via `--arena`/`--legacy`; conflicting flags are rejected. Safety invariant: every selectable route fails closed and agrees on gate verdict and exit code; no route accepts a rejected or unmaterialized program. Evidence: `tests/p0_1_t9_route_parity.rs`. |
 | 10 | Unregistered types ⇒ `Unavailable` | Done | `OGA-DROP-UNRESOLVED` / `OGA-DBLFREE-CLASS-UNRESOLVED` ⇒ `Unavailable`, never fabricated |
 | 11 | Unanchored handles ⇒ coverage only | Done | `dblfree_unanchored_*` counted as coverage; never changes verdict |
 | 12 | Threat catalog reviewed by a second reviewer | Done (independent) | Independent review panel (security/abuse, correctness, architecture) signed off on 2026-12-30; overall verdict Accept (T1, T4, T8, T9 resolved). See `P0-1-INDEPENDENT-REVIEW-RESPONSES.md`. Project owner sign-off (§7.6) remains on record but is not independent. |
