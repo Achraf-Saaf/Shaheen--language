@@ -1,6 +1,6 @@
 # P0 Condition 4 — Signed/Verified Release Build + Independent B28 Chain Repeat
 
-Status: `CAUTION LIFTED` (project owner confirmed the lift on 2027-01-02; see `CAUTION-LIFT-RECORD.md`).
+Status: `CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force. The owner approval sentence was recorded on 2027-01-02, but CAUTION is not lifted until a human independent reviewer posts on GitHub issue #4 (see `CAUTION-LIFT-RECORD.md`).
 Condition 4 of `P0_GATE_DECISION_B28.md` §5: "بناء Release موقّع/مُتحقق مع تكرار
 مستقل لسلسلة B28 على نفس المصادر" (signed/verified release build with an
 independent repeat of the B28 chain on the same sources).
@@ -274,8 +274,9 @@ independent repeat of the B28 chain on the same sources).
   `6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826` in §5.7 and
   `SHAHIN-CERT-KEY-CUSTODY-PLAN.md` §2 is an earlier record. Confirmed later by
   run 53261278928 (§5.9).
-- `CAUTION` was lifted on 2027-01-02 per project owner confirmation (see
-  `CAUTION-LIFT-RECORD.md`).
+- `CAUTION` remains in force. The owner approval sentence was recorded on
+  2027-01-02, but CAUTION is not lifted until a human independent reviewer
+  posts on GitHub issue #4 (see `CAUTION-LIFT-RECORD.md`).
 
 ### 5.9 Production fingerprint confirmation run (2027-01-02) — PASS
 
