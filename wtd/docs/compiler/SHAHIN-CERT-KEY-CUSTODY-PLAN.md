@@ -48,6 +48,8 @@ No key material is committed to the repository.
 - **Backup custodian (interim):** Project owner. This is an interim assignment
   until a separate Release Engineering Lead is named. The backup custodian can
   perform production certification when the primary custodian is unavailable.
+- **Selected KMS/HSM provider:** none yet. A free option was not found through
+  the service search. Manual provider selection is still required.
 - **Current storage:** GitHub Actions encrypted repository secret
   `SHAHIN_CERT_KEY` (interim, software-backed).
 - **Target storage:** a KMS or HSM-backed key, accessed by GitHub Actions
