@@ -1,10 +1,10 @@
 # CAUTION Lift Record
 
-Status: `CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` (in force).
+Status: `CAUTION LIFTED` (project owner confirmed the lift on 2027-01-02).
 
-This file prepares the record for lifting `CAUTION`. It does not lift it. `CAUTION`
-stays in force until the user writes the approval sentence in the section at the
-bottom of this file.
+This file records the history of `CAUTION` and its lift. `CAUTION` stayed in force
+until the project owner confirmed the lift in chat on 2027-01-02. The entries
+below that predate the lift remain as written at the time of each run.
 
 ## Gate conditions (P0, section 5 of `P0_GATE_DECISION_B28.md`)
 
@@ -117,3 +117,9 @@ custodian and KMS/HSM remain follow-ups per `SHAHIN-CERT-KEY-CUSTODY-PLAN.md`.
 - Signature (`certs/CERTIFICATE.sig`): `hmac_sha256:31f037e345f1705c141f4bc7e9964da5ef606650adcc20fdb3d9cf6d2d430f2d mode=release`.
 - **Signing-key note:** the signature was produced with the GitHub Actions repository secret `SHAHIN_CERT_KEY`. Per `SHAHIN-CERT-KEY-CUSTODY-PLAN.md` §2, the production key fingerprint is `6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826`. The secret value is not readable from this machine, so the fingerprint could not be recomputed locally; this run confirms the secret-signed CI path works and produces a non-unsigned `mode=release` signature.
 - **CAUTION remains in force.** This entry records the production-signed certification result only. It does not lift `CAUTION`. The lift still needs the explicit confirmation of the project owner.
+
+## 2027-01-02 — CAUTION lifted
+
+- The project owner confirmed in chat on 2027-01-02: "I confirm that CAUTION can be lifted".
+- Status changed to `CAUTION LIFTED`. This lift is based on the four gate conditions above and the production-signed release certification recorded in this file (GitHub Actions run 53229481318, commit `2aba9eb31e2a03694f4add1ece8cd8751d77e6f7`, signature `hmac_sha256:31f037e345f1705c141f4bc7e9964da5ef606650adcc20fdb3d9cf6d2d430f2d mode=release`, `git_dirty: false`).
+- Open custody follow-ups remain as recorded in `SHAHIN-CERT-KEY-CUSTODY-PLAN.md`: separate/backup custodian and KMS/HSM migration.
