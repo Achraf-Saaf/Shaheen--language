@@ -62,6 +62,7 @@ No key material is committed to the repository.
   not complete yet.
 - **Backup custodian (current):** project owner (interim).
 - **KMS key resource name:** not configured.
+- **Implementation status:** future work. Blocked on Google Cloud KMS credentials.
 
 ### Credentials plan (Google Cloud KMS)
 
