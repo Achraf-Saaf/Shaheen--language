@@ -8,7 +8,7 @@
 
 ## Phase 0 — Baseline
 - [x] Read `src/ownership_guard.rs`, `src/ownership_pass.rs`, `src/ownership_context.rs`, `src/ownership.rs`, `src/type_properties.rs`
-- [ ] Run baseline: `cargo test --lib ownership_guard -- --test-threads=1` → record current pass/fail
+- [x] Run baseline: `cargo test --lib ownership_guard -- --test-threads=1` → 25 passed, 0 failed (2027-01-02)
 
 ## Phase 1 — Fix False Positives (most safe; does not change ownership philosophy)
 - [ ] `visit_call_expression`: don't move Copy args; don't process args twice; closure capture = borrow, not move
