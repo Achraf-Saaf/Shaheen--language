@@ -61,7 +61,9 @@ No key material is committed to the repository.
   1. Choose a KMS/HSM provider and create a key with rotation enabled.
   2. Record the primary and backup custodians here.
   3. Add a least-privilege CI identity that can use the key for signing only.
-  4. Update `.github/workflows/production-certify.yml` to sign with the KMS/HSM
+  4. Store the old key in a separate secret (for example `SHAHIN_CERT_KEY_PREVIOUS`)
+     for 30 days before overwriting `SHAHIN_CERT_KEY`.
+  5. Update `.github/workflows/production-certify.yml` to sign with the KMS/HSM
      key and to print only the key fingerprint.
   5. Run the certification workflow and record the new fingerprint.
   6. Keep the GitHub secret available for rollback for 30 days, then remove it.
@@ -232,22 +234,24 @@ Until items 1–6 are met, the signature is evidence of the mechanism only.
 ### Checklist for recording a new fingerprint
 
 1. Generate a new key in the secret manager.
-2. Set `SHAHIN_CERT_KEY` to the new key without overwriting the old key until
+2. Store the old key in a separate secret (for example
+   `SHAHIN_CERT_KEY_PREVIOUS`) for 30 days.
+3. Set `SHAHIN_CERT_KEY` to the new key without overwriting the old key until
    the new run passes.
-3. Run `.github/workflows/production-certify.yml` on `main`.
-4. Copy the printed `SHAHIN_CERT_KEY SHA-256 fingerprint: <hash>` from the
+4. Run `.github/workflows/production-certify.yml` on `main`.
+5. Copy the printed `SHAHIN_CERT_KEY SHA-256 fingerprint: <hash>` from the
    workflow log.
-5. Confirm the run passes with `Overall: PASS`, `Level 6 — Production Grade`,
+6. Confirm the run passes with `Overall: PASS`, `Level 6 — Production Grade`,
    and a non-unsigned `mode=release` signature.
-6. Update this plan: add the new fingerprint, and mark the previous fingerprint
+7. Update this plan: add the new fingerprint, and mark the previous fingerprint
    as retired with the rotation date.
-7. Update `P0-4-SIGNED-RELEASE-PLAN.md` and `CAUTION-LIFT-RECORD.md` with the
+8. Update `P0-4-SIGNED-RELEASE-PLAN.md` and `CAUTION-LIFT-RECORD.md` with the
    run commit, signature, and fingerprint result.
-8. Commit and push the doc changes.
-9. Keep the old key available for 30 days, then delete it.
-10. Update `SHAHIN-CERT-KEY-ROTATION-DUE.txt` with the new due date (90 days
+9. Commit and push the doc changes.
+10. Keep the old key available for 30 days, then delete it.
+11. Update `SHAHIN-CERT-KEY-ROTATION-DUE.txt` with the new due date (90 days
     after rotation).
-11. Update the `CI expected fingerprint:` marker in this plan so the workflow
+12. Update the `CI expected fingerprint:` marker in this plan so the workflow
     check stays in sync.
 
 ## 9. What this plan does not do
