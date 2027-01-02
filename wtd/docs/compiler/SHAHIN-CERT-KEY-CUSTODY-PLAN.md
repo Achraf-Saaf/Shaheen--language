@@ -274,3 +274,17 @@ Until items 1–6 are met, the signature is evidence of the mechanism only.
 - The B28 chain harness has been recreated (`.temp/regress/w21_option_b/`);
   condition 4 is closed on the chain-repeat axis. Production trust still
   requires items 1–6 in section 8.
+
+
+## 12. Old key overwritten during rotation (2027-01-02)
+
+The old production key was overwritten during the 2027-01-02 rotation and
+cannot be re-verified. The old fingerprint
+`6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826` is
+marked retired. Evidence that remains:
+
+- GitHub Actions run `53266706890` (commit `cd1532c6`) with signature
+  `hmac_sha256:830600ddb95da7643f4fdf60a830eeb08da16c13805735e82e552d7f362f89e0
+  mode=release` and fingerprint `6cc...`.
+- `P0-4-SIGNED-RELEASE-PLAN.md` section 5.9 records the old run and fingerprint.
+- `CAUTION-LIFT-RECORD.md` lists the retired fingerprint.
