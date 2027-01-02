@@ -95,7 +95,7 @@ selectable route must fail closed.
 - Item 9: Done — route selection is caller-selectable via `--arena`/`--legacy`; conflicting flags are rejected and every selectable route fails closed (main.rs:1247).
 - Item 10: Done — unregistered types yield Unavailable.
 - Item 11: Done — unanchored handles are coverage only.
-- Item 12: Done — threat catalog reviewed by an independent review panel on 2026-12-30 (this document). Overall verdict Accept; T1, T4, T8, T9 resolved with follow-up evidence (tests p0_1_t1_*, p0_1_t4_*, p0_1_t9_route_parity; T8 justification at src/ownership_gate.rs:4160).
+- Item 12: Open — pending a human independent reviewer. The automated review panel does not satisfy the independence requirement.
 
 ## C. Overall verdict
 
@@ -124,7 +124,7 @@ Overall: Accept
 
 ## F. Status
 
-- Item 12: Done (independent review performed 2026-12-30). Follow-up evidence for T1, T4, T8, T9 recorded and all listed tests pass; overall verdict Accept. T9 route-parity matrix and controlled rollout plan expanded 2026-12-31 (see T9 above and `T9-CONTROLLED-ROLLOUT-PLAN.md`).
+- Item 12: Open — pending a human independent reviewer. The automated review panel does not satisfy the independence requirement.
 - CAUTION: in force. Not lifted by this document. A human independent reviewer may still be desired for additional assurance; the automated panel is independent of the author and of the gate code.
 ## 2026-12-31 — AI-generated draft posted
 
