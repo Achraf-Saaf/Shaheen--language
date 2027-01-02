@@ -43,8 +43,9 @@ T5 Missing canonical table → Accept — missing ⇒ `Unavailable`.
 T6 Un-anchored provenance — emitted facts without records ⇒ `Failed`.
 T7 False Copy / false Move — golden facts never executed ⇒ `Failed`.
 T8 Double-free / use-after-free / re-destroy — OGA-DBLFREE state machine.
-T9 Cross-route verdict divergence — documented materialized difference; arena
-is production route.
+T9 Cross-route verdict divergence — route selection is caller-selectable via
+`--arena` and `--legacy`; conflicting flags are rejected; every selectable
+route must fail closed.
 T10 TOCTOU: MIR mutated after gate — gate runs after pass pipeline, read-only.
 T11 Drop schedule gaps — 1:1 record↔emission audit.
 T12 Storage lifetime (OGA-NLL) gaps — missing markers ⇒ `Unavailable`.
@@ -55,8 +56,10 @@ T16 Unanchored allocator handles — coverage only, never changes verdict.
 
 ## 5. Checklist (items 1–11 Done; item 12 Open)
 
-Items 1–11 are marked Done with evidence in the threat model §6. Item 12 is
-Open pending independent sign-off.
+Items 1–11 are marked Done with evidence in the threat model §6. Item 9:
+route selection is caller-selectable via `--arena`/`--legacy`; conflicting
+flags are rejected and every selectable route fails closed. Item 12 is Open
+pending independent sign-off.
 
 ## 6. Verification commands
 
