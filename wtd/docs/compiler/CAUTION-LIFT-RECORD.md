@@ -1,6 +1,6 @@
 # CAUTION Lift Record
 
-Status: `CAUTION LIFTED` (project owner confirmed the lift on 2027-01-02).
+Status: `CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force. The owner approval sentence was recorded on 2027-01-02, but CAUTION is not lifted until a human independent reviewer posts per-threat and per-checklist responses on GitHub issue #4.
 
 This file records the history of `CAUTION` and its lift. `CAUTION` stayed in force
 until the project owner confirmed the lift in chat on 2027-01-02. The entries
@@ -118,10 +118,10 @@ custodian and KMS/HSM remain follow-ups per `SHAHIN-CERT-KEY-CUSTODY-PLAN.md`.
 - **Signing-key note:** the signature was produced with the GitHub Actions repository secret `SHAHIN_CERT_KEY`. The secret value was not readable from this machine, so the key bytes could not be fingerprinted. The production-key fingerprint is still unconfirmed. The value in `SHAHIN-CERT-KEY-CUSTODY-PLAN.md` §2 (`6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826`) is an earlier record; this run did not confirm it. This run confirms that the repository-secret CI path works and produces a non-unsigned `mode=release` signature.
 - **CAUTION remains in force.** This entry records the repository-secret-signed certification result only. It does not lift `CAUTION`. The lift still needs the explicit confirmation of the project owner.
 
-## 2027-01-02 — CAUTION lifted
+## 2027-01-02 — CAUTION approval recorded (not lifted)
 
 - The project owner confirmed in chat on 2027-01-02: "I confirm that CAUTION can be lifted".
-- Status changed to `CAUTION LIFTED`. This lift is based on the four gate conditions above and the repository-secret-signed release certification recorded in this file (GitHub Actions run 53229481318, commit `2aba9eb31e2a03694f4add1ece8cd8751d77e6f7`, signature `hmac_sha256:31f037e345f1705c141f4bc7e9964da5ef606650adcc20fdb3d9cf6d2d430f2d mode=release`, `git_dirty: false`). The production-key fingerprint is still unconfirmed.
+- The project owner confirmed in chat on 2027-01-02: "I confirm that CAUTION can be lifted". This approval sentence is recorded, but CAUTION is not lifted. CAUTION remains in force until a human independent reviewer posts per-threat and per-checklist responses on GitHub issue #4.
 - Open custody follow-ups remain as recorded in `SHAHIN-CERT-KEY-CUSTODY-PLAN.md`: separate/backup custodian and KMS/HSM migration.
 - What the lift covers: the four gate conditions in section 5, the repository-secret-signed release certification, and the owner approval sentence.
 - No condition blocks the lift. Item 12 of `P0-1-INDEPENDENT-REVIEW-PACKET.md` remains Open pending a human independent reviewer for additional assurance only. AI-assisted review does not count.

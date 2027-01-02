@@ -1,6 +1,6 @@
 # Independent Review Responses — P0 Condition 1 (Ownership Gate Threat Model)
 
-Status: `CAUTION LIFTED` (project owner confirmed the lift on 2027-01-02 with the exact sentence: "I confirm that CAUTION can be lifted"). Item 12 remains `Open` pending a human independent reviewer for additional assurance.
+Status: `CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force. The owner approval sentence was recorded on 2027-01-02, but CAUTION is not lifted until a human independent reviewer posts per-threat and per-checklist responses on GitHub issue #4. Item 12 remains `Open`.
 Tracking document for the **independent (second) reviewer's** per-threat and
 per-checklist responses. The project owner's sign-off (2026-12-30, §7.6 of
 `THREAT-MODEL-OWNERSHIP-GATE-P0-1.md`) is not independent and does not fill

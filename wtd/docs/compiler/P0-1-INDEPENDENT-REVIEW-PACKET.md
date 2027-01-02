@@ -1,6 +1,6 @@
 # Independent Review Packet — P0 Condition 1 (Ownership Gate Threat Model)
 
-Status: `CAUTION LIFTED` (project owner confirmed the lift on 2027-01-02 with the exact sentence: "I confirm that CAUTION can be lifted"). Item 12 remains `Open` pending a human independent reviewer for additional assurance.
+Status: `CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force. The owner approval sentence was recorded on 2027-01-02, but CAUTION is not lifted until a human independent reviewer posts per-threat and per-checklist responses on GitHub issue #4. Item 12 remains `Open`.
 This packet is for an **independent** reviewer. The project owner's sign-off
 (2026-12-30) does not satisfy independence.
 
@@ -113,9 +113,7 @@ Fill in and return. Do not leave any field blank.
 
 ## 8. What does NOT lift CAUTION
 
-CAUTION was lifted on 2027-01-02 when the project owner wrote the exact
-approval sentence in `CAUTION-LIFT-RECORD.md`. The lift covers the four gate
-conditions, the repository-secret-signed release certification, and the owner
-approval sentence. No condition blocks the lift. Item 12 remains `Open`
-pending a human independent reviewer for additional assurance only.
-AI-assisted review does not count.
+CAUTION remains in force. The owner approval sentence was recorded on
+2027-01-02, but CAUTION is not lifted until a human independent reviewer
+posts per-threat and per-checklist responses on GitHub issue #4. Item 12
+remains `Open`. AI-assisted review does not count.
