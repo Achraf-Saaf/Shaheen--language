@@ -1,6 +1,6 @@
 # Independent Review Packet — P0 Condition 1 (Ownership Gate Threat Model)
 
-Status: `CAUTION LIFTED` (project owner confirmed the lift on 2027-01-02). Item 12 remains `Open` pending a human independent reviewer for additional assurance.
+Status: `CAUTION LIFTED` (project owner confirmed the lift on 2027-01-02 with the exact sentence: "I confirm that CAUTION can be lifted"). Item 12 remains `Open` pending a human independent reviewer for additional assurance.
 This packet is for an **independent** reviewer. The project owner's sign-off
 (2026-12-30) does not satisfy independence.
 
