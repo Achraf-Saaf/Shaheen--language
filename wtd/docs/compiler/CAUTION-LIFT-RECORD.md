@@ -135,6 +135,14 @@ custodian and KMS/HSM remain follow-ups per `SHAHIN-CERT-KEY-CUSTODY-PLAN.md`.
   - Non-empty secret, stub wrote an unexpected signature format: exit 1, message `Unexpected certificate signature format.`.
 - Scope note: this check covers YAML syntax and the fail-closed script logic only. It did not run `cargo xtask certify --release` and did not use the production secret.
 
+## 2027-01-02 — Repository-secret run 53266706890 (pre-rotation)
+
+- Workflow: `.github/workflows/production-certify.yml` (manual `workflow_dispatch` only). Run 53266706890 on `windows-latest`, ref `main`, commit `cd1532c6b7b5ebfca6d143ce3deb8ae82bbae03b`; URL: https://github.com/Achraf-Saaf/Shaheen-language/actions/runs/53266706890.
+- Result: **exit 0 — PASS**, Certification Level **6 — Production Grade**.
+- Fingerprint step printed: `SHAHIN_CERT_KEY SHA-256 fingerprint: 6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826` (pre-rotation fingerprint).
+- Signature (`certs/CERTIFICATE.sig`): `hmac_sha256:830600ddb95da7643f4fdf60a830eeb08da16c13805735e82e552d7f362f89e0 mode=release`.
+- This run used the production key before the 2027-01-02 rotation.
+
 ## 2027-01-02 — Production fingerprint confirmation run (GitHub Actions)
 
 - Workflow: `.github/workflows/production-certify.yml` (manual `workflow_dispatch` only). Run 53261278928 on `windows-latest`, ref `main`, commit `cd1532c6b7b5ebfca6d143ce3deb8ae82bbae03b`; URL: https://github.com/Achraf-Saaf/Shaheen-language/actions/runs/53261278928.

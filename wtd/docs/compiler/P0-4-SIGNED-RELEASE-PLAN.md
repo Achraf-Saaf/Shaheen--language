@@ -294,3 +294,9 @@ independent repeat of the B28 chain on the same sources).
 - Expected production fingerprint:
   `6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826`.
   **Match: yes.** The production-key fingerprint is now confirmed.
+
+- Earlier repository-secret run 53266706890 (commit
+  `cd1532c6b7b5ebfca6d143ce3deb8ae82bbae03b`) also passed with signature
+  `hmac_sha256:830600ddb95da7643f4fdf60a830eeb08da16c13805735e82e552d7f362f89e0 mode=release`
+  and printed the pre-rotation fingerprint
+  `6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826`.
