@@ -1,0 +1,46 @@
+name: Verify release verifier script
+
+on:
+  push:
+    paths:
+      - "wtd/scripts/verify_release.py"
+      - "wtd/docs/compiler/SHAHIN-CERT-KEY-FINGERPRINT.txt"
+  pull_request:
+    paths:
+      - "wtd/scripts/verify_release.py"
+      - "wtd/docs/compiler/SHAHIN-CERT-KEY-FINGERPRINT.txt"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Test valid certificate
+        env:
+          SHAHIN_CERT_KEY: test-key
+        run: |
+          set -euo pipefail
+          root="$(mktemp -d)"
+          mkdir -p "$root/certs" "$root/docs/compiler"
+          printf '%s' "test-key" | sha256sum | awk '{print $1}' > "$root/docs/compiler/SHAHIN-CERT-KEY-FINGERPRINT.txt"
+          printf '{"x":1}' > "$root/certs/CERTIFICATE.json"
+          sig=$(python3 -c "import hmac,hashlib;print(hmac.new(b'test-key',open('$root/certs/CERTIFICATE.json','rb').read(),hashlib.sha256).hexdigest())")
+          printf 'hmac_sha256:%s mode=release\n' "$sig" > "$root/certs/CERTIFICATE.sig"
+          python3 wtd/scripts/verify_release.py --root "$root"
+      - name: Test mismatched signature fails
+        env:
+          SHAHIN_CERT_KEY: test-key
+        run: |
+          set -euo pipefail
+          root="$(mktemp -d)"
+          mkdir -p "$root/certs" "$root/docs/compiler"
+          printf '%s' "test-key" | sha256sum | awk '{print $1}' > "$root/docs/compiler/SHAHIN-CERT-KEY-FINGERPRINT.txt"
+          printf '{"x":1}' > "$root/certs/CERTIFICATE.json"
+          printf 'hmac_sha256:0000 mode=release\n' > "$root/certs/CERTIFICATE.sig"
+          if python3 wtd/scripts/verify_release.py --root "$root"; then
+            echo "Expected failure" >&2
+            exit 1
+          fi

@@ -7,11 +7,15 @@ SHA-256 fingerprint matches the recorded expected fingerprint.
 """
 import hashlib
 import hmac
+import argparse
 import os
 import sys
 from pathlib import Path
 
-root = Path(__file__).resolve().parent.parent
+parser = argparse.ArgumentParser()
+parser.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
+args = parser.parse_args()
+root = Path(args.root).resolve()
 cert_json = root / "certs" / "CERTIFICATE.json"
 cert_sig = root / "certs" / "CERTIFICATE.sig"
 fp_file = root / "docs" / "compiler" / "SHAHIN-CERT-KEY-FINGERPRINT.txt"
