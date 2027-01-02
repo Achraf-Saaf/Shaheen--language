@@ -52,6 +52,18 @@ No key material is committed to the repository.
   not complete yet.
 - **Backup custodian (current):** project owner (interim).
 - **KMS key resource name:** not configured.
+
+### Credentials plan (Google Cloud KMS)
+
+1. Create a Google Cloud service account with `cloudkms.cryptoKeyVersions.useToSign`
+   only.
+2. Store the service account key in GitHub Actions as a secret named
+   `GCP_KMS_SERVICE_ACCOUNT`.
+3. Store the KMS key resource name in a repository variable or secret.
+4. Update `production-certify.yml` to sign with Cloud KMS and print only the
+   key fingerprint.
+5. Run the certification workflow and record the new fingerprint.
+6. Keep the GitHub secret available for rollback for 30 days.
 - **Concrete migration (Google Cloud KMS):**
   1. Create a Google Cloud project and enable Cloud KMS.
   2. Create a key ring and a symmetric encryption key for signing.
