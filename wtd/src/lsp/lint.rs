@@ -30,6 +30,12 @@ use crate::semantic::SemanticAnalyzer;
 use crate::semantic_arena::SemanticArena;
 use crate::source_manager::{FileId, SourceManager, SourceSpan};
 
+/// Sentinel source text that forces an internal parser panic in test builds.
+///
+/// Shared by the library test seam in this module and the binary test seam in
+/// `src/main.rs` so the magic string cannot drift between them.
+pub const PARSER_PANIC_TEST_MARKER: &str = "__SHAHIN_PARSER_PANIC_TEST__";
+
 /// Analyze `source` for tooling purposes.
 ///
 /// Never panics and never returns `Err`: the LSP layer always gets a vector it
@@ -52,7 +58,7 @@ pub fn analyze_checked(source: &str, uri: &str) -> Result<Vec<ToolingDiagnostic>
     let uri_owned = uri.to_owned();
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
         #[cfg(test)]
-        if source_owned == "__SHAHIN_PARSER_PANIC_TEST__" {
+        if source_owned == PARSER_PANIC_TEST_MARKER {
             panic!("forced parser panic for F1 test");
         }
         crate::with_compiler_stack(move || analyze_inner(&source_owned, &uri_owned))
@@ -431,7 +437,7 @@ mod tests {
     /// being swallowed. Uses a clearly labeled test-only marker.
     #[test]
     fn analyze_checked_surfaces_panic() {
-        let err = analyze_checked("__SHAHIN_PARSER_PANIC_TEST__", "test.sha")
+        let err = analyze_checked(PARSER_PANIC_TEST_MARKER, "test.sha")
             .expect_err("expected Err for forced parser panic");
         assert!(
             err.contains("forced parser panic"),

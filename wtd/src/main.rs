@@ -528,7 +528,7 @@ fn run_check_json_inner(args: &[String]) -> i32 {
 
     // In test builds, allow the binary-level F1 path to be exercised with a
     // clearly labeled marker without relying on a real parser panic.
-    let diags = if cfg!(test) && source == "__SHAHIN_PARSER_PANIC_TEST__" {
+    let diags = if cfg!(test) && source == shahin::lsp::lint::PARSER_PANIC_TEST_MARKER {
         Err("forced parser panic for F1 test".to_string())
     } else {
         shahin::lsp::lint::analyze_checked(&source, path)
@@ -4174,7 +4174,8 @@ mod check_json_internal_error_tests {
         assert_eq!(CHECK_JSON_INTERNAL_ERROR_EXIT_CODE, 2);
 
         let path = std::env::temp_dir().join("shahin_internal_error_branch.sha");
-        std::fs::write(&path, "__SHAHIN_PARSER_PANIC_TEST__").expect("write temp source");
+        std::fs::write(&path, shahin::lsp::lint::PARSER_PANIC_TEST_MARKER)
+            .expect("write temp source");
         let code = run_check_json_inner(&[
             "shahin".to_string(),
             "--check".to_string(),
