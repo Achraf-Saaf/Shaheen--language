@@ -1,0 +1,72 @@
+name: Production Signed Certification
+
+# Manual-only workflow: production signing must never run on pull requests.
+# Uses the repository secret SHAHIN_CERT_KEY (production key fingerprint
+# 6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826).
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: production-certify-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: wtd
+    shell: bash
+
+jobs:
+  certify-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Shahin toolchain
+        uses: ./.github/actions/setup-shahin
+        with:
+          working-directory: wtd
+
+      - name: Run production-signed release certification
+        env:
+          SHAHIN_CERT_KEY: ${{ secrets.SHAHIN_CERT_KEY }}
+        run: |
+          set -o pipefail
+          source ./setup_env.sh
+          set -euo pipefail
+          if [ -z "${SHAHIN_CERT_KEY:-}" ]; then
+            echo "SHAHIN_CERT_KEY secret is empty; refusing to run an unsigned release certification." >&2
+            exit 1
+          fi
+          cargo xtask certify --release 2>&1 | tee certify-release.log
+          sig="$(cat certs/CERTIFICATE.sig)"
+          echo "Certificate signature: $sig"
+          case "$sig" in
+            hmac_sha256:unsigned*)
+              echo "Certificate is unsigned; failing the production certification." >&2
+              exit 1
+              ;;
+            hmac_sha256:*)
+              ;;
+            *)
+              echo "Unexpected certificate signature format." >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Upload certificate artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: production-certificate
+          path: |
+            wtd/certs/CERTIFICATE.json
+            wtd/certs/CERTIFICATE.sig
+            wtd/certs/CERTIFICATE.md
+            wtd/certs/CERTIFICATE.toml
+            wtd/certs/history/**
+            wtd/certify-release.log
+            wtd/full_test_suite.log
+          if-no-files-found: ignore
+          retention-days: 30
