@@ -38,6 +38,11 @@ No key material is committed to the repository.
   `Overall: PASS`, `Level 6 — Production Grade`; recorded in
   `P0-4-SIGNED-RELEASE-PLAN.md` §5.7. Remaining custody follow-ups: a separate
   Release Engineering Lead / backup custodian and KMS/HSM migration.
+- **Fingerprint confirmed (2027-01-02).** The `production-certify.yml` workflow
+  computes and prints the SHA-256 of `SHAHIN_CERT_KEY` without printing the key.
+  Run 53261278928 printed
+  `6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826`, which
+  matches the recorded production fingerprint above.
 
 ## 3. Owner (defined)
 
