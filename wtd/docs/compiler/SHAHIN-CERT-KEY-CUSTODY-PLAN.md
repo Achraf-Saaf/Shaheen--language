@@ -42,6 +42,25 @@ No key material is committed to the repository.
   `Overall: PASS`, `Level 6 — Production Grade`; recorded in
   `P0-4-SIGNED-RELEASE-PLAN.md` §5.7. Remaining custody follow-ups: a separate
   Release Engineering Lead / backup custodian and KMS/HSM migration.
+
+## 11. Backup custodian and KMS/HSM migration
+
+- **Backup custodian (role):** To be named. This role must be able to perform
+  production certification when the primary custodian is unavailable.
+- **Current storage:** GitHub Actions encrypted repository secret
+  `SHAHIN_CERT_KEY` (interim, software-backed).
+- **Target storage:** a KMS or HSM-backed key, accessed by GitHub Actions
+  through a short-lived, least-privilege credential. The key bytes must not be
+  readable by CI or by humans.
+- **Migration steps:**
+  1. Choose a KMS/HSM provider and create a key with rotation enabled.
+  2. Name the backup custodian and record both custodians here.
+  3. Add a least-privilege CI identity that can use the key for signing only.
+  4. Update `.github/workflows/production-certify.yml` to sign with the KMS/HSM
+     key and to print only the key fingerprint.
+  5. Run the certification workflow and record the new fingerprint.
+  6. Keep the GitHub secret available for rollback for 30 days, then remove it.
+- Status: not started. No KMS/HSM provider is configured yet.
 - **Key rotated (2027-01-02).** A new production key was generated and stored
   in the GitHub Actions encrypted repository secret `SHAHIN_CERT_KEY`. The
   workflow run 53285384294 printed its SHA-256 fingerprint without printing the
