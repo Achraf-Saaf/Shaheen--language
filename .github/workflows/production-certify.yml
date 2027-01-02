@@ -2,7 +2,7 @@ name: Production Signed Certification
 
 # Manual-only workflow: production signing must never run on pull requests.
 # Uses the repository secret SHAHIN_CERT_KEY (production key fingerprint
-# 6cc464df3f99199d9e8270da84f19e7e184197968019bb8be9fca4fac93e5826).
+# 144b4560188b14b8c749f7a2290f3a7d5983f4ffa61e121621f73d1180b55e5f).
 
 on:
   workflow_dispatch:
