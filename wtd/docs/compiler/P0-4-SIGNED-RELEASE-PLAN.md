@@ -1,6 +1,6 @@
 # P0 Condition 4 — Signed/Verified Release Build + Independent B28 Chain Repeat
 
-Status: `CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force.
+Status: `CAUTION LIFTED` (project owner confirmed the lift on 2027-01-02; see `CAUTION-LIFT-RECORD.md`).
 Condition 4 of `P0_GATE_DECISION_B28.md` §5: "بناء Release موقّع/مُتحقق مع تكرار
 مستقل لسلسلة B28 على نفس المصادر" (signed/verified release build with an
 independent repeat of the B28 chain on the same sources).

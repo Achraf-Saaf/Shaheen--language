@@ -1,6 +1,6 @@
 # Production Signing-Key Custody Plan — `SHAHIN_CERT_KEY`
 
-Status: `CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY` remains in force.
+Status: `CAUTION LIFTED` (project owner confirmed the lift on 2027-01-02; see `CAUTION-LIFT-RECORD.md`).
 This document defines the custody plan for the production signing key used by
 the Shahin compiler certification engine. It does not create or store a key.
 No key material is committed to the repository.
