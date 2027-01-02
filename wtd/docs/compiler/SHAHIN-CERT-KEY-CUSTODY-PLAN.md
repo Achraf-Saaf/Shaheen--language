@@ -187,6 +187,31 @@ works.
 
 Until items 1–6 are met, the signature is evidence of the mechanism only.
 
+## 10. Scheduled rotation reminder
+
+- Last rotation: 2027-01-02 (CI run 53285384294; new fingerprint
+  `144b4560188b14b8c749f7a2290f3a7d5983f4ffa61e121621f73d1180b55e5f`).
+- Next scheduled rotation due: 2027-04-02 (90 days after the last rotation).
+- Reminder: create a tracking issue or calendar entry at least 7 days before the
+  due date.
+
+### Checklist for recording a new fingerprint
+
+1. Generate a new key in the secret manager.
+2. Set `SHAHIN_CERT_KEY` to the new key without overwriting the old key until
+   the new run passes.
+3. Run `.github/workflows/production-certify.yml` on `main`.
+4. Copy the printed `SHAHIN_CERT_KEY SHA-256 fingerprint: <hash>` from the
+   workflow log.
+5. Confirm the run passes with `Overall: PASS`, `Level 6 — Production Grade`,
+   and a non-unsigned `mode=release` signature.
+6. Update this plan: add the new fingerprint, and mark the previous fingerprint
+   as retired with the rotation date.
+7. Update `P0-4-SIGNED-RELEASE-PLAN.md` and `CAUTION-LIFT-RECORD.md` with the
+   run commit, signature, and fingerprint result.
+8. Commit and push the doc changes.
+9. Keep the old key available for 30 days, then delete it.
+
 ## 9. What this plan does not do
 
 - It does not generate or store the production key. The custodian generates
